@@ -109,7 +109,7 @@ test('holerite: bruto, RPPS 14%, IRPF, outros descontos e líquido', () => {
 });
 
 test('regime INSS usa a tabela progressiva', () => {
-  const db = base(); db.config[0].valor = 'inss';
+  const db = base(); db.config.push({ id: 'funcional', valor: JSON.stringify({ regime: 'inss' }) });
   assert.equal(E.holerite(db, '2026-12').prev.valor, 988.09);
 });
 
@@ -191,10 +191,10 @@ test('visão do mês: entra, comprometido fora da folha e sobra; projeção most
     ]
   });
   const v = E.visaoMes(db, '2026-12');
-  assert.equal(v.entra, E.r2(v.holerite.liquido + 500 + 1000));      // salário antes do consignado
+  assert.equal(v.entra, E.r2(v.holerite.liquido + 1000));            // no mês entra só o líquido (consignado já descontado)
   assert.equal(v.comprometido.foraDaFolha, 800);
-  assert.equal(v.comprometido.total, 1300);
-  assert.equal(v.sobra, E.r2(v.holerite.liquido + 1000 - 800));       // mesma sobra: o consignado só muda de lado
+  assert.equal(v.comprometido.total, 800);
+  assert.equal(v.sobra, E.r2(v.holerite.liquido + 1000 - 800));
   assert.deepEqual(v.terminam.map(t => t.nome), ['Consig']);
   const p = E.projecao(db, '2026-12', 12);
   assert.equal(p.length, 12);

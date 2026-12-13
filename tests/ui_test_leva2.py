@@ -38,7 +38,7 @@ try:
         calc = pg.evaluate
 
         ok(pg.locator('.nav [data-t="cartoes"]').is_visible(), 'Cartões na barra de baixo')
-        ok(not pg.locator('.nav [data-t="salario"]').is_visible(), 'Salário sai da barra no celular (fica em Mais)')
+        ok(not pg.locator('.nav [data-t="vida"]').is_visible(), 'Vida profissional fica em Mais no celular')
 
         # compra sem cartão leva para o cadastro
         pg.click('.nav .mais'); pg.click('.folha [data-a="novaCompra"]')
@@ -140,14 +140,14 @@ try:
         pg.evaluate("MFStore.configurado=window.__cfg; MFStore.meta.modo='local'; MFStore.status='local'; MFStore.meta.milhas=null; MFApp.render()")
 
         # 10) Salário continua acessível pelo Mais
-        pg.click('.nav [data-t="mais"]'); pg.click('main [data-a="ir"][data-t="salario"]')
-        ok(pg.locator('h1:has-text("Salário")').count() == 1, 'Salário pelo Mais')
+        pg.click('.nav [data-t="mais"]'); pg.click('main [data-a="irVida"]')
+        ok(pg.locator('h1:has-text("Vida profissional")').count() == 1, 'Vida profissional pelo Mais')
 
         # 11) computador
         pg.set_viewport_size({'width': 1280, 'height': 860})
         pg.click('.nav [data-t="cartoes"]'); pg.click('#listaCartoes .cc')
         pg.screenshot(path=f'{OUT}/07-desktop-fatura.png', full_page=True)
-        ok(pg.locator('.nav [data-t="salario"]').is_visible(), 'no computador, Salário no menu lateral')
+        ok(pg.locator('.nav [data-t="vida"]').is_visible(), 'no computador, Vida profissional no menu lateral')
         b.close()
 finally:
     srv.terminate()

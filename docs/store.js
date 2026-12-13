@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var CFG = window.MF_CONFIG || {};
-  var API_MIN = '1.2.0';   // versão mínima do servidor que este app precisa
+  var API_MIN = '1.3.0';   // versão mínima do servidor que este app precisa
   var TABELAS = ['config', 'tabelas_fiscais', 'rubricas', 'aumentos', 'receitas', 'emprestimos', 'emprestimo_pagtos', 'cartoes', 'compras', 'faturas'];
   var MARGEM_PULL_MS = 10 * 60 * 1000;
 

@@ -94,3 +94,22 @@ test('rubricas antigas (sem lista de bases) continuam funcionando', () => {
   assert.equal(E.incide(r, 'adicional'), true);
   assert.equal(E.incide(Object.assign({ bases: '["ir"]' }, r), 'prev'), false);
 });
+
+test('reajuste com alvo: tabela inteira, uma rubrica (gratificação) ou o auxílio-alimentação', () => {
+  const d = db({ aumentos: [
+    { id: 'a1', data: '2027-01-01', pct: 5, alvo: 'tabela' },
+    { id: 'a2', data: '2027-03-01', pct: 10, alvo: 'rubrica:fg' },
+    { id: 'a3', data: '2027-01-01', pct: 6, alvo: 'aux_alimentacao' }] });
+  const h = E.holerite(d, '2027-03');
+  assert.equal(h.proventos.find(p => p.id === 'v').valor, E.r2(4298.10 * 1.05));
+  assert.equal(h.proventos.find(p => p.id === 'fg').valor, E.r2(4593.84 * 1.10));     // FG reajusta só pelo reajuste dela
+  assert.equal(h.proventos.find(p => p.id === 's').valor, 564.94);                     // auxílio-saúde não muda
+  assert.equal(h.beneficios[0].valor, E.r2(941 * 1.06));
+  assert.equal(E.holerite(d, '2027-02').proventos.find(p => p.id === 'fg').valor, 4593.84);
+});
+
+test('regime vem do cadastro funcional; sem regime, é RPPS (mesmo se a config antiga dizia INSS)', () => {
+  const d = db(); d.config.push({ id: 'regime_prev', valor: 'inss' });
+  assert.equal(E.holerite(d, '2026-11').regime, 'rpps');
+  assert.equal(E.holerite(d, '2026-11').prev.valor, 661.90);
+});

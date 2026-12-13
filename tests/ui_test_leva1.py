@@ -42,23 +42,23 @@ try:
         pg.wait_for_selector('text=Experimentar só neste aparelho')
         pg.screenshot(path=f'{OUT}/01-entrada.png')
         pg.click('text=Experimentar só neste aparelho')
-        pg.wait_for_selector('text=Cadastrar salário')
+        pg.wait_for_selector('#sobra')
         ok(pg.locator('#sobra').inner_text() == '0,00', 'mês vazio: sobra 0,00')
 
         def salvar(): pg.click('#btnSalvar'); pg.wait_for_timeout(250)
-        def ir_salario():   # no celular o Salário fica em Mais (Leva 2); no computador, no menu lateral
-            pg.click('.nav [data-a="ir"][data-t="mais"]'); pg.click('main [data-a="ir"][data-t="salario"]')
+        def ir_vida(aba):   # Leva 3.1: tudo do salário fica em Mais › Vida profissional, em abas
+            pg.click('.nav [data-a="ir"][data-t="mais"]'); pg.click('main [data-a="irVida"]'); pg.click(f'[data-a="aba"][data-v="{aba}"]')
+        def ir_salario(): ir_vida('holerite')
         def valor(sel, digitos):
             pg.click(sel); pg.keyboard.type(digitos)
 
         # 1) Vencimento 8.000,00 (nome sugerido, base dos %)
-        pg.click('text=Cadastrar salário')
+        pg.click('main [data-a="irVida"]'); pg.click('[data-a="aba"][data-v="rubricas"]'); pg.click('text=+ Provento')
         ok(pg.input_value('#f_nome') == 'Vencimento', 'primeiro provento já vem como "Vencimento"')
         valor('#f_valor_txt', '800000')
         ok(pg.input_value('#f_valor_txt') == '8.000,00', 'máscara de valor: 800000 → 8.000,00')
         salvar()
         # 2) Adicional por tempo 10%
-        pg.click('main [data-a="ir"][data-t="salario"] >> nth=0')
         pg.click('text=+ Provento')
         pg.fill('#f_nome', 'Adicional por tempo')
         pg.click('.folha [data-a="set"][data-f="forma"][data-v="pct"]')
@@ -79,26 +79,29 @@ try:
         salvar()
 
         calc = lambda js: pg.evaluate(js)
+        pg.click('[data-a="aba"][data-v="holerite"]')
         h = calc(f"(() => {{ const h = MFEngine.holerite(MFStore.db, '{mes}'); return {{ bruto: h.bruto, prev: h.prev.valor, ir: h.ir.valor, liq: h.liquido }}; }})()")
         ok(h['bruto'] == 9400 and h['prev'] == 1232, f'motor: bruto 9.400 e RPPS 14% = 1.232 ({h})')
         ok(pg.locator('#bruto').inner_text() == '9.400,00', 'tela: bruto 9.400,00')
         ok(pg.locator('#liquido').inner_text() == calc(f"MFEngine.brl({h['liq']})"), 'tela: líquido igual ao motor')
-        ok('Previdência (RPPS)' in pg.locator('#descontos').inner_text() and '-1.232,00' in pg.locator('#descontos').inner_text(), 'desconto RPPS na lista')
+        ok('RioPretoPrev (RPPS)' in pg.locator('#descontos').inner_text() and '-1.232,00' in pg.locator('#descontos').inner_text(), 'desconto RPPS na lista')
         ok('IRPF' in pg.locator('#descontos').inner_text(), 'IRPF calculado na lista')
         nomes = pg.locator('#proventos .n').all_inner_texts()
         ok(nomes == sorted(nomes, key=lambda x: x.lower().replace('á', 'a').replace('í', 'i')), f'proventos em ordem alfabética {nomes}')
         pg.screenshot(path=f'{OUT}/02-salario.png', full_page=True)
 
         # 5) Aumento de 5% a partir deste mês
-        pg.click('text=Aumento %')
+        pg.click('[data-a="aba"][data-v="reajustes"]'); pg.click('text=+ Reajuste')
         pg.fill('#f_pct_txt', '5')
+        pg.click('.folha [data-f="alvo"][data-v="todas"]')
         pg.fill('#f_data', f'{mes}-01'); pg.dispatch_event('#f_data', 'change')
         pg.wait_for_timeout(150)
         ok('9.400,00 → 9.840,00' in pg.locator('#prev').inner_text(), 'prévia do aumento: bruto 9.400,00 → 9.840,00')
         pg.screenshot(path=f'{OUT}/03-aumento.png')
         salvar()
-        ok(pg.locator('#bruto').inner_text() == '9.840,00', 'depois do aumento: bruto 9.840,00 (auxílio não reajusta)')
-        ok(pg.locator('#aumentos .n').inner_text() == '+5%', 'aumento listado')
+        ok(pg.locator('#aumentos .n').inner_text() == '+5%' and 'todas as rubricas' in pg.locator('#aumentos').inner_text(), 'reajuste listado com onde se aplica')
+        pg.click('[data-a="aba"][data-v="holerite"]')
+        ok(pg.locator('#bruto').inner_text() == '9.840,00', 'depois do reajuste: bruto 9.840,00 (auxílio não reajusta)')
 
         # 6) Consignado em folha: 48x de 600, 1ª parcela há 11 meses → 12/48
         pg.click('.nav [data-a="ir"][data-t="dividas"]')
@@ -144,9 +147,10 @@ try:
         v = calc(f"(() => {{ const v = MFEngine.visaoMes(MFStore.db, '{mes}'); return {{ sobra: MFEngine.brl(v.sobra), entra: MFEngine.brl(v.entra), comp: MFEngine.brl(v.comprometido.total) }}; }})()")
         ok(pg.locator('#sobra').inner_text() == v['sobra'], f"sobra = motor ({v['sobra']})")
         ok(pg.locator('#entra').inner_text() == v['entra'], 'entra = motor')
-        ok(pg.locator('#comprometido').inner_text() == v['comp'] == '1.400,00', 'comprometido = 600 (folha) + 800 (maquininha)')
+        ok(pg.locator('#comprometido').inner_text() == v['comp'] == '800,00', 'comprometido = só a maquininha (consignado já sai do líquido)')
         lc = pg.locator('#listaComprometido').inner_text()
-        ok('12/48' in lc and '1/3' in lc, 'parcelas n/total no mês')
+        ok('1/3' in lc and 'Banco X' not in lc, 'Mês não mistura consignado; parcela da maquininha 1/3')
+        ok('Salário líquido' in pg.locator('#listaEntra').inner_text(), 'Mês mostra só o crédito do líquido')
         ok(pg.locator('#projecao .linha').count() == 12, 'projeção de 12 meses')
         ok('acaba: Maquininha Stone' in pg.locator('#projecao').inner_text(), 'projeção mostra quando a maquininha acaba')
         pg.screenshot(path=f'{OUT}/06-mes.png', full_page=True)
@@ -156,17 +160,15 @@ try:
         pg.click('[data-a="mesHoje"]')
 
         # 10) Ajustes: INSS e dependente
-        pg.click('.nav [data-a="ir"][data-t="mais"]')
-        pg.click('[data-a="dep"][data-d="1"]')
-        ok(pg.locator('#dependentes').inner_text() == '1', 'dependente +1')
-        pg.click('[data-a="cfg"][data-v="inss"]')
-        ir_salario()
+        ir_vida('cadastro'); pg.click('#ficha')
+        pg.fill('#f_dependentes', '1'); pg.click('.folha [data-f="regime"][data-v="inss"]'); salvar()
+        ok('1 dependente' in pg.locator('#dadosFuncionais').inner_text(), 'dependente no cadastro')
+        pg.click('[data-a="aba"][data-v="holerite"]')
         ok('INSS' in pg.locator('#descontos').inner_text() and '-988,09' in pg.locator('#descontos').inner_text(), 'regime INSS: desconto no teto 988,09')
-        pg.click('.nav [data-a="ir"][data-t="mais"]')
-        pg.click('[data-a="cfg"][data-v="rpps"]')
+        pg.click('[data-a="aba"][data-v="cadastro"]'); pg.click('#ficha'); pg.click('.folha [data-f="regime"][data-v="rpps"]'); salvar()
 
         # 11) Tabelas fiscais: nova vigência do redutor
-        pg.click('text=Tabelas fiscais')
+        pg.click('.nav [data-a="ir"][data-t="mais"]'); pg.click('text=Tabelas fiscais')
         pg.wait_for_selector('text=IRPF · redutor')
         pg.screenshot(path=f'{OUT}/07-tabelas.png', full_page=True)
         pg.click('[data-a="novaTabela"][data-t="irpf_redutor"]')
@@ -198,7 +200,7 @@ try:
 
         # 15) Computador
         pg.set_viewport_size({'width': 1280, 'height': 860})
-        pg.click('.nav [data-a="ir"][data-t="salario"]')
+        pg.click('.nav [data-a="ir"][data-t="vida"]'); pg.click('[data-a="aba"][data-v="holerite"]')
         pg.screenshot(path=f'{OUT}/10-desktop-salario.png', full_page=True)
         pg.click('#proventos .linha:has-text("Vencimento")')
         pg.screenshot(path=f'{OUT}/11-desktop-rubrica.png')

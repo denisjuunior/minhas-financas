@@ -133,10 +133,11 @@
     return true;
   }
   /** Fator acumulado dos aumentos que valem para a rubrica no mês: aumentos a partir do início da rubrica e até o mês. */
-  function fatorAumentos(aumentos, desde, mes) {
+  function fatorAumentos(aumentos, desde, mes, aplica) {
     var f = 1, lista = [];
     (aumentos || []).filter(vivo).slice().sort(function (a, b) { return a.data < b.data ? -1 : 1; }).forEach(function (a) {
       if (!a.data || mesDe(a.data) > mes) return;
+      if (aplica && !aplica(a)) return;
       if (desde && a.data < desde) return;   // aumento na mesma data do início da rubrica vale para ela
       f *= 1 + num(a.pct) / 100; lista.push(a);
     });
@@ -169,7 +170,12 @@
     if (base === 'margem') return r.tipo === 'provento';
     return false;
   }
-  var FUNCIONAL_PADRAO = { ref_intervalo_anos: 2, quinquenio_pct: 5, quinquenio_anos: 5, carga_semanal: 40, divisor_horas: 200 };
+  var FUNCIONAL_PADRAO = { regime: 'rpps', ref_intervalo_anos: 2, quinquenio_pct: 5, quinquenio_anos: 5, carga_semanal: 40, divisor_horas: 200 };
+  /** Onde o reajuste se aplica: tabela salarial (vencimento), todas as reajustáveis, uma rubrica ou o auxílio-alimentação. */
+  function alvoAumento(a) { var x = String((a && a.alvo) || ''); return x || 'todas'; }
+  function aplicaNaRubrica(r) {
+    return function (a) { var al = alvoAumento(a); return al === 'rubrica:' + r.id || (al === 'todas' && bool(r.reajusta)) || (al === 'tabela' && r.forma === 'tabela'); };
+  }
   function funcional(cfg) { var f = json(cfg && cfg.funcional, {}) || {}; var o = {}; Object.keys(FUNCIONAL_PADRAO).forEach(function (k) { o[k] = FUNCIONAL_PADRAO[k]; }); Object.keys(f).forEach(function (k) { if (f[k] !== '' && f[k] != null) o[k] = f[k]; }); return o; }
   function anosCompletos(desde, ate) {
     if (!valida(desde) || !ate) return 0;
@@ -219,10 +225,10 @@
       if (r.tipo !== 'provento') return;
       if (r.forma === 'tabela') {
         var v = tabSal && tabSal.dados.refs ? num(tabSal.dados.refs[ref]) : 0;
-        var fa = bool(r.reajusta) && tabSal ? fatorAumentos(db.aumentos, tabSal.vigencia, mes) : { fator: 1, aumentos: [] };
+        var fa = tabSal ? fatorAumentos(db.aumentos, tabSal.vigencia, mes, aplicaNaRubrica(r)) : { fator: 1, aumentos: [] };
         add(r, v * fa.fator, { ref: ref, tabela: tabSal, aumentos: fa.aumentos.length, semTabela: !v });
       } else if (!r.forma || r.forma === 'fixo') {
-        var fx = bool(r.reajusta) ? fatorAumentos(db.aumentos, r.inicio, mes) : { fator: 1, aumentos: [] };
+        var fx = fatorAumentos(db.aumentos, r.inicio, mes, aplicaNaRubrica(r));
         add(r, num(r.valor) * fx.fator, { aumentos: fx.aumentos.length });
       }
     });
@@ -245,7 +251,7 @@
     var basePrev = soma('prev'), baseIR = soma('ir'), baseMargemProv = soma('margem');
 
     // previdência
-    var regime = cfg.regime_prev === 'inss' ? 'inss' : 'rpps';
+    var regime = f.regime === 'inss' ? 'inss' : 'rpps';   // Leva 3.1: fica no cadastro funcional (padrão RPPS)
     var tabPrev = tabelaVigente(db.tabelas_fiscais, 'prev_' + regime, mes);
     var prev = previdencia(basePrev, tabPrev);
 
@@ -262,7 +268,8 @@
 
     // IRPF
     var tabIR = tabelaVigente(db.tabelas_fiscais, 'irpf', mes), tabRed = tabelaVigente(db.tabelas_fiscais, 'irpf_redutor', mes);
-    var ir = irpf(baseIR, { prev: prev.valor, dependentes: num(cfg.dependentes), pensao: pensao }, tabIR, tabRed);
+    var dependentes = f.dependentes !== undefined && f.dependentes !== '' ? num(f.dependentes) : num(cfg.dependentes);
+    var ir = irpf(baseIR, { prev: prev.valor, dependentes: dependentes, pensao: pensao }, tabIR, tabRed);
 
     // consignados em folha
     var consig = [];
@@ -275,7 +282,7 @@
     var totConsig = r2(consig.reduce(function (s, c) { return s + c.valor; }, 0));
 
     // margem consignável: % sobre (base "margem" − previdência − IR − pensão)
-    var margemPct = cfg.margem_pct === undefined || cfg.margem_pct === '' ? 35 : num(cfg.margem_pct);
+    var margemPct = f.margem_pct !== undefined && f.margem_pct !== '' ? num(f.margem_pct) : cfg.margem_pct === undefined || cfg.margem_pct === '' ? 35 : num(cfg.margem_pct);
     var baseMargem = r2(Math.max(0, baseMargemProv - prev.valor - ir.valor - pensao));
     var margem = r2(baseMargem * margemPct / 100);
 
@@ -286,7 +293,8 @@
       prev: prev, regime: regime, tabPrev: tabPrev, ir: ir, tabIR: tabIR, tabRed: tabRed,
       outrosDescontos: r2(outrosDesc), totalConsignado: totConsig, totalDescontos: totDesc, liquido: r2(bruto - totDesc),
       margem: { pct: margemPct, base: baseMargem, total: margem, usada: totConsig, livre: r2(margem - totConsig), estourou: totConsig > margem + 0.005 },
-      beneficios: num(f.aux_alimentacao) > 0 ? [{ nome: 'Auxílio-alimentação', valor: r2(num(f.aux_alimentacao)) }] : [],
+      dependentes: dependentes,
+      beneficios: num(f.aux_alimentacao) > 0 ? [{ nome: 'Auxílio-alimentação', valor: r2(num(f.aux_alimentacao) * fatorAumentos(db.aumentos, f.aux_alimentacao_desde || '', mes, function (a) { return alvoAumento(a) === 'aux_alimentacao'; }).fator) }] : [],
       vazio: !proventos.length
     };
   }
@@ -392,8 +400,8 @@
     var faturas = (db.cartoes || []).filter(vivo).map(function (c) { return fatura(db, c.id, mes); }).filter(function (f) { return f.total > 0; })
       .sort(function (a, b) { return a.vencimento < b.vencimento ? -1 : a.vencimento > b.vencimento ? 1 : 0; });
     var totFaturas = r2(faturas.reduce(function (s, f) { return s + f.total; }, 0));
-    // "entra" conta o salário antes dos consignados; eles aparecem no comprometido (sobra = entra − comprometido)
-    var entra = r2(h.liquido + h.totalConsignado + totAvulsas - cl.valor);
+    // Leva 3.1: no mês entra só o crédito do líquido (consignados ficam na vida profissional, já descontados)
+    var entra = r2(h.liquido + totAvulsas - cl.valor);
     var terminam = [];
     (db.emprestimos || []).forEach(function (e) {
       if (!vivo(e) || !e.primeira) return;
@@ -402,10 +410,9 @@
     });
     return {
       mes: mes, holerite: h, avulsas: avulsas, totalAvulsas: totAvulsas, carneLeao: cl,
-      entra: entra, salario: r2(h.liquido + h.totalConsignado),
-      comprometido: { emprestimos: fora, foraDaFolha: totFora, consignados: h.consignados, emFolha: h.totalConsignado, faturas: faturas, totalFaturas: totFaturas,
-        total: r2(totFora + h.totalConsignado + totFaturas) },
-      sobra: r2(entra - totFora - h.totalConsignado - totFaturas), terminam: terminam
+      entra: entra, salario: h.liquido,
+      comprometido: { emprestimos: fora, foraDaFolha: totFora, faturas: faturas, totalFaturas: totFaturas, total: r2(totFora + totFaturas) },
+      sobra: r2(entra - totFora - totFaturas), terminam: terminam
     };
   }
   /** Próximos n meses (receitas avulsas só entram no mês em que foram lançadas). */
@@ -537,6 +544,7 @@
     rubricaNoMes: rubricaNoMes, fatorAumentos: fatorAumentos, parcelaNoMes: parcelaNoMes, holerite: holerite,
     faturaDaData: faturaDaData, datasFatura: datasFatura, parcelas: parcelas, itensCartao: itensCartao, fatura: fatura, limiteCartao: limiteCartao,
     gastosPorMes: gastosPorMes, cartoesAtivos: cartoesAtivos, pagamentoFatura: pagamentoFatura,
+    alvoAumento: alvoAumento, aplicaNaRubrica: aplicaNaRubrica,
     taxaImplicita: taxaImplicita, parcelaPrice: parcelaPrice, situacaoEmprestimo: situacaoEmprestimo, TIPOS_EMP: TIPOS_EMP,
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
     TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, cmpVersao: cmpVersao

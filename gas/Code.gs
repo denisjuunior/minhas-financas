@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.2.0';
+var VERSAO_API = '1.3.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -21,7 +21,7 @@ var TABELAS = {
   tabelas_fiscais:   ['id', 'tipo', 'vigencia', 'dados', 'obs', 'atualizado_em', 'excluido'],
   rubricas:          ['id', 'nome', 'tipo', 'forma', 'valor', 'base_pct', 'reajusta', 'incide_prev', 'incide_ir', 'deduz_ir', 'inicio', 'fim', 'obs', 'atualizado_em', 'excluido',
                       'bases', 'quantidade', 'anexos'],   // Leva 3
-  aumentos:          ['id', 'data', 'pct', 'obs', 'atualizado_em', 'excluido'],
+  aumentos:          ['id', 'data', 'pct', 'obs', 'atualizado_em', 'excluido', 'alvo'],   // alvo: tabela | todas | rubrica:<id> | aux_alimentacao
   receitas:          ['id', 'data', 'descricao', 'cliente', 'valor', 'parte_pct', 'livro_caixa', 'carne_leao', 'obs', 'atualizado_em', 'excluido'],
   emprestimos:       ['id', 'tipo', 'credor', 'valor', 'parcelas', 'parcela_valor', 'taxa_am', 'cet_am', 'primeira', 'em_folha', 'cartao_id', 'quitado_em', 'obs', 'atualizado_em', 'excluido'],
   emprestimo_pagtos: ['id', 'emprestimo_id', 'data', 'valor', 'tipo', 'obs', 'atualizado_em', 'excluido'],
