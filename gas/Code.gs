@@ -7,10 +7,12 @@
  *   EMAILS_PERMITIDOS  seu e-mail Google (só ele entra)
  *   PLANILHA_ID        preenchido sozinho pelo setup()
  *   PASTA_DRIVE        opcional: ID da pasta pai no Drive (padrão: a pasta "Minhas Finanças" do Denilson)
- *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY, MILHAS_URL, MILHAS_TOKEN — nunca no código)
+ *   MILHAS_URL         endereço /exec do Minhas Milhas (Leva 2: cartões e gastos vão para lá)
+ *   MILHAS_TOKEN       senha da integração; gere com gerarTokenMilhas() e copie para FIN_TOKEN no Milhas
+ *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.0.1';
+var VERSAO_API = '1.1.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -21,13 +23,19 @@ var TABELAS = {
   aumentos:          ['id', 'data', 'pct', 'obs', 'atualizado_em', 'excluido'],
   receitas:          ['id', 'data', 'descricao', 'cliente', 'valor', 'parte_pct', 'livro_caixa', 'carne_leao', 'obs', 'atualizado_em', 'excluido'],
   emprestimos:       ['id', 'tipo', 'credor', 'valor', 'parcelas', 'parcela_valor', 'taxa_am', 'cet_am', 'primeira', 'em_folha', 'cartao_id', 'quitado_em', 'obs', 'atualizado_em', 'excluido'],
-  emprestimo_pagtos: ['id', 'emprestimo_id', 'data', 'valor', 'tipo', 'obs', 'atualizado_em', 'excluido']
+  emprestimo_pagtos: ['id', 'emprestimo_id', 'data', 'valor', 'tipo', 'obs', 'atualizado_em', 'excluido'],
+  // Leva 2 — cartões com as MESMAS colunas do Minhas Milhas (para integrar) + limite e dias da fatura no fim
+  cartoes:           ['id', 'nome', 'banco', 'final', 'membro_id', 'adicionais', 'programa_id', 'pts_por_dolar', 'cobranded', 'cobrand_programa_id', 'anuidade', 'cor', 'obs', 'atualizado_em', 'excluido', 'foto', 'vip_programa', 'vip_acessos', 'vip_renova', 'vip_extras', 'vip_salas', 'link', 'anuidade_tipo', 'anuidade_desc', 'anuidade_cond', 'anuidade_ate', 'anuidade_inicio', 'cancelado_em', 'anuidade_mensal', 'anuidade_faixas', 'gastos',
+                      'limite_total', 'dia_fechamento', 'dia_vencimento'],
+  compras:           ['id', 'data', 'descricao', 'valor', 'parcelas', 'cartao_id', 'origem', 'obs', 'atualizado_em', 'excluido'],
+  faturas:           ['id', 'cartao_id', 'mes', 'paga', 'pago_valor', 'pago_em', 'obs', 'atualizado_em', 'excluido']
 };
 var NOMES_ABAS = { config: 'Config', tabelas_fiscais: 'Tabelas_Fiscais', rubricas: 'Rubricas', aumentos: 'Aumentos',
-  receitas: 'Receitas_Avulsas', emprestimos: 'Emprestimos', emprestimo_pagtos: 'Emprestimo_Pagtos' };
-var CAMPOS_BOOL = { excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1 };
-var CAMPOS_NUM = { valor: 1, pct: 1, parte_pct: 1, livro_caixa: 1, parcelas: 1, parcela_valor: 1, taxa_am: 1, cet_am: 1 };
-var CAMPOS_DATA = { vigencia: 1, inicio: 1, fim: 1, data: 1, primeira: 1, quitado_em: 1 };
+  receitas: 'Receitas_Avulsas', emprestimos: 'Emprestimos', emprestimo_pagtos: 'Emprestimo_Pagtos', cartoes: 'Cartoes', compras: 'Compras', faturas: 'Faturas' };
+var CAMPOS_BOOL = { excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1, cobranded: 1, paga: 1 };
+var CAMPOS_NUM = { valor: 1, pct: 1, parte_pct: 1, livro_caixa: 1, parcelas: 1, parcela_valor: 1, taxa_am: 1, cet_am: 1,
+  pts_por_dolar: 1, anuidade: 1, anuidade_desc: 1, anuidade_mensal: 1, vip_acessos: 1, limite_total: 1, dia_fechamento: 1, dia_vencimento: 1, pago_valor: 1 };
+var CAMPOS_DATA = { vigencia: 1, inicio: 1, fim: 1, data: 1, primeira: 1, quitado_em: 1, anuidade_ate: 1, anuidade_inicio: 1, cancelado_em: 1, pago_em: 1 };
 var TIPOS_VALIDOS = {
   tabelas_fiscais: { tipo: { irpf: 1, irpf_redutor: 1, prev_rpps: 1, prev_inss: 1 } },
   rubricas: { tipo: { provento: 1, desconto: 1 }, forma: { fixo: 1, pct: 1 } },
@@ -49,6 +57,8 @@ function doPost(e) {
     if (req.acao === 'ping') r = { email: email };
     else if (req.acao === 'pull') r = pull_(req.desde || '');
     else if (req.acao === 'push') r = push_(req.ops || []);
+    else if (req.acao === 'milhas_cartoes') r = milhasCartoes_();
+    else if (req.acao === 'milhas_sync') r = milhasSync_();
     else throw erro_('acao_invalida', 'Ação desconhecida: ' + req.acao + '. O servidor pode estar desatualizado.');
     r.ok = true;
     r.agora = agoraISO_();
@@ -193,6 +203,9 @@ function validar_(tabela, r) {
   for (var n in CAMPOS_NUM) if (!(tabela === 'config' && n === 'valor') && r[n] !== undefined && r[n] !== '' && !isFinite(Number(r[n]))) throw erro_('registro_invalido', 'Número inválido em ' + n + ' (' + tabela + ').');
   var tv = TIPOS_VALIDOS[tabela];
   if (tv) for (var k in tv) if (r[k] !== undefined && r[k] !== '' && !tv[k][r[k]]) throw erro_('registro_invalido', 'Valor inválido em ' + k + ': ' + r[k] + '.');
+  if (tabela === 'faturas' && !/^\d{4}-\d{2}$/.test(String(r.mes || ''))) throw erro_('registro_invalido', 'Mês da fatura inválido.');
+  if (tabela === 'compras' && !(Number(r.valor) > 0)) throw erro_('registro_invalido', 'Compra sem valor.');
+  if (tabela === 'cartoes' && r.gastos && typeof r.gastos === 'object') r.gastos = JSON.stringify(r.gastos);
   if (tabela === 'tabelas_fiscais' && r.dados) { try { JSON.parse(typeof r.dados === 'string' ? r.dados : JSON.stringify(r.dados)); } catch (e) { throw erro_('registro_invalido', 'Tabela fiscal com dados inválidos.'); } }
 }
 
@@ -226,6 +239,48 @@ function push_(ops) {
     });
     return { gravados: gravados, ignorados: ignorados };
   } finally { lock.releaseLock(); }
+}
+
+// ---------------------------------------------------------------- integração com o Minhas Milhas (Leva 2)
+/* O Finanças é a fonte do cadastro básico do cartão (nome, banco, final, cor, cancelado) e do gasto mensal.
+   O Milhas continua dono dos campos dele (programa, pontos, anuidade, sala VIP). A conversa é servidor → servidor,
+   com uma senha própria (MILHAS_TOKEN aqui = FIN_TOKEN lá). Nada disso passa pelo celular. */
+var CAMPOS_MILHAS_ = ['id', 'nome', 'banco', 'final', 'cor', 'cancelado_em'];
+
+function configMilhas_() {
+  var p = PropertiesService.getScriptProperties(), url = p.getProperty('MILHAS_URL'), token = p.getProperty('MILHAS_TOKEN');
+  if (!url || !token) throw erro_('sem_milhas', 'Integração com o Milhas não configurada: crie MILHAS_URL e MILHAS_TOKEN (rode gerarTokenMilhas).');
+  return { url: url, token: token };
+}
+function chamarMilhas_(corpo) {
+  var cfg = configMilhas_(), url = cfg.url;
+  corpo.fin_token = cfg.token;
+  var resp = UrlFetchApp.fetch(url, { method: 'post', contentType: 'text/plain;charset=utf-8', payload: JSON.stringify(corpo), muteHttpExceptions: true, followRedirects: true });
+  var j; try { j = JSON.parse(resp.getContentText()); } catch (e) { throw erro_('milhas', 'O Minhas Milhas não respondeu (HTTP ' + resp.getResponseCode() + '). Confira MILHAS_URL.'); }
+  if (!j.ok) throw erro_('milhas', 'Minhas Milhas: ' + (j.erro === 'acao_invalida' ? 'servidor desatualizado — publique a versão 1.20.0 do Milhas.' : (j.mensagem || j.erro)));
+  return j;
+}
+/** Cartões que já existem no Milhas (para trazer com o mesmo id, sem duplicar). */
+function milhasCartoes_() { return { cartoes: chamarMilhas_({ acao: 'fin_cartoes' }).cartoes || [] }; }
+/** Envia cadastro básico + gasto por mês de fatura de cada cartão. */
+function milhasSync_() {
+  configMilhas_();
+  var d = pull_('').dados;
+  var cartoes = d.cartoes.filter(function (c) { return !c.excluido; }).map(function (c) {
+    var o = {}; CAMPOS_MILHAS_.forEach(function (k) { o[k] = c[k]; });
+    o.gastos = MFEngine.gastosPorMes(d, c.id);
+    return o;
+  });
+  if (!cartoes.length) return { enviados: 0 };
+  var r = chamarMilhas_({ acao: 'fin_sync', cartoes: cartoes });
+  return { enviados: cartoes.length, gravados: r.gravados || 0 };
+}
+/** Rode uma vez no editor: cria a senha da integração e mostra no log para você copiar em FIN_TOKEN do Milhas. */
+function gerarTokenMilhas() {
+  var t = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  PropertiesService.getScriptProperties().setProperty('MILHAS_TOKEN', t);
+  Logger.log('MILHAS_TOKEN criado. No Apps Script do Minhas Milhas, crie a propriedade FIN_TOKEN com este valor:\n' + t);
+  return t;
 }
 
 // ---------------------------------------------------------------- Drive: pasta pai e subpastas
@@ -299,6 +354,7 @@ function diagnostico() {
   Logger.log('PLANILHA_ID: ' + (props.getProperty('PLANILHA_ID') || '(falta — rode setup)'));
   Logger.log('CLIENT_ID: ' + (props.getProperty('CLIENT_ID') ? 'ok' : '(falta)'));
   Logger.log('EMAILS_PERMITIDOS: ' + (permitidos_().join(', ') || '(falta)'));
+  Logger.log('Integração Milhas: ' + (props.getProperty('MILHAS_URL') && props.getProperty('MILHAS_TOKEN') ? 'configurada' : '(falta MILHAS_URL/MILHAS_TOKEN)'));
   try { Logger.log('Pasta do Drive: ' + pastaPai_().getName()); } catch (e) { Logger.log('Pasta do Drive: ' + e.mensagem); }
   var p = pull_('');
   Object.keys(p.dados).forEach(function (t) { Logger.log(t + ': ' + p.dados[t].length + ' registros'); });

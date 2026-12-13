@@ -46,6 +46,8 @@ try:
         ok(pg.locator('#sobra').inner_text() == '0,00', 'mês vazio: sobra 0,00')
 
         def salvar(): pg.click('#btnSalvar'); pg.wait_for_timeout(250)
+        def ir_salario():   # no celular o Salário fica em Mais (Leva 2); no computador, no menu lateral
+            pg.click('.nav [data-a="ir"][data-t="mais"]'); pg.click('main [data-a="ir"][data-t="salario"]')
         def valor(sel, digitos):
             pg.click(sel); pg.keyboard.type(digitos)
 
@@ -56,7 +58,7 @@ try:
         ok(pg.input_value('#f_valor_txt') == '8.000,00', 'máscara de valor: 800000 → 8.000,00')
         salvar()
         # 2) Adicional por tempo 10%
-        pg.click('[data-a="ir"][data-t="salario"] >> nth=0')
+        pg.click('main [data-a="ir"][data-t="salario"] >> nth=0')
         pg.click('text=+ Provento')
         pg.fill('#f_nome', 'Adicional por tempo')
         pg.click('.folha [data-a="set"][data-f="forma"][data-v="pct"]')
@@ -128,7 +130,7 @@ try:
 
         # 8) Honorários: 6.000, sua parte 50%
         pg.click('.nav .mais')
-        pg.click('.folha .opcao:has-text("Receita")')
+        pg.click('.folha [data-a="novaReceita"]')
         pg.fill('#f_descricao', 'Honorários inventário')
         valor('#f_valor_txt', '600000')
         pg.fill('#f_parte_txt', '50')
@@ -157,7 +159,7 @@ try:
         pg.click('[data-a="dep"][data-d="1"]')
         ok(pg.locator('#dependentes').inner_text() == '1', 'dependente +1')
         pg.click('[data-a="cfg"][data-v="inss"]')
-        pg.click('.nav [data-a="ir"][data-t="salario"]')
+        ir_salario()
         ok('INSS' in pg.locator('#descontos').inner_text() and '-988,09' in pg.locator('#descontos').inner_text(), 'regime INSS: desconto no teto 988,09')
         pg.click('.nav [data-a="ir"][data-t="mais"]')
         pg.click('[data-a="cfg"][data-v="rpps"]')
@@ -183,7 +185,7 @@ try:
         pg.evaluate("MFStore.status='local'; MFStore.erro=''; MFStore.servidorAtras=false; MFStore.meta.versaoApi=''; MFApp.render()")
 
         # 13) Excluir rubrica (confirmação em dois toques)
-        pg.click('.nav [data-a="ir"][data-t="salario"]')
+        ir_salario()
         pg.click('#descontos .linha:has-text("Sindicato")')
         pg.click('text=Excluir'); pg.click('text=Confirmar exclusão'); pg.wait_for_timeout(200)
         ok('Sindicato' not in pg.locator('#descontos').inner_text(), 'rubrica excluída')

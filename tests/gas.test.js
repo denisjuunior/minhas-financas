@@ -30,8 +30,11 @@ function criarAmbiente(opts = {}) {
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
     CacheService: { getScriptCache: () => ({ get: k => cacheMem[k] || null, put: (k, v) => { cacheMem[k] = v; } }) },
     Utilities: { base64EncodeWebSafe: b => Buffer.from(b).toString('base64url'), computeDigest: (_, s) => require('crypto').createHash('sha256').update(s).digest(),
-      DigestAlgorithm: { SHA_256: 'sha256' }, formatDate: (d, tz, f) => f.includes('HH') ? d.toISOString() : d.toISOString().slice(0, 10) },
-    UrlFetchApp: { fetch: (url) => { fetches.push(url); const tok = decodeURIComponent(url.split('id_token=')[1]); const info = opts.tokens && opts.tokens[tok];
+      DigestAlgorithm: { SHA_256: 'sha256' }, getUuid: () => require('crypto').randomUUID(), formatDate: (d, tz, f) => f.includes('HH') ? d.toISOString() : d.toISOString().slice(0, 10) },
+    UrlFetchApp: { fetch: (url, o) => {
+      if (/milhas/.test(url)) { const corpo = JSON.parse(o.payload); (ctx.__milhas = ctx.__milhas || []).push({ url, corpo, o }); const r = opts.milhas ? opts.milhas(corpo) : { ok: true };
+        return { getResponseCode: () => r.__codigo || 200, getContentText: () => r.__texto != null ? r.__texto : JSON.stringify(r) }; }
+      fetches.push(url); const tok = decodeURIComponent(url.split('id_token=')[1]); const info = opts.tokens && opts.tokens[tok];
       return { getResponseCode: () => info ? 200 : 400, getContentText: () => JSON.stringify(info || {}) }; } },
     SpreadsheetApp: { create: () => ss, openById: () => ss },
     DriveApp: (() => {
@@ -73,7 +76,7 @@ test('Engine.gs é a mesma cópia do docs/engine.js', () => {
 test('setup cria as abas, cabeçalhos, tabelas fiscais e configuração; rodar de novo não duplica', () => {
   const g = amb();
   g.setup();
-  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Config', 'Emprestimo_Pagtos', 'Emprestimos', 'Receitas_Avulsas', 'Rubricas', 'Tabelas_Fiscais']);
+  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Cartoes', 'Compras', 'Config', 'Emprestimo_Pagtos', 'Emprestimos', 'Faturas', 'Receitas_Avulsas', 'Rubricas', 'Tabelas_Fiscais']);
   assert.equal(g.__props.PLANILHA_ID, 'ss1');
   const r = g.post({ token: 'T-OK', acao: 'pull' });
   assert.equal(r.ok, true);
@@ -116,7 +119,7 @@ test('login fica em cache', () => {
 test('toda resposta traz VERSAO_API (inclusive erro) e ação desconhecida avisa servidor desatualizado', () => {
   const g = amb(); g.setup();
   assert.equal(g.post({ token: 'T-OK', acao: 'ping' }).versao, g.VERSAO_API);
-  const r = g.post({ token: 'T-OK', acao: 'cartoes_sync' });
+  const r = g.post({ token: 'T-OK', acao: 'acao_que_nao_existe' });
   assert.equal(r.erro, 'acao_invalida');
   assert.equal(r.versao, g.VERSAO_API);
   assert.match(r.mensagem, /desatualizado/);
@@ -159,7 +162,7 @@ test('validação: data, número, tipo e tabela inválidos voltam com o motivo',
   assert.match(push('aumentos', { data: '01/11/2026', pct: 5 }).mensagem, /Data inválida em data/);
   assert.match(push('aumentos', { data: '2026-11-01', pct: 'cinco' }).mensagem, /Número inválido em pct/);
   assert.match(push('emprestimos', { tipo: 'agiota' }).mensagem, /Valor inválido em tipo/);
-  assert.match(push('cartoes', {}).mensagem, /Tabela inválida/);
+  assert.match(push('bancos', {}).mensagem, /Tabela inválida/);
   assert.match(push('tabelas_fiscais', { tipo: 'irpf', vigencia: '2027-01-01', dados: '{quebrado' }).mensagem, /dados inválidos/);
   assert.equal(push('aumentos', { excluido: true, data: 'lixo' }).ok, true);   // exclusão passa mesmo com campo velho ruim
 });
@@ -198,4 +201,78 @@ test('PASTA_DRIVE troca a pasta pai; pasta inexistente não derruba o setup', ()
   const h = amb({ pastaExiste: false });
   assert.doesNotThrow(() => h.setup());
   assert.throws(() => h.subpasta_('X'), /Não consegui abrir a pasta/);
+});
+
+// ---------------------------------------------------------------- Leva 2
+const MILHAS = { MILHAS_URL: 'https://script.google.com/macros/s/milhas/exec', MILHAS_TOKEN: 'tok-secreto-123456789012345' };
+
+test('Leva 2: cartões com as mesmas colunas do Milhas + limite e dias no fim; compras e faturas', () => {
+  const g = amb(); g.setup();
+  assert.deepEqual(JSON.parse(JSON.stringify(g.TABELAS.cartoes.slice(-3))), ['limite_total', 'dia_fechamento', 'dia_vencimento']);
+  assert.equal(g.TABELAS.cartoes.indexOf('gastos'), 30);
+  const t = ts();
+  const r = g.post({ token: 'T-OK', acao: 'push', ops: [
+    { tabela: 'cartoes', registro: { id: 'cc1', nome: 'Nubank', final: '1234', limite_total: 10000, dia_fechamento: 3, dia_vencimento: 10, atualizado_em: t } },
+    { tabela: 'compras', registro: { id: 'k1', data: '2026-12-05', descricao: 'TV', valor: 1200, parcelas: 3, cartao_id: 'cc1', origem: 'manual', atualizado_em: t } },
+    { tabela: 'faturas', registro: { id: 'cc1|2027-01', cartao_id: 'cc1', mes: '2027-01', paga: true, pago_valor: 400, pago_em: '2027-01-08', atualizado_em: t } }] });
+  assert.equal(r.gravados, 3);
+  const d = g.post({ token: 'T-OK', acao: 'pull' }).dados;
+  assert.equal(d.cartoes[0].dia_fechamento, 3);
+  assert.equal(d.faturas[0].paga, true);
+  assert.equal(d.compras[0].parcelas, 3);
+});
+
+test('Leva 2: validação de fatura e compra', () => {
+  const g = amb(); g.setup();
+  const push = (tabela, registro) => g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela, registro: Object.assign({ id: 'x', atualizado_em: ts() }, registro) }] });
+  assert.match(push('faturas', { cartao_id: 'c', mes: '01/2027' }).mensagem, /Mês da fatura/);
+  assert.match(push('compras', { data: '2026-12-01', valor: 0 }).mensagem, /Compra sem valor/);
+});
+
+test('Milhas: sem MILHAS_URL/MILHAS_TOKEN avisa como configurar', () => {
+  const g = amb(); g.setup();
+  const r = g.post({ token: 'T-OK', acao: 'milhas_sync' });
+  assert.equal(r.erro, 'sem_milhas');
+  assert.match(r.mensagem, /gerarTokenMilhas/);
+});
+
+test('Milhas: envia só o cadastro básico + gastos por mês de fatura, com a senha da integração', () => {
+  const g = amb({ props: MILHAS, milhas: () => ({ ok: true, gravados: 1 }) }); g.setup();
+  const t = ts();
+  g.post({ token: 'T-OK', acao: 'push', ops: [
+    { tabela: 'cartoes', registro: { id: 'cc1', nome: 'Nubank', banco: 'Nu', final: '1234', cor: '#333', limite_total: 9000, dia_fechamento: 3, dia_vencimento: 10, anuidade: 999, atualizado_em: t } },
+    { tabela: 'cartoes', registro: { id: 'cc2', nome: 'Apagado', excluido: true, atualizado_em: t } },
+    { tabela: 'compras', registro: { id: 'k1', data: '2026-12-05', descricao: 'TV', valor: 1200, parcelas: 3, cartao_id: 'cc1', atualizado_em: t } }] });
+  const r = g.post({ token: 'T-OK', acao: 'milhas_sync' });
+  assert.equal(r.ok, true);
+  assert.equal(r.enviados, 1);
+  const c = g.__milhas[0].corpo;
+  assert.equal(c.acao, 'fin_sync');
+  assert.equal(c.fin_token, MILHAS.MILHAS_TOKEN);
+  assert.deepEqual(JSON.parse(JSON.stringify(Object.keys(c.cartoes[0]).sort())), ['banco', 'cancelado_em', 'cor', 'final', 'gastos', 'id', 'nome']);
+  assert.deepEqual(JSON.parse(JSON.stringify(c.cartoes[0].gastos)), { '2027-01': 400, '2027-02': 400, '2027-03': 400 });
+  assert.equal(c.cartoes[0].anuidade, undefined);    // anuidade é do Milhas
+});
+
+test('Milhas: erros do Milhas voltam com o motivo (desatualizado, sem resposta, senha errada)', () => {
+  let resp = { ok: false, erro: 'acao_invalida' };
+  const g = amb({ props: MILHAS, milhas: () => resp }); g.setup();
+  g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'cartoes', registro: { id: 'cc1', nome: 'X', atualizado_em: ts() } }] });
+  assert.match(g.post({ token: 'T-OK', acao: 'milhas_sync' }).mensagem, /1\.20\.0/);
+  resp = { __texto: '<html>erro</html>', __codigo: 500 };
+  assert.match(g.post({ token: 'T-OK', acao: 'milhas_sync' }).mensagem, /não respondeu \(HTTP 500\)/);
+  resp = { ok: false, erro: 'fin_token', mensagem: 'Senha da integração inválida.' };
+  assert.match(g.post({ token: 'T-OK', acao: 'milhas_sync' }).mensagem, /Senha da integração/);
+});
+
+test('Milhas: traz os cartões que já existem lá', () => {
+  const g = amb({ props: MILHAS, milhas: (c) => c.acao === 'fin_cartoes' ? { ok: true, cartoes: [{ id: 'ca_1', nome: 'C6 Carbon', final: '9999' }] } : { ok: true } }); g.setup();
+  const r = g.post({ token: 'T-OK', acao: 'milhas_cartoes' });
+  assert.equal(r.cartoes[0].nome, 'C6 Carbon');
+});
+
+test('gerarTokenMilhas cria senha longa e guarda em MILHAS_TOKEN', () => {
+  const g = amb(); const t = g.gerarTokenMilhas();
+  assert.ok(t.length >= 60);
+  assert.equal(g.__props.MILHAS_TOKEN, t);
 });

@@ -2,8 +2,8 @@
 (function () {
   'use strict';
   var CFG = window.MF_CONFIG || {};
-  var API_MIN = '1.0.0';   // versão mínima do servidor que este app precisa
-  var TABELAS = ['config', 'tabelas_fiscais', 'rubricas', 'aumentos', 'receitas', 'emprestimos', 'emprestimo_pagtos'];
+  var API_MIN = '1.1.0';   // versão mínima do servidor que este app precisa
+  var TABELAS = ['config', 'tabelas_fiscais', 'rubricas', 'aumentos', 'receitas', 'emprestimos', 'emprestimo_pagtos', 'cartoes', 'compras', 'faturas'];
   var MARGEM_PULL_MS = 10 * 60 * 1000;
 
   function configurado() { return /^https:\/\//.test(CFG.API_URL || '') && /\.apps\.googleusercontent\.com$/.test(CFG.CLIENT_ID || ''); }
@@ -180,7 +180,9 @@
     rodando = true; Store.status = 'sincronizando'; avisar();
 
     var enviando = Store.fila.slice(0, 300);
+    var tocaCartao = enviando.some(function (op) { return /^(cartoes|compras|faturas)$/.test(op.tabela) || (op.tabela === 'emprestimos' && op.registro.cartao_id); });
     var p = enviando.length ? api('push', { ops: enviando }).then(function () {
+      if (tocaCartao) Store.meta.milhasPendente = true;
       var enviados = {};
       enviando.forEach(function (op) { enviados[op.tabela + '|' + op.registro.id + '|' + op.registro.atualizado_em] = 1; });
       Store.fila = Store.fila.filter(function (op) { return !enviados[op.tabela + '|' + op.registro.id + '|' + op.registro.atualizado_em]; });
@@ -195,6 +197,7 @@
       Store.meta.ultimaSync = Store.agora();
       Store.status = Store.fila.length ? 'sincronizando' : 'ok';
       Store.erro = '';
+      if (Store.meta.milhasPendente && !Store.fila.length) setTimeout(Store.enviarMilhas, 50);
       return persistir();
     }).catch(function (e) {
       if (e.codigo === 'sem_login' || e.codigo === 'login_invalido') { localStorage.removeItem('mf_token'); Store.status = 'login'; Store.erro = e.message; Auth.pedir(); }
@@ -208,6 +211,24 @@
       rodando = false; avisar();
       if (deNovo || (Store.fila.length && Store.status === 'sincronizando')) { deNovo = false; agendarSync(); }
     });
+  };
+
+  /* Leva 2: o servidor do Finanças manda cartões e gastos para o Minhas Milhas. Falha aqui não trava a sincronização:
+     fica registrada em meta.milhas e aparece na tela de Cartões. */
+  Store.enviarMilhas = function () {
+    if (Store.meta.modo === 'local' || !configurado() || !Auth.token() || !navigator.onLine) return Promise.resolve();
+    Store.meta.milhasPendente = false;
+    return api('milhas_sync').then(function (j) {
+      Store.meta.milhas = { em: Store.agora(), ok: true, enviados: j.enviados || 0 };
+    }).catch(function (e) {
+      Store.meta.milhas = { em: Store.agora(), ok: false, codigo: e.codigo || '', erro: e.message || 'Falha ao enviar ao Milhas' };
+      if (e.codigo !== 'sem_milhas') Store.meta.milhasPendente = true;
+    }).then(function () { persistir(); avisar(); });
+  };
+  Store.cartoesDoMilhas = function () {
+    if (Store.meta.modo === 'local' || !configurado()) return Promise.reject(new Error('Precisa da nuvem ligada.'));
+    if (!Auth.token()) { Auth.pedir(); return Promise.reject(new Error('Entre com o Google.')); }
+    return api('milhas_cartoes').then(function (j) { return j.cartoes || []; });
   };
 
   function mesclar(dados) {

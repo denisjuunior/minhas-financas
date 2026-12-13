@@ -282,12 +282,15 @@
     var cl = carneLeao(db.receitas, mes, db.tabelas_fiscais);
     var fora = [];
     (db.emprestimos || []).forEach(function (e) {
-      if (bool(e.em_folha)) return;
+      if (bool(e.em_folha) || e.cartao_id) return;          // empréstimo no cartão entra pela fatura
       var p = parcelaNoMes(e, mes);
       if (p) fora.push({ id: e.id, nome: e.credor || TIPOS_EMP[e.tipo] || 'Empréstimo', tipo: e.tipo, valor: r2(num(e.parcela_valor)), n: p.n, total: p.total });
     });
     fora.sort(function (a, b) { return String(a.nome).localeCompare(String(b.nome), 'pt-BR'); });
     var totFora = r2(fora.reduce(function (s, x) { return s + x.valor; }, 0));
+    var faturas = (db.cartoes || []).filter(vivo).map(function (c) { return fatura(db, c.id, mes); }).filter(function (f) { return f.total > 0; })
+      .sort(function (a, b) { return a.vencimento < b.vencimento ? -1 : a.vencimento > b.vencimento ? 1 : 0; });
+    var totFaturas = r2(faturas.reduce(function (s, f) { return s + f.total; }, 0));
     // "entra" conta o salário antes dos consignados; eles aparecem no comprometido (sobra = entra − comprometido)
     var entra = r2(h.liquido + h.totalConsignado + totAvulsas - cl.valor);
     var terminam = [];
@@ -299,8 +302,9 @@
     return {
       mes: mes, holerite: h, avulsas: avulsas, totalAvulsas: totAvulsas, carneLeao: cl,
       entra: entra, salario: r2(h.liquido + h.totalConsignado),
-      comprometido: { emprestimos: fora, foraDaFolha: totFora, consignados: h.consignados, emFolha: h.totalConsignado, total: r2(totFora + h.totalConsignado) },
-      sobra: r2(entra - totFora - h.totalConsignado), terminam: terminam
+      comprometido: { emprestimos: fora, foraDaFolha: totFora, consignados: h.consignados, emFolha: h.totalConsignado, faturas: faturas, totalFaturas: totFaturas,
+        total: r2(totFora + h.totalConsignado + totFaturas) },
+      sobra: r2(entra - totFora - h.totalConsignado - totFaturas), terminam: terminam
     };
   }
   /** Próximos n meses (receitas avulsas só entram no mês em que foram lançadas). */
@@ -311,6 +315,92 @@
       out.push({ mes: m, entra: v.entra, comprometido: v.comprometido.total, sobra: v.sobra, liquido: v.holerite.liquido, terminam: v.terminam });
     }
     return out;
+  }
+
+  // ---------------------------------------------------------------- cartões e faturas (Leva 2)
+  function diaOk(d, padrao) { d = Math.round(num(d)); return d >= 1 && d <= 31 ? d : padrao; }
+  function dataNoMes(mes, dia) {
+    var ult = new Date(Date.UTC(+mes.slice(0, 4), +mes.slice(5, 7), 0)).getUTCDate();
+    return mes + '-' + pad(Math.min(dia, ult));
+  }
+  /** Fatura (mês do VENCIMENTO, 'AAAA-MM') em que cai uma compra feita na data.
+      Compra no dia do fechamento ou depois já vai para a fatura seguinte. */
+  function faturaDaData(cartao, data) {
+    var f = diaOk(cartao && cartao.dia_fechamento, 1), v = diaOk(cartao && cartao.dia_vencimento, 10);
+    var mes = mesDe(data), dia = +String(data).slice(8, 10);
+    var fecha = dia >= Math.min(f, +dataNoMes(mes, f).slice(8)) ? mesAdd(mes, 1) : mes;   // mês em que essa fatura fecha
+    return v > f ? fecha : mesAdd(fecha, 1);
+  }
+  /** Datas de fechamento e vencimento da fatura do mês (mês do vencimento). */
+  function datasFatura(cartao, mes) {
+    var f = diaOk(cartao && cartao.dia_fechamento, 1), v = diaOk(cartao && cartao.dia_vencimento, 10);
+    var mesFecha = v > f ? mes : mesAdd(mes, -1);
+    return { fechamento: dataNoMes(mesFecha, f), vencimento: dataNoMes(mes, v) };
+  }
+  /** Divide em parcelas; os centavos que sobram ficam na 1ª. */
+  function parcelas(valor, n) {
+    n = Math.max(1, Math.round(num(n) || 1)); var cent = Math.round(num(valor) * 100), base = Math.floor(cent / n), out = [];
+    for (var i = 0; i < n; i++) out.push((base + (i === 0 ? cent - base * n : 0)) / 100);
+    return out;
+  }
+  /** Todas as parcelas lançadas no cartão: compras (divididas) e empréstimos pagos na fatura (ex.: maquininha). */
+  function itensCartao(db, cartaoId) {
+    var c = (db.cartoes || []).find(function (x) { return x.id === cartaoId; }); if (!c) return [];
+    var out = [];
+    (db.compras || []).forEach(function (k) {
+      if (!vivo(k) || k.cartao_id !== cartaoId || !valida(k.data)) return;
+      var ps = parcelas(k.valor, k.parcelas), f0 = faturaDaData(c, k.data);
+      ps.forEach(function (v, i) { out.push({ tipo: 'compra', id: k.id, descricao: k.descricao, data: k.data, valor: v, n: i + 1, total: ps.length, fatura: mesAdd(f0, i), compra: k }); });
+    });
+    (db.emprestimos || []).forEach(function (e) {
+      if (!vivo(e) || e.cartao_id !== cartaoId || !valida(e.primeira)) return;
+      var n = Math.max(1, Math.round(num(e.parcelas))), f0 = faturaDaData(c, e.primeira);
+      for (var i = 0; i < n; i++) out.push({ tipo: 'emprestimo', id: e.id, descricao: e.credor || TIPOS_EMP[e.tipo] || 'Empréstimo', data: e.primeira, valor: r2(num(e.parcela_valor)), n: i + 1, total: n, fatura: mesAdd(f0, i), emprestimo: e });
+    });
+    return out;
+  }
+  function pagamentoFatura(db, cartaoId, mes) {
+    return (db.faturas || []).find(function (f) { return vivo(f) && f.cartao_id === cartaoId && f.mes === mes; }) || null;
+  }
+  /** Fatura de um mês: itens (ordem cronológica), total, datas e situação (aberta | fechada | paga | vencida). */
+  function fatura(db, cartaoId, mes, hoje) {
+    var c = (db.cartoes || []).find(function (x) { return x.id === cartaoId; }) || {};
+    var itens = itensCartao(db, cartaoId).filter(function (i) { return i.fatura === mes; })
+      .sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : String(a.descricao).localeCompare(String(b.descricao)); });
+    var total = r2(itens.reduce(function (s, i) { return s + i.valor; }, 0));
+    var d = datasFatura(c, mes), pg = pagamentoFatura(db, cartaoId, mes);
+    hoje = hoje || hojeISO();
+    var status = pg && bool(pg.paga) ? 'paga' : hoje >= d.vencimento ? 'vencida' : hoje >= d.fechamento ? 'fechada' : 'aberta';
+    return { cartao: c, mes: mes, itens: itens, total: total, fechamento: d.fechamento, vencimento: d.vencimento, status: status, pagamento: pg,
+      compras: r2(itens.reduce(function (s, i) { return s + (i.tipo === 'compra' ? i.valor : 0); }, 0)) };
+  }
+  /** Limite: usado = parcelas em faturas ainda não vencidas e não pagas; "futuras" = o que vem depois da fatura aberta. */
+  function limiteCartao(db, cartaoId, hoje) {
+    hoje = hoje || hojeISO();
+    var c = (db.cartoes || []).find(function (x) { return x.id === cartaoId; }) || {};
+    var aberta = faturaDaData(c, hoje), usado = 0, futuras = 0, porFatura = {};
+    itensCartao(db, cartaoId).forEach(function (i) {
+      if (datasFatura(c, i.fatura).vencimento <= hoje) return;          // vencida: já paga
+      porFatura[i.fatura] = (porFatura[i.fatura] || 0) + i.valor;
+    });
+    Object.keys(porFatura).forEach(function (m) {
+      var pg = pagamentoFatura(db, cartaoId, m);
+      if (pg && bool(pg.paga)) return;
+      usado += porFatura[m];
+      if (m > aberta) futuras += porFatura[m];
+    });
+    var total = num(c.limite_total);
+    return { total: total, usado: r2(usado), disponivel: r2(total - usado), futuras: r2(futuras), aberta: aberta, pct: total > 0 ? Math.min(100, Math.round(usado / total * 100)) : 0 };
+  }
+  /** Gasto em compras por mês de fatura {"AAAA-MM": valor} — é o que vai para o campo "gastos" do Minhas Milhas. */
+  function gastosPorMes(db, cartaoId) {
+    var g = {};
+    itensCartao(db, cartaoId).forEach(function (i) { if (i.tipo === 'compra') g[i.fatura] = r2((g[i.fatura] || 0) + i.valor); });
+    return g;
+  }
+  function cartoesAtivos(db, mes) {
+    return (db.cartoes || []).filter(function (c) { return vivo(c) && (!c.cancelado_em || !mes || mesDe(c.cancelado_em) >= mes); })
+      .sort(function (a, b) { return String(a.nome).localeCompare(String(b.nome), 'pt-BR'); });
   }
 
   // ---------------------------------------------------------------- tabelas oficiais iniciais
@@ -339,6 +429,8 @@
     brl: brl, lerBRL: lerBRL, mascara: mascara, pct: pct, configObj: configObj,
     tabelaVigente: tabelaVigente, progressiva: progressiva, previdencia: previdencia, irpf: irpf, redutor: redutor,
     rubricaNoMes: rubricaNoMes, fatorAumentos: fatorAumentos, parcelaNoMes: parcelaNoMes, holerite: holerite,
+    faturaDaData: faturaDaData, datasFatura: datasFatura, parcelas: parcelas, itensCartao: itensCartao, fatura: fatura, limiteCartao: limiteCartao,
+    gastosPorMes: gastosPorMes, cartoesAtivos: cartoesAtivos, pagamentoFatura: pagamentoFatura,
     taxaImplicita: taxaImplicita, parcelaPrice: parcelaPrice, situacaoEmprestimo: situacaoEmprestimo, TIPOS_EMP: TIPOS_EMP,
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
     TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, cmpVersao: cmpVersao

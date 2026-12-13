@@ -1,4 +1,4 @@
-/* Minhas Finanças — telas da Leva 1: Mês (visão e projeção), Salário (holerite calculado), Dívidas, Mais (ajustes e tabelas fiscais). */
+/* Minhas Finanças — telas. Leva 1: Mês, Salário, Dívidas, Mais/Tabelas. Leva 2: Cartões, faturas, compras e integração com o Minhas Milhas. */
 (function () {
   'use strict';
   var E = window.MFEngine, S = window.MFStore, CFG = window.MF_CONFIG || {};
@@ -15,10 +15,14 @@
     tabela: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M3 14h18M9 9v11"/>',
     aumento: '<path d="M4 17l6-6 4 4 6-7"/><path d="M15 8h5v5"/>',
     receita: '<path d="M12 19V5M6 11l6-6 6 6"/>', sair: '<path d="M10 4H5v16h5M16 8l4 4-4 4M20 12H9"/>',
-    sync: '<path d="M20 11a8 8 0 00-14.6-4.5M4 4v3h3M4 13a8 8 0 0014.6 4.5M20 20v-3h-3"/>'
+    sync: '<path d="M20 11a8 8 0 00-14.6-4.5M4 4v3h3M4 13a8 8 0 0014.6 4.5M20 20v-3h-3"/>',
+    cartao: '<rect x="2.5" y="5.5" width="19" height="13" rx="2.5"/><path d="M2.5 10h19M6 15h4"/>',
+    compra: '<path d="M5 8h14l-1 12H6z"/><path d="M9 8V6a3 3 0 016 0v2"/>',
+    editar: '<path d="M4 20h4L19 9l-4-4L4 16z"/>'
   };
+  var CORES = ['#141414', '#5E5E5A', '#2F6B4F', '#2D5A84', '#7D2F4A', '#A87E1F', '#5E4A91', '#B5B3AC'];
   function ic(n, t, cor, sw) {
-    return '<svg width="' + (t || 22) + '" height="' + (t || 22) + '" viewBox="0 0 24 24" fill="none" stroke="' + (cor || 'currentColor') + '" stroke-width="' + (sw || 1.8) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[n] + '</svg>';
+    return '<svg width="' + (t || 22) + '" height="' + (t || 22) + '" viewBox="0 0 24 24" fill="none" stroke="' + (cor || 'currentColor') + '" stroke-width="' + (sw || 1.6) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[n] + '</svg>';
   }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   var brl = E.brl;
@@ -101,11 +105,11 @@
 
   // ------------------------------------------------------------ entrada
   function telaEntrada() {
-    var barras = ['#0B7A5A:58', '#12B886:84', '#F59F00:46', '#1C7ED6:70', '#D6336C:36'].map(function (x) { var p = x.split(':'); return '<i style="background:' + p[0] + ';height:' + p[1] + 'px"></i>'; }).join('');
+    var barras = '<div class="marca"><i style="width:100%"></i><i style="width:72%"></i><i style="width:42%;background:var(--pos)"></i></div>';
     var acoes = S.configurado()
       ? '<div id="gbtn"></div><p class="lbl" style="margin:0">Acesso só para o seu e-mail</p><button class="btn sec peq" data-a="local">Usar só neste aparelho (sem nuvem)</button>'
       : '<div class="aviso ambar">Servidor ainda não ligado: preencha o config.js (veja o LEIA-ME).</div><button class="btn lin" data-a="local">Experimentar só neste aparelho</button>';
-    return '<div class="entrada"><div class="caixa"><div class="barras">' + barras + '</div><h1>Minhas Finanças</h1><p style="margin:0;color:var(--suave)">O que entra, o que já está comprometido e o que sobra.</p>' + acoes + '</div></div>';
+    return '<div class="entrada"><div class="caixa">' + barras + '<h1>Minhas Finanças</h1><p style="margin:0;color:var(--suave)">O que entra, o que já está comprometido e o que sobra.</p>' + acoes + '</div></div>';
   }
 
   // ------------------------------------------------------------ MÊS
@@ -129,10 +133,13 @@
     html += '</div>';
 
     // comprometido
-    html += '<div class="secao"><span class="lbl">Comprometido</span><button class="btn sec peq" data-a="ir" data-t="dividas">Dívidas</button></div><div class="lista" id="listaComprometido">';
+    html += '<div class="secao"><span class="lbl">Comprometido</span><button class="btn sec peq" data-a="ir" data-t="cartoes">Cartões</button></div><div class="lista" id="listaComprometido">';
+    v.comprometido.faturas.forEach(function (f) {
+      html += linha('Fatura ' + esc(f.cartao.nome || ''), 'vence ' + E.dataBR(f.vencimento) + ' · ' + STATUS_FAT[f.status] + ' · ' + f.itens.length + ' ' + (f.itens.length === 1 ? 'item' : 'itens'), '-' + brl(f.total), 'data-a="verCartao" data-id="' + esc(f.cartao.id) + '" data-m="' + f.mes + '"', 'neg');
+    });
     h.consignados.forEach(function (c) { html += linha(esc(c.nome), 'consignado · ' + c.n + '/' + c.total + ' · desconto em folha', '-' + brl(c.valor), 'data-a="editEmprestimo" data-id="' + esc(c.id) + '"', 'neg'); });
     v.comprometido.emprestimos.forEach(function (c) { html += linha(esc(c.nome), esc(E.TIPOS_EMP[c.tipo] || 'Empréstimo').toLowerCase() + ' · ' + c.n + '/' + c.total, '-' + brl(c.valor), 'data-a="editEmprestimo" data-id="' + esc(c.id) + '"', 'neg'); });
-    if (!h.consignados.length && !v.comprometido.emprestimos.length) html += '<div class="vazio" style="padding:8px">Nenhuma parcela neste mês.</div>';
+    if (!h.consignados.length && !v.comprometido.emprestimos.length && !v.comprometido.faturas.length) html += '<div class="vazio" style="padding:8px">Nenhuma parcela neste mês.</div>';
     html += '</div>';
     if (v.terminam.length) html += '<div class="aviso verde"><span class="tag" style="background:var(--verde)">fim</span><span>Última parcela neste mês: ' + v.terminam.map(function (t) { return esc(t.nome) + ' (' + brl(t.valor) + ')'; }).join(', ') + '.</span></div>';
 
@@ -227,7 +234,7 @@
       campo('Regime de previdência', '<div class="seg">' + [['rpps', 'RPPS (servidor)'], ['inss', 'INSS']].map(function (o) { return '<button class="' + ((c.regime_prev || 'rpps') === o[0] ? 'on' : '') + '" data-a="cfg" data-id="regime_prev" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>') +
       '<div class="trava"><span>Dependentes para o IR</span><span class="passo"><button data-a="dep" data-d="-1" aria-label="Menos">−</button><b id="dependentes">' + E.num(c.dependentes) + '</b><button data-a="dep" data-d="1" aria-label="Mais">+</button></span></div>' +
       campo('Margem consignável (%)', '<input id="cfgMargem" data-cfg="margem_pct" inputmode="decimal" value="' + esc(fmtNum(c.margem_pct === undefined ? 35 : c.margem_pct)) + '">', 'Confira o % na lei do seu regime.') + '</div>';
-    html += '<div class="lista">' + linha(ic('tabela', 18) + ' Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
+    html += '<div class="lista">' + linha('Salário', 'holerite calculado, aumentos e margem', '›', 'data-a="ir" data-t="salario"') + linha('Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
     // sincronização
     var syncTxt = S.meta.modo === 'local' ? 'Dados só neste aparelho' : (S.meta.ultimaSync ? 'Última: ' + new Date(S.meta.ultimaSync).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'Ainda não sincronizou');
     html += '<div class="cinza" style="display:flex;flex-direction:column;gap:10px"><span class="lbl">Sincronização</span><div style="font-size:14px">' + esc(syncTxt) +
@@ -258,13 +265,99 @@
     return E.pct(d.aliquota) + '% sobre a base' + (E.num(d.teto) ? ' · teto ' + brl(d.teto) : '');
   }
 
+  // ------------------------------------------------------------ CARTÕES (Leva 2)
+  var STATUS_FAT = { aberta: 'aberta', fechada: 'fechada', paga: 'paga', vencida: 'vencida' };
+  var BADGE_FAT = { aberta: '', fechada: 'ambar', paga: 'verde', vencida: '' };
+  function corCartao(c) { return '<span class="cor-cartao" style="background:' + esc(c.cor || '#141414') + '"></span>'; }
+  function avisoMilhas() {
+    var m = S.meta.milhas;
+    if (!m || m.ok || S.meta.modo === 'local') return m && m.ok ? '<div class="sync">' + 'Minhas Milhas: ' + m.enviados + ' cartão(ões) enviados ' + new Date(m.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + '</div>' : '';
+    if (m.codigo === 'sem_milhas') return '<div class="sync">Integração com o Minhas Milhas ainda não configurada</div>';
+    return '<button class="aviso vermelho" id="avisoMilhas" data-a="enviarMilhas"><span><b>Milhas não recebeu:</b> ' + esc(m.erro) + ' <u>Tentar de novo</u></span></button>';
+  }
+  function telaCartoes() {
+    var hj = hoje(), cs = E.cartoesAtivos(S.db, E.mesDe(hj));
+    var html = '<main class="tela">' + cabecalho('Cartões');
+    var usado = 0, total = 0, abertas = 0;
+    var blocos = cs.map(function (c) {
+      var l = E.limiteCartao(S.db, c.id, hj), f = E.fatura(S.db, c.id, l.aberta, hj);
+      usado += l.usado; total += l.total; abertas += f.total;
+      return '<button class="cc" data-a="verCartao" data-id="' + esc(c.id) + '"><span class="cab">' + corCartao(c) + '<span class="meio"><b>' + esc(c.nome) + '</b><small>' + esc([c.banco, c.final ? 'final ' + c.final : ''].filter(Boolean).join(' · ')) + '</small></span></span>' +
+        '<span class="fat"><span class="lbl">Fatura ' + E.mesBR(f.mes) + ' · vence ' + E.dataBR(f.vencimento).slice(0, 5) + '</span><span class="v num">' + brl(f.total) + '</span></span>' +
+        (l.total ? '<span class="barra"><i class="' + (l.disponivel < 0 ? 'estouro' : '') + '" style="width:' + l.pct + '%"></i></span><span class="lim"><span>Disponível <b class="num" style="color:var(--tinta);font-weight:500">' + brl(l.disponivel) + '</b> de ' + brl(l.total) + '</span><span>parcelas futuras ' + brl(l.futuras) + '</span></span>'
+          : '<span class="lim"><span>Informe o limite para controlar o disponível</span></span>') + '</button>';
+    });
+    if (cs.length) html += '<section class="total"><div><div class="k">Faturas abertas</div><div class="v num" id="totalAbertas">' + brl(abertas) + '</div></div>' +
+      '<div class="mini"><div><small>Limite usado</small><b class="num">' + brl(usado) + '</b></div><div><small>Disponível</small><b class="num">' + brl(total - usado) + '</b></div></div></section>';
+    html += '<div class="acoes"><button class="btn sec peq" data-a="novoCartao">+ Cartão</button>' + (cs.length ? '<button class="btn sec peq" data-a="novaCompra">+ Compra</button>' : '') +
+      (S.meta.modo !== 'local' && S.configurado() ? '<button class="btn sec peq" data-a="trazerMilhas">Trazer do Minhas Milhas</button>' : '') + '</div>';
+    html += avisoMilhas();
+    if (!cs.length) html += '<div class="vazio">Nenhum cartão. Cadastre aqui ou traga os que já estão no Minhas Milhas.</div>';
+    html += '<div style="display:flex;flex-direction:column;gap:10px" id="listaCartoes">' + blocos.join('') + '</div>';
+    return html + '</main>';
+  }
+  function telaCartao() {
+    var c = porId('cartoes', st.param);
+    if (!c || !E.vivo(c)) { st.tela = 'cartoes'; return telaCartoes(); }
+    var hj = hoje(), l = E.limiteCartao(S.db, c.id, hj);
+    if (!st.fatMes) st.fatMes = l.aberta;
+    var f = E.fatura(S.db, c.id, st.fatMes, hj);
+    var html = '<main class="tela"><div class="titulo"><button class="icone" data-a="ir" data-t="cartoes" aria-label="Voltar">' + ic('voltar', 18) + '</button>' + corCartao(c) + '<h1>' + esc(c.nome) + '</h1><button class="icone" data-a="editCartao" data-id="' + esc(c.id) + '" aria-label="Editar cartão">' + ic('editar', 18) + '</button></div>' + avisosTopo();
+    html += '<div class="mesnav"><button data-a="fatMes" data-d="-1" aria-label="Fatura anterior">' + ic('ant', 18) + '</button><b id="fatMes">Fatura ' + esc(E.mesBR(f.mes, true)) + '</b>' + (f.mes !== l.aberta ? '<button class="hoje" data-a="fatAberta">aberta</button>' : '') + '<button data-a="fatMes" data-d="1" aria-label="Próxima fatura">' + ic('seta', 18) + '</button></div>';
+    html += '<section class="total"><div><div class="k">Fecha ' + E.dataBR(f.fechamento) + ' · vence ' + E.dataBR(f.vencimento) + ' <span class="badge ' + BADGE_FAT[f.status] + '" id="statusFatura">' + STATUS_FAT[f.status] + '</span></div><div class="v num" id="totalFatura">' + brl(f.total) + '</div></div>' +
+      (l.total ? '<div class="mini"><div><small>Disponível</small><b class="num">' + brl(l.disponivel) + '</b></div><div><small>Parcelas futuras prendem</small><b class="num">' + brl(l.futuras) + '</b></div></div>' : '') + '</section>';
+    html += '<div class="acoes"><button class="btn sec peq" data-a="novaCompra" data-c="' + esc(c.id) + '">+ Compra</button>' +
+      (f.total > 0 && f.status !== 'aberta' ? '<button class="btn sec peq" data-a="pagarFatura" id="btnPagar">' + (f.status === 'paga' ? 'Desmarcar paga' : 'Marcar como paga') + '</button>' : '') + '</div>';
+    html += '<div class="lista" id="itensFatura">' + (f.itens.length ? f.itens.map(function (i) {
+      var sub = E.dataBR(i.data) + (i.total > 1 ? ' · ' + i.n + '/' + i.total : '') + (i.tipo === 'emprestimo' ? ' · empréstimo' : '');
+      return linha(esc(i.descricao || 'Compra'), sub, brl(i.valor), 'data-a="' + (i.tipo === 'compra' ? 'editCompra' : 'editEmprestimo') + '" data-id="' + esc(i.id) + '"');
+    }).join('') : '<div class="vazio">Nada nesta fatura.</div>') + '</div>';
+    return html + '</main>';
+  }
+
   // ------------------------------------------------------------ FOLHAS (formulários)
   function folhaLancar() {
     return cabFolha('Lançar') + '<div class="opcoes">' +
+      '<button class="opcao destaque" data-a="novaCompra">' + ic('compra', 22, '#fff') + '<span style="display:flex;flex-direction:column;gap:2px"><b>Compra no cartão</b><span>Cai na fatura certa, parcelado ou não</span></span></button>' +
       '<button class="opcao" data-a="novaReceita">' + ic('receita', 22, 'var(--pri)') + '<b>Receita</b><span>Honorários, avulsos</span></button>' +
       '<button class="opcao" data-a="novoEmprestimo">' + ic('dividas', 22, 'var(--pri)') + '<b>Empréstimo</b><span>Consignado, maquininha…</span></button>' +
       '<button class="opcao" data-a="novoAumento">' + ic('aumento', 22, 'var(--pri)') + '<b>Aumento</b><span>Só a % e a data</span></button>' +
       '<button class="opcao" data-a="novaRubrica" data-v="provento">' + ic('salario', 22, 'var(--pri)') + '<b>Rubrica</b><span>Provento ou desconto</span></button></div>';
+  }
+
+  // compra no cartão
+  function folhaCompra() {
+    var f = st.f, cs = E.cartoesAtivos(S.db), h = cabFolha(f.id ? 'Editar compra' : 'Compra no cartão');
+    h += '<input class="din grande" id="f_valor_txt" data-f="valor_txt" data-din="1" inputmode="numeric" autocomplete="off" placeholder="0,00" value="' + esc(f.valor_txt || '') + '" style="height:58px;font-size:30px;font-weight:500;border:none;border-bottom:1px solid var(--tinta);outline:none;padding:0;width:100%">';
+    h += campo('Descrição', inTxt('descricao', 'Ex.: Mercado, Farmácia'));
+    h += '<div class="chips" id="chipsCartao">' + cs.map(function (c) { return '<button type="button" class="chip ' + (f.cartao_id === c.id ? 'on' : '') + '" data-a="set" data-f="cartao_id" data-v="' + esc(c.id) + '">' + esc(c.nome) + (c.final ? ' ' + esc(c.final) : '') + '</button>'; }).join('') + '</div>';
+    h += '<div class="lado">' + campo('Data da compra', inData('data')) + campo('Parcelas', '<span class="passo"><button type="button" data-a="parc" data-d="-1" aria-label="Menos">−</button><b id="nParcelas">' + (f.parcelas || 1) + '</b><button type="button" data-a="parc" data-d="1" aria-label="Mais">+</button></span>') + '</div>';
+    h += '<div class="calc" id="prev">' + prevCompra() + '</div>';
+    h += '<button class="btn lin" data-a="salvarCompra" id="btnSalvar">Salvar</button>' + botaoExcluir('compras');
+    return h;
+  }
+  function regCompra() { var f = st.f; return { id: f.id, data: f.data || '', descricao: String(f.descricao || '').trim(), valor: E.lerBRL(f.valor_txt), parcelas: Math.max(1, Math.round(E.num(f.parcelas) || 1)), cartao_id: f.cartao_id || '', origem: f.origem || 'manual', obs: f.obs || '' }; }
+  function prevCompra() {
+    var k = regCompra(), c = porId('cartoes', k.cartao_id);
+    if (!c) return 'Escolha o cartão.';
+    if (!k.data) return 'Informe a data.';
+    var mes = E.faturaDaData(c, k.data), d = E.datasFatura(c, mes), ps = E.parcelas(k.valor, k.parcelas);
+    var t = 'Cai na fatura de <b>' + E.mesBR(mes) + '</b> (vence ' + E.dataBR(d.vencimento) + ')';
+    if (k.parcelas > 1) t += ' · <b class="num">' + k.parcelas + '× de ' + brl(ps[ps.length - 1]) + '</b> até ' + E.mesBR(E.mesAdd(mes, k.parcelas - 1));
+    if (k.valor > 0 && E.num(c.limite_total)) { var l = E.limiteCartao(S.db, c.id, hoje()), livre = l.disponivel + (k.id ? E.num((porId('compras', k.id) || {}).valor) : 0) - k.valor; t += '<br>Disponível depois: <b class="num">' + brl(livre) + '</b>'; }
+    return t;
+  }
+  // cartão
+  function folhaCartao() {
+    var f = st.f, h = cabFolha(f.id ? 'Editar cartão' : 'Novo cartão');
+    h += campo('Nome', inTxt('nome', 'Ex.: Nubank, C6 Carbon'));
+    h += '<div class="lado">' + campo('Banco', inTxt('banco', '')) + campo('Final', inTxt('final', '1234', 'inputmode="numeric" maxlength="4"')) + '</div>';
+    h += campo('Limite total', inDin('limite_txt'));
+    h += '<div class="lado">' + campo('Dia do fechamento', inTxt('dia_fechamento', 'Ex.: 3', 'inputmode="numeric"')) + campo('Dia do vencimento', inTxt('dia_vencimento', 'Ex.: 10', 'inputmode="numeric"')) + '</div>';
+    h += campo('Cor', '<div class="cores">' + CORES.map(function (c) { return '<button type="button" class="cor ' + ((f.cor || CORES[0]) === c ? 'on' : '') + '" style="background:' + c + '" data-a="set" data-f="cor" data-v="' + c + '" aria-label="Cor ' + c + '"></button>'; }).join('') + '</div>');
+    h += campo('Cancelado em (opcional)', inData('cancelado_em'));
+    h += '<button class="btn lin" data-a="salvarCartao" id="btnSalvar">Salvar</button>' + botaoExcluir('cartoes');
+    return h;
   }
 
   // rubrica
@@ -347,7 +440,10 @@
     h += '<div class="lado">' + campo('Valor recebido', inDin('valor_txt')) + campo('Nº de parcelas', inTxt('parcelas', 'Ex.: 48', 'inputmode="numeric"')) + '</div>';
     h += '<div class="lado">' + campo('Valor da parcela', inDin('parcela_txt')) + campo('1ª parcela', inData('primeira')) + '</div>';
     h += '<div class="lado">' + campo('Taxa % a.m. (opcional)', inTxt('taxa_txt', 'calcula sozinho', 'inputmode="decimal"')) + campo('CET % a.m. (opcional)', inTxt('cet_txt', '', 'inputmode="decimal"')) + '</div>';
-    h += sw('em_folha', f.em_folha, 'Descontado em folha');
+    var cs = E.cartoesAtivos(S.db);
+    if (f.tipo !== 'consignado' && cs.length) h += campo('Pago na fatura do cartão', '<div class="chips"><button type="button" class="chip ' + (!f.cartao_id ? 'on' : '') + '" data-a="set" data-f="cartao_id" data-v="">Não</button>' +
+      cs.map(function (c) { return '<button type="button" class="chip ' + (f.cartao_id === c.id ? 'on' : '') + '" data-a="set" data-f="cartao_id" data-v="' + esc(c.id) + '">' + esc(c.nome) + '</button>'; }).join('') + '</div>');
+    if (!f.cartao_id) h += sw('em_folha', f.em_folha, 'Descontado em folha');
     h += campo('Quitado em (opcional)', inData('quitado_em'));
     h += '<div class="calc" id="prev">' + prevEmprestimo() + '</div>';
     h += '<button class="btn lin" data-a="salvarEmprestimo" id="btnSalvar">Salvar</button>' + botaoExcluir('emprestimos');
@@ -356,7 +452,7 @@
   function regEmprestimo() {
     var f = st.f, tx = numBR(f.taxa_txt), cet = numBR(f.cet_txt);
     return { id: f.id, tipo: f.tipo || 'outro', credor: String(f.credor || '').trim(), valor: E.lerBRL(f.valor_txt), parcelas: Math.round(E.num(numBR(f.parcelas))),
-      parcela_valor: E.lerBRL(f.parcela_txt), taxa_am: tx === '' ? '' : tx, cet_am: cet === '' ? '' : cet, primeira: f.primeira || '', em_folha: !!f.em_folha,
+      parcela_valor: E.lerBRL(f.parcela_txt), taxa_am: tx === '' ? '' : tx, cet_am: cet === '' ? '' : cet, primeira: f.primeira || '', em_folha: !f.cartao_id && !!f.em_folha,
       quitado_em: f.quitado_em || '', cartao_id: f.cartao_id || '', obs: f.obs || '' };
   }
   function prevEmprestimo() {
@@ -365,6 +461,7 @@
     var s = E.situacaoEmprestimo(e, E.mesDe(hoje()));
     var t = 'Quitação: <b>' + E.mesBR(s.quitacao) + '</b> · saldo hoje <b class="num">' + brl(s.saldo) + '</b> · ' + s.pagas + '/' + e.parcelas + ' pagas';
     if (e.valor) t += '<br>Taxa ' + (s.taxaInformada ? 'informada' : 'calculada') + ': <b>' + E.pct(s.taxa) + '% a.m.</b> · custo total <b class="num">' + brl(s.custoTotal) + '</b>';
+    if (e.cartao_id) { var cc = porId('cartoes', e.cartao_id); if (cc) t += '<br>Parcelas na fatura do ' + esc(cc.nome) + ' a partir de ' + E.mesBR(E.faturaDaData(cc, e.primeira)) + '.'; }
     if (e.em_folha) {
       var mes = E.mesDe(hoje()), semEste = simular('emprestimos', Object.assign({}, e, { excluido: true })), h = E.holerite(semEste, mes);
       if (E.parcelaNoMes(e, mes) && e.parcela_valor > h.margem.livre + 0.005) t += '<br><b>Passa da margem livre (' + brl(h.margem.livre) + ').</b>';
@@ -425,7 +522,7 @@
   }
   function atualizarPrevia() {
     var el = document.getElementById('prev'); if (!el) return;
-    var fn = { rubrica: prevRubrica, aumento: prevAumento, receita: prevReceita, emprestimo: prevEmprestimo }[st.folha];
+    var fn = { rubrica: prevRubrica, aumento: prevAumento, receita: prevReceita, emprestimo: prevEmprestimo, compra: prevCompra }[st.folha];
     if (fn) try { el.innerHTML = fn(); } catch (e) { console.error(e); }
   }
 
@@ -451,6 +548,7 @@
     set: function (d) {
       st.f[d.f] = d.v;
       if (st.folha === 'emprestimo' && d.f === 'tipo' && !st.f.id) st.f.em_folha = d.v === 'consignado';
+      if (st.folha === 'emprestimo' && d.f === 'tipo' && d.v === 'consignado') st.f.cartao_id = '';
       if (st.folha === 'rubrica' && d.f === 'tipo' && !st.f.id) Object.assign(st.f, d.v === 'desconto' ? { incide_prev: false, incide_ir: false, reajusta: false, base_pct: false } : { incide_prev: true, incide_ir: true, reajusta: true });
       render();
     },
@@ -458,6 +556,48 @@
     excluir: function (d) { S.excluir(d.t, st.f.id); st.folha = null; try { history.back(); } catch (e) {} toast('Excluído'); },
     cfg: function (d) { S.salvar('config', { id: d.id, valor: d.v }); },
     dep: function (d) { var n = Math.max(0, E.num(cfg().dependentes) + Number(d.d)); S.salvar('config', { id: 'dependentes', valor: String(n) }); },
+
+    // cartões
+    verCartao: function (d) { st.param = d.id; st.fatMes = d.m || ''; ir('cartao'); },
+    fatMes: function (d) { st.fatMes = E.mesAdd(st.fatMes, Number(d.d)); render(); },
+    fatAberta: function () { st.fatMes = ''; render(); },
+    novoCartao: function () { abrirFolha('cartao', { cor: CORES[0] }); },
+    editCartao: function (d) { var c = porId('cartoes', d.id); if (c) abrirFolha('cartao', Object.assign({}, c, { limite_txt: E.num(c.limite_total) ? brl(c.limite_total) : '', dia_fechamento: c.dia_fechamento === '' ? '' : String(c.dia_fechamento), dia_vencimento: c.dia_vencimento === '' ? '' : String(c.dia_vencimento) })); },
+    salvarCartao: function () {
+      var f = st.f, df = Math.round(E.num(f.dia_fechamento)), dv = Math.round(E.num(f.dia_vencimento));
+      var atual = f.id ? porId('cartoes', f.id) : null;
+      var r = Object.assign({}, atual || {}, { id: f.id || S.novoId('ca'), nome: String(f.nome || '').trim(), banco: String(f.banco || '').trim(), final: String(f.final || '').replace(/\D/g, '').slice(0, 4),
+        limite_total: E.lerBRL(f.limite_txt), dia_fechamento: df, dia_vencimento: dv, cor: f.cor || CORES[0], cancelado_em: f.cancelado_em || '', membro_id: (atual && atual.membro_id) || '' });
+      delete r.limite_txt;
+      salvarOuAvisar('cartoes', r, [[!r.nome, 'Informe o nome'], [!(df >= 1 && df <= 31), 'Dia do fechamento de 1 a 31'], [!(dv >= 1 && dv <= 31), 'Dia do vencimento de 1 a 31']], 'Cartão salvo');
+    },
+    novaCompra: function (d) {
+      var cs = E.cartoesAtivos(S.db);
+      if (!cs.length) { st.folha = null; toast('Cadastre um cartão primeiro'); ir('cartoes'); return; }
+      var ultimo = st.ultimoCartao && porId('cartoes', st.ultimoCartao) ? st.ultimoCartao : cs[0].id;
+      abrirFolha('compra', { data: hoje(), parcelas: 1, cartao_id: (d && d.c) || (st.tela === 'cartao' ? st.param : ultimo) });
+    },
+    editCompra: function (d) { var k = porId('compras', d.id); if (k) abrirFolha('compra', Object.assign({}, k, { valor_txt: brl(k.valor), parcelas: E.num(k.parcelas) || 1 })); },
+    parc: function (d) { st.f.parcelas = Math.min(48, Math.max(1, (E.num(st.f.parcelas) || 1) + Number(d.d))); var b = document.getElementById('nParcelas'); if (b) b.textContent = st.f.parcelas; atualizarPrevia(); },
+    salvarCompra: function () {
+      var k = regCompra();
+      if (salvarOuAvisar('compras', k, [[!(k.valor > 0), 'Informe o valor'], [!k.cartao_id, 'Escolha o cartão'], [!E.valida(k.data), 'Informe a data'], [!k.descricao, 'Informe a descrição']], 'Compra salva')) st.ultimoCartao = k.cartao_id;
+    },
+    pagarFatura: function () {
+      var c = porId('cartoes', st.param), mes = st.fatMes, f = E.fatura(S.db, c.id, mes, hoje()), pg = E.pagamentoFatura(S.db, c.id, mes);
+      var paga = !(pg && E.bool(pg.paga));
+      S.salvar('faturas', { id: (pg && pg.id) || (c.id + '|' + mes), cartao_id: c.id, mes: mes, paga: paga, pago_valor: paga ? f.total : '', pago_em: paga ? hoje() : '' });
+      toast(paga ? 'Fatura marcada como paga' : 'Fatura desmarcada');
+    },
+    enviarMilhas: function () { S.enviarMilhas().then(function () { var m = S.meta.milhas; toast(m && m.ok ? 'Enviado ao Minhas Milhas' : 'Não enviou — veja o motivo'); }); },
+    trazerMilhas: function () {
+      toast('Buscando no Minhas Milhas…');
+      S.cartoesDoMilhas().then(function (lista) {
+        var novos = 0;
+        lista.forEach(function (c) { if (!porId('cartoes', c.id)) { var r = Object.assign({}, c); delete r.atualizado_em; r.limite_total = r.limite_total || ''; S.salvar('cartoes', r); novos++; } });
+        toast(novos ? novos + ' cartão(ões) trazidos — informe limite e dias da fatura' : 'Nenhum cartão novo no Milhas');
+      }).catch(function (e) { toast(e.message || 'Não consegui falar com o Milhas'); });
+    },
 
     novaRubrica: function (d) {
       var prov = d.v !== 'desconto', primeira = !vivos('rubricas').some(function (r) { return r.tipo === 'provento'; });
@@ -528,12 +668,13 @@
 
   // ------------------------------------------------------------ desenho
   function nav() {
-    var b = function (t, n, rot) { return '<button data-a="ir" data-t="' + t + '" class="' + (st.tela === t || (t === 'mais' && st.tela === 'tabelas') ? 'on' : '') + '">' + ic(n) + '<span>' + rot + '</span></button>'; };
-    return '<nav class="nav" aria-label="Navegação">' + b('mes', 'mes', 'Mês') + b('salario', 'salario', 'Salário') +
-      '<button class="mais" data-a="lancar" aria-label="Lançar">' + ic('lancar', 26, '#fff', 2.2) + '</button>' + b('dividas', 'dividas', 'Dívidas') + b('mais', 'config', 'Mais') + '</nav>';
+    var grupo = { tabelas: 'mais', cartao: 'cartoes' }, atual = grupo[st.tela] || st.tela;
+    var b = function (t, n, rot, cls) { return '<button data-a="ir" data-t="' + t + '" class="' + (atual === t ? 'on' : '') + (cls ? ' ' + cls : '') + '">' + ic(n, 21) + '<span>' + rot + '</span></button>'; };
+    return '<nav class="nav" aria-label="Navegação">' + b('mes', 'mes', 'Mês') + b('cartoes', 'cartao', 'Cartões') +
+      '<button class="mais" data-a="lancar" aria-label="Lançar">' + ic('lancar', 22, '#fff', 2) + '</button>' + b('dividas', 'dividas', 'Dívidas') + b('salario', 'salario', 'Salário', 'so-desk') + b('mais', 'config', 'Mais') + '</nav>';
   }
-  var TELAS = { mes: telaMes, salario: telaSalario, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas };
-  var FOLHAS = { lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela };
+  var TELAS = { mes: telaMes, salario: telaSalario, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas, cartoes: telaCartoes, cartao: telaCartao };
+  var FOLHAS = { lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao };
   function campoEmFoco() { var a = document.activeElement; return !!(a && raiz.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); }
   function render() {
     var html;
