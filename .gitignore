@@ -1,3 +1,5 @@
 node_modules/
 __pycache__/
 .clasp.json
+cadastro-inicial.json
+*.local.json

@@ -12,14 +12,15 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.1.0';
+var VERSAO_API = '1.2.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
 var TABELAS = {
   config:            ['id', 'valor', 'atualizado_em', 'excluido'],
   tabelas_fiscais:   ['id', 'tipo', 'vigencia', 'dados', 'obs', 'atualizado_em', 'excluido'],
-  rubricas:          ['id', 'nome', 'tipo', 'forma', 'valor', 'base_pct', 'reajusta', 'incide_prev', 'incide_ir', 'deduz_ir', 'inicio', 'fim', 'obs', 'atualizado_em', 'excluido'],
+  rubricas:          ['id', 'nome', 'tipo', 'forma', 'valor', 'base_pct', 'reajusta', 'incide_prev', 'incide_ir', 'deduz_ir', 'inicio', 'fim', 'obs', 'atualizado_em', 'excluido',
+                      'bases', 'quantidade', 'anexos'],   // Leva 3
   aumentos:          ['id', 'data', 'pct', 'obs', 'atualizado_em', 'excluido'],
   receitas:          ['id', 'data', 'descricao', 'cliente', 'valor', 'parte_pct', 'livro_caixa', 'carne_leao', 'obs', 'atualizado_em', 'excluido'],
   emprestimos:       ['id', 'tipo', 'credor', 'valor', 'parcelas', 'parcela_valor', 'taxa_am', 'cet_am', 'primeira', 'em_folha', 'cartao_id', 'quitado_em', 'obs', 'atualizado_em', 'excluido'],
@@ -34,11 +35,11 @@ var NOMES_ABAS = { config: 'Config', tabelas_fiscais: 'Tabelas_Fiscais', rubrica
   receitas: 'Receitas_Avulsas', emprestimos: 'Emprestimos', emprestimo_pagtos: 'Emprestimo_Pagtos', cartoes: 'Cartoes', compras: 'Compras', faturas: 'Faturas' };
 var CAMPOS_BOOL = { excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1, cobranded: 1, paga: 1 };
 var CAMPOS_NUM = { valor: 1, pct: 1, parte_pct: 1, livro_caixa: 1, parcelas: 1, parcela_valor: 1, taxa_am: 1, cet_am: 1,
-  pts_por_dolar: 1, anuidade: 1, anuidade_desc: 1, anuidade_mensal: 1, vip_acessos: 1, limite_total: 1, dia_fechamento: 1, dia_vencimento: 1, pago_valor: 1 };
+  pts_por_dolar: 1, anuidade: 1, anuidade_desc: 1, anuidade_mensal: 1, vip_acessos: 1, limite_total: 1, dia_fechamento: 1, dia_vencimento: 1, pago_valor: 1, quantidade: 1 };
 var CAMPOS_DATA = { vigencia: 1, inicio: 1, fim: 1, data: 1, primeira: 1, quitado_em: 1, anuidade_ate: 1, anuidade_inicio: 1, cancelado_em: 1, pago_em: 1 };
 var TIPOS_VALIDOS = {
-  tabelas_fiscais: { tipo: { irpf: 1, irpf_redutor: 1, prev_rpps: 1, prev_inss: 1 } },
-  rubricas: { tipo: { provento: 1, desconto: 1 }, forma: { fixo: 1, pct: 1 } },
+  tabelas_fiscais: { tipo: { irpf: 1, irpf_redutor: 1, prev_rpps: 1, prev_inss: 1, salarial: 1 } },
+  rubricas: { tipo: { provento: 1, desconto: 1 }, forma: { fixo: 1, pct: 1, tabela: 1, quinquenio: 1, hora_extra: 1 } },
   emprestimos: { tipo: { consignado: 1, maquininha: 1, pessoal: 1, rotativo: 1, parc_fatura: 1, outro: 1 } }
 };
 var LIMITE_CELULA_ = 48000;   // o Sheets aceita no máximo 50.000 caracteres por célula
@@ -58,6 +59,7 @@ function doPost(e) {
     else if (req.acao === 'pull') r = pull_(req.desde || '');
     else if (req.acao === 'push') r = push_(req.ops || []);
     else if (req.acao === 'milhas_cartoes') r = milhasCartoes_();
+    else if (req.acao === 'upload') r = upload_(req);
     else if (req.acao === 'milhas_sync') r = milhasSync_();
     else throw erro_('acao_invalida', 'Ação desconhecida: ' + req.acao + '. O servidor pode estar desatualizado.');
     r.ok = true;
@@ -206,6 +208,8 @@ function validar_(tabela, r) {
   if (tabela === 'faturas' && !/^\d{4}-\d{2}$/.test(String(r.mes || ''))) throw erro_('registro_invalido', 'Mês da fatura inválido.');
   if (tabela === 'compras' && !(Number(r.valor) > 0)) throw erro_('registro_invalido', 'Compra sem valor.');
   if (tabela === 'cartoes' && r.gastos && typeof r.gastos === 'object') r.gastos = JSON.stringify(r.gastos);
+  if (tabela === 'rubricas' && r.bases && typeof r.bases === 'object') r.bases = JSON.stringify(r.bases);
+  if (tabela === 'rubricas' && r.anexos && typeof r.anexos === 'object') r.anexos = JSON.stringify(r.anexos);
   if (tabela === 'tabelas_fiscais' && r.dados) { try { JSON.parse(typeof r.dados === 'string' ? r.dados : JSON.stringify(r.dados)); } catch (e) { throw erro_('registro_invalido', 'Tabela fiscal com dados inválidos.'); } }
 }
 
@@ -295,6 +299,21 @@ function subpasta_(nome) {
   var pai = pastaPai_(), it = pai.getFoldersByName(nome);
   return it.hasNext() ? it.next() : pai.createFolder(nome);
 }
+/** Leva 3: anexo (portaria, holerite…) numa subpasta da pasta pai. Devolve { id, url, nome }. */
+var TIPOS_ANEXO_ = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+var PASTAS_ANEXO_ = { portarias: 'Portarias', holerites: 'Holerites', outros: 'Outros' };
+function upload_(req) {
+  var ext = TIPOS_ANEXO_[req.mime];
+  if (!ext) throw erro_('anexo_invalido', 'Envie PDF ou imagem (JPG, PNG).');
+  var b64 = String(req.base64 || '').replace(/^data:[^,]*,/, '');
+  if (!b64) throw erro_('anexo_invalido', 'Arquivo vazio.');
+  if (b64.length > 14 * 1024 * 1024) throw erro_('anexo_grande', 'Arquivo maior que 10 MB.');
+  var nome = String(req.nome || ('anexo.' + ext)).replace(/[\\/:*?"<>|]/g, '_').slice(0, 120);
+  var pasta = subpasta_(PASTAS_ANEXO_[req.pasta] || PASTAS_ANEXO_.outros);
+  var arq = pasta.createFile(Utilities.newBlob(Utilities.base64Decode(b64), req.mime, nome));
+  return { anexo: { id: arq.getId(), url: arq.getUrl(), nome: arq.getName() } };
+}
+
 /** Garante que a planilha está dentro da pasta pai (move se estiver em outro lugar). */
 function planilhaNaPasta_(ssId) {
   var pai = pastaPai_(), arq = DriveApp.getFileById(ssId), pais = arq.getParents(), ja = false;

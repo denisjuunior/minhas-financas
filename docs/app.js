@@ -128,12 +128,13 @@
       var parte = E.parteDe(r);
       html += linha(esc(r.descricao || 'Receita'), E.dataBR(r.data) + (r.cliente ? ' · ' + esc(r.cliente) : '') + (E.num(r.parte_pct) && E.num(r.parte_pct) !== 100 ? ' · sua parte ' + E.pct(r.parte_pct) + '% de ' + brl(r.valor) : ''), brl(parte), 'data-a="editReceita" data-id="' + esc(r.id) + '"', 'pos');
     });
+    h.beneficios.forEach(function (b) { html += linha(esc(b.nome), 'cartão benefício · fora da sobra', '<span style="color:var(--cinza)">' + brl(b.valor) + '</span>'); });
     if (v.carneLeao.valor > 0) html += linha('Carnê-leão estimado', 'sobre ' + brl(v.carneLeao.base) + ' de honorários', '-' + brl(v.carneLeao.valor), '', 'neg');
     if (h.vazio && !v.avulsas.length) html += '<div class="vazio" style="padding:8px">Nada lançado neste mês.</div>';
     html += '</div>';
 
     // comprometido
-    html += '<div class="secao"><span class="lbl">Comprometido</span><button class="btn sec peq" data-a="ir" data-t="cartoes">Cartões</button></div><div class="lista" id="listaComprometido">';
+    html += '<div class="secao c-neg"><span class="lbl">Comprometido</span><button class="btn sec peq" data-a="ir" data-t="cartoes">Cartões</button></div><div class="lista" id="listaComprometido">';
     v.comprometido.faturas.forEach(function (f) {
       html += linha('Fatura ' + esc(f.cartao.nome || ''), 'vence ' + E.dataBR(f.vencimento) + ' · ' + STATUS_FAT[f.status] + ' · ' + f.itens.length + ' ' + (f.itens.length === 1 ? 'item' : 'itens'), '-' + brl(f.total), 'data-a="verCartao" data-id="' + esc(f.cartao.id) + '" data-m="' + f.mes + '"', 'neg');
     });
@@ -145,7 +146,7 @@
 
     // projeção
     var p = E.projecao(S.db, st.mes, 12), max = Math.max.apply(null, p.map(function (x) { return Math.abs(x.sobra); }).concat([1]));
-    html += '<div class="secao"><span class="lbl">Próximos 12 meses · sobra</span></div><div class="lista proj" id="projecao">' + p.map(function (x) {
+    html += '<div class="secao c-azul"><span class="lbl">Próximos 12 meses · sobra</span></div><div class="lista proj" id="projecao">' + p.map(function (x) {
       var w = Math.max(2, Math.round(Math.abs(x.sobra) / max * 100));
       return '<button class="linha' + (x.mes === st.mes ? ' on' : '') + '" data-a="irMes" data-m="' + x.mes + '"><span class="mes">' + E.mesBR(x.mes) + '</span><span class="trilho"><i class="' + (x.sobra < 0 ? 'neg' : '') + '" style="width:' + w + '%"></i>' +
         (x.terminam.length ? '<em>acaba: ' + esc(x.terminam.map(function (t) { return t.nome; }).join(', ')) + '</em>' : '') + '</span><span class="v num' + (x.sobra < 0 ? ' neg' : '') + '">' + brl(x.sobra, true) + '</span></button>';
@@ -159,24 +160,34 @@
     var html = '<main class="tela">' + cabecalho('Salário') + navMes();
     html += '<section class="total"><div><div class="k">Líquido</div><div class="v num" id="liquido">' + brl(h.liquido) + '</div></div>' +
       '<div class="mini"><div><small>Bruto</small><b class="num" id="bruto">' + brl(h.bruto) + '</b></div><div><small>Descontos</small><b class="num">' + brl(h.totalDescontos) + '</b></div></div></section>';
+    var fu = h.funcional, temFicha = fu.cargo || fu.admissao || fu.referencia;
+    html += '<button class="ficha" data-a="funcional" id="ficha"><span class="linha1"><span style="display:flex;flex-direction:column;gap:2px"><b>' + esc(fu.cargo || 'Cadastro funcional') + '</b><small>' +
+      esc(temFicha ? [fu.matricula ? 'Matrícula ' + fu.matricula : '', fu.vinculo, fu.admissao ? 'admissão ' + E.dataBR(fu.admissao) : ''].filter(Boolean).join(' · ') : 'Admissão, referência, quinquênios, carga horária e benefícios') + '</small></span>' + ic('editar', 16) + '</span>' +
+      (temFicha ? '<span class="etiquetas">' + (h.referencia ? '<span class="etq verde">' + esc(h.referencia) + (fu.tabela ? ' · ' + esc(fu.tabela) : '') + '</span>' : '') +
+        (fu.admissao ? '<span class="etq lilas">' + h.quinquenios + ' quinquênio' + (h.quinquenios === 1 ? '' : 's') + ' (' + E.pct(h.quinquenios * E.num(fu.quinquenio_pct)) + '%)</span>' : '') +
+        '<span class="etq azul">hora ' + brl(h.valorHora) + ' (÷' + h.divisor + ')</span>' + (h.beneficios.length ? '<span class="etq areia">alimentação ' + brl(h.beneficios[0].valor) + '</span>' : '') + '</span>' : '') + '</button>';
     html += '<div class="acoes"><button class="btn sec peq" data-a="novaRubrica" data-v="provento">+ Provento</button><button class="btn sec peq" data-a="novaRubrica" data-v="desconto">+ Desconto</button><button class="btn sec peq" data-a="novoAumento">' + ic('aumento', 16) + ' Aumento %</button></div>';
 
     html += '<div class="secao"><span class="lbl">Proventos</span></div><div class="lista" id="proventos">';
     if (!h.proventos.length) html += '<div class="vazio" style="padding:8px">Nenhum provento neste mês.</div>';
     h.proventos.forEach(function (p) {
       var r = p.rubrica, sub = [];
-      if (p.pct != null) sub.push(E.pct(p.pct) + '% da base');
+      if (r.forma === 'tabela') sub.push(p.semTabela ? 'sem valor na tabela para ' + (p.ref || 'a referência') : esc(p.ref) + ' · tabela de ' + E.dataBR(p.tabela.vigencia));
+      if (r.forma === 'quinquenio') sub.push(p.quinquenios + ' × ' + E.pct(E.num(h.funcional.quinquenio_pct)) + '% = ' + E.pct(p.pct) + '%');
+      else if (r.forma === 'hora_extra') sub.push(E.pct(p.horas) + ' h × ' + brl(p.valorHora) + ' + ' + E.pct(p.pct) + '%');
+      else if (p.pct != null) sub.push(E.pct(p.pct) + '% da base');
+      var bs = E.BASES.filter(function (b) { return E.incide(r, b.id); }).map(function (b) { return BASES_CURTO[b.id]; });
+      sub.push(bs.length ? 'entra em ' + bs.join(', ') : 'não entra em base');
+      if ((E.json(r.anexos, []) || []).length) sub.push('📎');
       if (p.aumentos) sub.push('com ' + p.aumentos + ' aumento' + (p.aumentos > 1 ? 's' : ''));
-      if (!E.bool(r.incide_prev) && !E.bool(r.incide_ir)) sub.push('sem desconto');
-      else { if (!E.bool(r.incide_prev)) sub.push('sem previdência'); if (!E.bool(r.incide_ir)) sub.push('sem IR'); }
       if (r.fim) sub.push('até ' + E.mesBR(E.mesDe(r.fim)));
       html += linha(esc(p.nome), sub.join(' · '), brl(p.valor), 'data-a="editRubrica" data-id="' + esc(p.id) + '"');
     });
     html += '</div>';
 
-    html += '<div class="secao"><span class="lbl">Descontos</span></div><div class="lista" id="descontos">';
+    html += '<div class="secao c-neg"><span class="lbl">Descontos</span></div><div class="lista" id="descontos">';
     var prevNome = h.regime === 'inss' ? 'INSS' : 'Previdência (RPPS)';
-    html += linha(prevNome, h.tabPrev ? h.prev.explica + (h.prev.explica === 'progressiva' ? ' · efetiva ' + E.pct(h.prev.efetiva) + '%' : '') + ' · tabela de ' + E.dataBR(h.tabPrev.vigencia) : 'sem tabela cadastrada', '-' + brl(h.prev.valor), 'data-a="ir" data-t="tabelas"', 'neg');
+    html += linha(prevNome, h.tabPrev ? h.prev.explica + ' de ' + brl(h.prev.base) + (h.prev.explica === 'progressiva' ? ' · efetiva ' + E.pct(h.prev.efetiva) + '%' : '') + ' · tabela de ' + E.dataBR(h.tabPrev.vigencia) : 'sem tabela cadastrada', '-' + brl(h.prev.valor), 'data-a="ir" data-t="tabelas"', 'neg');
     var ir = h.ir, irSub = h.tabIR ? 'base ' + brl(ir.base) + ' · ' + (ir.simplificado ? 'desconto simplificado' : 'deduções legais') + ' · ' + E.pct(ir.aliquota) + '%' + (ir.redutor > 0 ? ' · redutor ' + brl(ir.redutor) : '') : 'sem tabela cadastrada';
     html += linha('IRPF', irSub, '-' + brl(ir.valor), 'data-a="ir" data-t="tabelas" id="linhaIR"', 'neg');
     h.descontos.forEach(function (d) { html += linha(esc(d.nome), (d.pct != null ? E.pct(d.pct) + '% do bruto' : '') + (E.bool(d.rubrica.deduz_ir) ? (d.pct != null ? ' · ' : '') + 'deduz do IR' : ''), '-' + brl(d.valor), 'data-a="editRubrica" data-id="' + esc(d.id) + '"', 'neg'); });
@@ -196,6 +207,10 @@
         return linha('+' + E.pct(a.pct) + '%', E.dataBR(a.data) + (a.obs ? ' · ' + esc(a.obs) : ''), '', 'data-a="editAumento" data-id="' + esc(a.id) + '"');
       }).join('') + '</div>';
     }
+    var ev = E.carreira(S.db, E.mesDe(hoje()), 8);
+    if (ev.length) html += '<div class="secao c-lilas"><span class="lbl">Próximas mudanças no salário</span></div><div class="lista marcos" id="carreira">' + ev.map(function (e) {
+      return '<div class="linha"><span class="quando num">' + E.dataBR(e.data) + '</span><span class="ponto-ev" style="background:' + (e.tipo === 'referencia' ? 'var(--pri)' : e.tipo === 'ambos' ? 'var(--areia)' : 'var(--lilas)') + '"></span><span class="meio"><span class="n">' + esc(e.titulo) + '</span><span class="s">bruto ' + brl(e.bruto) + '</span></span><span class="v num pos">+' + brl(e.difLiquido) + '</span></div>';
+    }).join('') + '</div>';
     html += '<button class="sync" data-a="ir" data-t="mais">' + 'Dependentes: ' + E.num(c.dependentes) + ' · Regime: ' + (h.regime === 'inss' ? 'INSS' : 'RPPS') + ' · ajustar ›</button>';
     return html + '</main>';
   }
@@ -234,7 +249,9 @@
       campo('Regime de previdência', '<div class="seg">' + [['rpps', 'RPPS (servidor)'], ['inss', 'INSS']].map(function (o) { return '<button class="' + ((c.regime_prev || 'rpps') === o[0] ? 'on' : '') + '" data-a="cfg" data-id="regime_prev" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>') +
       '<div class="trava"><span>Dependentes para o IR</span><span class="passo"><button data-a="dep" data-d="-1" aria-label="Menos">−</button><b id="dependentes">' + E.num(c.dependentes) + '</b><button data-a="dep" data-d="1" aria-label="Mais">+</button></span></div>' +
       campo('Margem consignável (%)', '<input id="cfgMargem" data-cfg="margem_pct" inputmode="decimal" value="' + esc(fmtNum(c.margem_pct === undefined ? 35 : c.margem_pct)) + '">', 'Confira o % na lei do seu regime.') + '</div>';
-    html += '<div class="lista">' + linha('Salário', 'holerite calculado, aumentos e margem', '›', 'data-a="ir" data-t="salario"') + linha('Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
+    html += '<div class="lista">' + linha('Salário', 'holerite calculado, aumentos e margem', '›', 'data-a="ir" data-t="salario"') + linha('Cadastro funcional', 'admissão, referência, quinquênios, horas e benefícios', '›', 'data-a="funcional"') + linha('Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
+    html += '<div class="cinza" style="display:flex;flex-direction:column;gap:10px"><span class="lbl">Backup</span><div class="acoes"><button class="btn sec peq" data-a="exportar">Baixar backup</button>' +
+      '<label class="enviar" style="border-style:solid">Importar arquivo<input type="file" id="importar" accept="application/json,.json" data-importar="1"></label></div></div>';
     // sincronização
     var syncTxt = S.meta.modo === 'local' ? 'Dados só neste aparelho' : (S.meta.ultimaSync ? 'Última: ' + new Date(S.meta.ultimaSync).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'Ainda não sincronizou');
     html += '<div class="cinza" style="display:flex;flex-direction:column;gap:10px"><span class="lbl">Sincronização</span><div style="font-size:14px">' + esc(syncTxt) +
@@ -259,6 +276,7 @@
   }
   function resumoTabela(t) {
     var d = E.json(t.dados, {});
+    if (t.tipo === 'salarial') { var ks = Object.keys(d.refs || {}).sort(); return (d.nome || 'Tabela') + ' · ' + (ks.length ? ks[0] + ' ' + brl(d.refs[ks[0]]) + ' a ' + ks[ks.length - 1] + ' ' + brl(d.refs[ks[ks.length - 1]]) : 'sem valores'); }
     if (t.tipo === 'irpf') return (d.faixas || []).length + ' faixas · dependente ' + brl(d.dependente) + ' · simplificado ' + brl(d.simplificado);
     if (t.tipo === 'irpf_redutor') return 'zera até ' + brl(d.isento_ate) + ' · reduz até ' + brl(d.ate);
     if (d.modo === 'progressiva') return 'progressiva · ' + (d.faixas || []).length + ' faixas' + (E.num(d.teto) ? ' · teto ' + brl(d.teto) : '');
@@ -360,28 +378,68 @@
     return h;
   }
 
+  // cadastro funcional
+  function folhaFuncional() {
+    var f = st.f, h = cabFolha('Cadastro funcional');
+    var tabs = {}; vivos('tabelas_fiscais').forEach(function (t) { if (t.tipo === 'salarial') { var n = E.json(t.dados, {}).nome; if (n) tabs[n] = 1; } });
+    var refs = []; for (var i = 1; i <= 15; i++) refs.push('R-' + E.pad(i));
+    h += '<div class="lado">' + campo('Matrícula', inTxt('matricula', '')) + campo('Admissão', inData('admissao')) + '</div>';
+    h += campo('Cargo', inTxt('cargo', 'Ex.: Agente Administrativo'));
+    h += '<div class="lado">' + campo('Vínculo', inTxt('vinculo', 'Ex.: Estatutário')) + campo('Lotação', inTxt('lotacao', '')) + '</div>';
+    h += '<div class="lado">' + campo('Tabela salarial', '<select id="f_tabela" data-f="tabela"><option value="">—</option>' + Object.keys(tabs).sort().map(function (n) { return '<option ' + (f.tabela === n ? 'selected' : '') + '>' + esc(n) + '</option>'; }).join('') + '</select>') +
+      campo('Referência atual', '<select id="f_referencia" data-f="referencia"><option value="">—</option>' + refs.map(function (r) { return '<option ' + (f.referencia === r ? 'selected' : '') + '>' + r + '</option>'; }).join('') + '</select>') + '</div>';
+    h += '<div class="lado">' + campo('Próxima referência em', inData('proxima_ref')) + campo('Sobe a cada (anos)', inTxt('ref_intervalo_anos', '2', 'inputmode="numeric"')) + '</div>';
+    h += '<div class="lado">' + campo('Quinquênio (% cada)', inTxt('quinquenio_pct', '5', 'inputmode="decimal"')) + campo('A cada (anos)', inTxt('quinquenio_anos', '5', 'inputmode="numeric"')) + '</div>';
+    h += '<div class="lado">' + campo('Carga semanal (h)', inTxt('carga_semanal', '40', 'inputmode="numeric"')) + campo('Divisor da hora (mês)', inTxt('divisor_horas', '200', 'inputmode="numeric"')) + '</div>';
+    h += '<div class="lado">' + campo('Auxílio-alimentação (cartão)', inDin('aux_txt')) + campo('Auxílio-saúde', inDin('saude_txt')) + '</div>';
+    h += campo('Anotações', '<textarea id="f_obs" data-f="obs" rows="2">' + esc(f.obs || '') + '</textarea>');
+    h += '<button class="btn lin" data-a="salvarFuncional" id="btnSalvar">Salvar</button>';
+    return h;
+  }
+
   // rubrica
+  var FORMAS_PROV = [['fixo', 'Valor'], ['tabela', 'Tabela'], ['pct', '%'], ['quinquenio', 'Quinquênio'], ['hora_extra', 'Hora extra']];
+  var BASES_CURTO = { prev: 'Prev.', ir: 'IR', adicional: 'Adic.', hora_extra: 'HE', margem: 'Margem' };
   function folhaRubrica() {
-    var f = st.f, prov = f.tipo !== 'desconto';
+    var f = st.f, prov = f.tipo !== 'desconto', forma = f.forma || 'fixo';
     var h = cabFolha(f.id ? 'Editar rubrica' : (prov ? 'Novo provento' : 'Novo desconto'));
     h += seg('tipo', prov ? 'provento' : 'desconto', [['provento', 'Provento'], ['desconto', 'Desconto']]);
-    h += campo('Nome', inTxt('nome', prov ? 'Ex.: Vencimento, Adicional por tempo' : 'Ex.: Sindicato, Plano de saúde'));
-    h += seg('forma', f.forma === 'pct' ? 'pct' : 'fixo', [['fixo', 'Valor'], ['pct', prov ? '% da base' : '% do bruto']]);
-    h += f.forma === 'pct' ? campo('Percentual', inTxt('valor_pct', 'Ex.: 10', 'inputmode="decimal"')) : campo('Valor', inDin('valor_txt'));
+    h += campo('Nome', inTxt('nome', prov ? 'Ex.: Vencimento, Função gratificada' : 'Ex.: Sindicato, Plano de saúde'));
     if (prov) {
-      if (f.forma !== 'pct') h += sw('base_pct', f.base_pct, 'É base dos adicionais em %') + sw('reajusta', f.reajusta, 'Reajusta com os aumentos');
-      h += sw('incide_prev', f.incide_prev, 'Desconta previdência') + sw('incide_ir', f.incide_ir, 'Desconta IR');
-    } else h += sw('deduz_ir', f.deduz_ir, 'Pensão alimentícia (deduz do IR)');
+      h += '<div class="chips" id="formas">' + FORMAS_PROV.map(function (o) { return '<button type="button" class="chip ' + (forma === o[0] ? 'on' : '') + '" data-a="set" data-f="forma" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>';
+      if (forma === 'fixo') h += campo('Valor', inDin('valor_txt'));
+      if (forma === 'pct') h += campo('Percentual sobre a base "Adicionais"', inTxt('valor_pct', 'Ex.: 10', 'inputmode="decimal"'));
+      if (forma === 'tabela') h += '<div class="calc">Valor da tabela salarial pela sua referência no mês (cadastro funcional).</div>';
+      if (forma === 'quinquenio') h += '<div class="calc">Automático: nº de quinquênios desde a admissão × % por quinquênio, sobre a base "Adicionais".</div>';
+      if (forma === 'hora_extra') h += '<div class="lado">' + campo('Horas', inTxt('quantidade', 'Ex.: 10', 'inputmode="decimal"')) + campo('Adicional %', inTxt('valor_pct', '50', 'inputmode="decimal"')) + '</div>';
+      if (forma === 'fixo' || forma === 'tabela') h += sw('reajusta', f.reajusta, 'Reajusta com os aumentos');
+      h += campo('Entra na base de', '<div class="chips" id="bases">' + E.BASES.map(function (b) {
+        var on = (f.bases || []).indexOf(b.id) >= 0;
+        return '<button type="button" class="chip ' + (on ? 'on' : '') + '" data-a="base" data-b="' + b.id + '" aria-pressed="' + on + '">' + b.nome + '</button>';
+      }).join('') + '</div>');
+    } else {
+      h += seg('forma', forma === 'pct' ? 'pct' : 'fixo', [['fixo', 'Valor'], ['pct', '% do bruto']]);
+      h += forma === 'pct' ? campo('Percentual', inTxt('valor_pct', 'Ex.: 1', 'inputmode="decimal"')) : campo('Valor', inDin('valor_txt'));
+      h += sw('deduz_ir', f.deduz_ir, 'Pensão alimentícia (deduz do IR)');
+    }
     h += '<div class="lado">' + campo('Desde', inData('inicio')) + campo('Até (opcional)', inData('fim')) + '</div>';
+    if (f.id && !f.fim) h += '<button type="button" class="btn sec peq" data-a="encerrarRubrica" style="align-self:flex-start">Encerrar neste mês</button>';
+    h += campo('Portarias e documentos (opcional)', '<div class="anexos" id="anexos">' + (f.anexos || []).map(function (x, i) {
+      return '<div class="anexo"><a href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.nome) + '</a><button type="button" class="x" data-a="tirarAnexo" data-i="' + i + '" aria-label="Tirar anexo" style="border:none;background:none;color:var(--cinza)">×</button></div>';
+    }).join('') + '<label class="enviar">' + (st.enviando ? 'Enviando…' : '+ Anexar portaria (PDF ou foto)') + '<input type="file" id="upPortaria" accept="application/pdf,image/*" data-up="portarias"></label></div>');
     h += '<div class="calc" id="prev">' + prevRubrica() + '</div>';
     h += '<button class="btn lin" data-a="salvarRubrica" id="btnSalvar">Salvar</button>' + botaoExcluir('rubricas');
     return h;
   }
   function regRubrica() {
-    var f = st.f;
-    return { id: f.id, nome: String(f.nome || '').trim(), tipo: f.tipo === 'desconto' ? 'desconto' : 'provento', forma: f.forma === 'pct' ? 'pct' : 'fixo',
-      valor: f.forma === 'pct' ? E.num(numBR(f.valor_pct)) : E.lerBRL(f.valor_txt), base_pct: !!f.base_pct, reajusta: !!f.reajusta,
-      incide_prev: !!f.incide_prev, incide_ir: !!f.incide_ir, deduz_ir: !!f.deduz_ir, inicio: f.inicio || '', fim: f.fim || '', obs: f.obs || '' };
+    var f = st.f, prov = f.tipo !== 'desconto', forma = prov ? (f.forma || 'fixo') : (f.forma === 'pct' ? 'pct' : 'fixo');
+    var bases = prov ? (f.bases || []).slice() : [];
+    var valor = forma === 'fixo' ? E.lerBRL(f.valor_txt) : (forma === 'pct' || forma === 'hora_extra') ? E.num(numBR(f.valor_pct === '' || f.valor_pct == null ? (forma === 'hora_extra' ? '50' : '') : f.valor_pct)) : '';
+    return { id: f.id, nome: String(f.nome || '').trim(), tipo: prov ? 'provento' : 'desconto', forma: forma, valor: valor,
+      quantidade: forma === 'hora_extra' ? E.num(numBR(f.quantidade)) : '', bases: JSON.stringify(bases),
+      base_pct: bases.indexOf('adicional') >= 0, incide_prev: bases.indexOf('prev') >= 0, incide_ir: bases.indexOf('ir') >= 0,
+      reajusta: (forma === 'fixo' || forma === 'tabela') && prov ? !!f.reajusta : false, deduz_ir: !prov && !!f.deduz_ir,
+      inicio: f.inicio || '', fim: f.fim || '', obs: f.obs || '', anexos: JSON.stringify(f.anexos || []) };
   }
   function prevRubrica() {
     var r = regRubrica(), db = simular('rubricas', r), mes = st.mes;
@@ -473,7 +531,10 @@
   function folhaTabela() {
     var f = st.f, t = f.tipo, h = cabFolha(E.NOMES_TABELAS[t]);
     h += '<div class="lado">' + campo('Vale a partir de', inData('vigencia')) + campo('Base legal', inTxt('obs', 'Ex.: Lei 15.270/2025')) + '</div>';
-    if (t === 'irpf') {
+    if (t === 'salarial') {
+      h += campo('Nome da tabela', inTxt('nome', 'Ex.: Nível Médio'));
+      h += '<div class="refs">' + Object.keys(f.refs || {}).sort().map(function (k) { return '<label>' + esc(k) + '<input data-ref="' + esc(k) + '" value="' + esc(f.refs[k]) + '" inputmode="decimal"></label>'; }).join('') + '</div>';
+    } else if (t === 'irpf') {
       h += '<span class="lbl">Faixas da base mensal</span><div class="faixas"><div class="f lbl" style="font-size:10px"><span>Até (vazio = acima)</span><span>Alíquota %</span><span>Deduzir</span><span></span></div>' +
         (f.faixas || []).map(function (x, i) { return '<div class="f"><input data-fx="' + i + ':ate" value="' + esc(x.ate == null ? '' : brl(x.ate)) + '" inputmode="decimal"><input data-fx="' + i + ':aliq" value="' + esc(fmtNum(x.aliq)) + '" inputmode="decimal"><input data-fx="' + i + ':deduzir" value="' + esc(brl(x.deduzir || 0)) + '" inputmode="decimal"><button class="x" data-a="tirarFaixa" data-i="' + i + '" aria-label="Tirar faixa">×</button></div>'; }).join('') +
         '</div><button class="btn sec peq" data-a="addFaixa" style="align-self:flex-start">+ Faixa</button>';
@@ -490,15 +551,17 @@
           '</div><button class="btn sec peq" data-a="addFaixa" style="align-self:flex-start">+ Faixa</button>';
       } else h += campo('Alíquota %', inTxt('aliquota', '14', 'inputmode="decimal"'));
       h += campo('Teto da base (opcional)', inDin('teto'));
+      h += sw('truncar', f.truncar, 'Cortar os centavos (como no holerite)');
     }
     h += '<button class="btn lin" data-a="salvarTabela" id="btnSalvar">Salvar</button>' + botaoExcluir('tabelas_fiscais');
     return h;
   }
   function formTabela(t, nova) {
     var d = E.json(t.dados, {}), f = { tipo: t.tipo, vigencia: nova ? '' : t.vigencia, obs: nova ? '' : (t.obs || ''), id: nova ? '' : t.id };
-    if (t.tipo === 'irpf') { f.faixas = (d.faixas || []).map(function (x) { return { ate: x.ate, aliq: x.aliq, deduzir: x.deduzir }; }); f.dependente = brl(d.dependente || 0); f.simplificado = brl(d.simplificado || 0); }
+    if (t.tipo === 'salarial') { f.nome = d.nome || ''; f.refs = {}; for (var i = 1; i <= 15; i++) { var k = 'R-' + E.pad(i); f.refs[k] = d.refs && d.refs[k] != null ? brl(d.refs[k]) : ''; } }
+    else if (t.tipo === 'irpf') { f.faixas = (d.faixas || []).map(function (x) { return { ate: x.ate, aliq: x.aliq, deduzir: x.deduzir }; }); f.dependente = brl(d.dependente || 0); f.simplificado = brl(d.simplificado || 0); }
     else if (t.tipo === 'irpf_redutor') { ['isento_ate', 'reducao_max', 'ate'].forEach(function (k) { f[k] = brl(d[k] || 0); }); f.a = fmtNum(d.a); f.b = fmtNum(d.b); }
-    else { f.modo = d.modo === 'progressiva' ? 'progressiva' : 'linear'; f.aliquota = fmtNum(d.aliquota); f.teto = E.num(d.teto) ? brl(d.teto) : ''; f.faixas = (d.faixas || []).map(function (x) { return { ate: x.ate, aliq: x.aliq }; }); }
+    else { f.truncar = d.arred === 'truncar'; f.modo = d.modo === 'progressiva' ? 'progressiva' : 'linear'; f.aliquota = fmtNum(d.aliquota); f.teto = E.num(d.teto) ? brl(d.teto) : ''; f.faixas = (d.faixas || []).map(function (x) { return { ate: x.ate, aliq: x.aliq }; }); }
     return f;
   }
   function dadosTabela() {
@@ -506,9 +569,11 @@
       return (f.faixas || []).map(function (x) { var o = { ate: x.ate === '' || x.ate == null ? null : E.num(x.ate), aliq: E.num(x.aliq) }; if (comDeduzir) o.deduzir = E.num(x.deduzir); return o; })
         .sort(function (a, b) { return (a.ate == null ? Infinity : a.ate) - (b.ate == null ? Infinity : b.ate); });
     };
+    if (f.tipo === 'salarial') { var refs = {}; Object.keys(f.refs || {}).forEach(function (k) { var v = E.lerBRL(f.refs[k]); if (v > 0) refs[k] = v; }); return { nome: String(f.nome || '').trim(), refs: refs }; }
     if (f.tipo === 'irpf') return { faixas: faixas(true), dependente: E.lerBRL(f.dependente), simplificado: E.lerBRL(f.simplificado) };
     if (f.tipo === 'irpf_redutor') return { isento_ate: E.lerBRL(f.isento_ate), reducao_max: E.lerBRL(f.reducao_max), ate: E.lerBRL(f.ate), a: E.num(numBR(f.a)), b: E.num(numBR(f.b)) };
     var o = { modo: f.modo === 'progressiva' ? 'progressiva' : 'linear', teto: f.teto ? E.lerBRL(f.teto) : '' };
+    if (f.truncar) o.arred = 'truncar';
     if (o.modo === 'progressiva') o.faixas = faixas(false); else o.aliquota = E.num(numBR(f.aliquota));
     return o;
   }
@@ -601,17 +666,45 @@
 
     novaRubrica: function (d) {
       var prov = d.v !== 'desconto', primeira = !vivos('rubricas').some(function (r) { return r.tipo === 'provento'; });
-      abrirFolha('rubrica', { tipo: prov ? 'provento' : 'desconto', forma: 'fixo', inicio: hojeMes(), nome: prov && primeira ? 'Vencimento' : '',
-        base_pct: prov && primeira, reajusta: prov, incide_prev: prov, incide_ir: prov, deduz_ir: false });
+      var temTabela = !!E.funcional(cfg()).tabela;
+      abrirFolha('rubrica', { tipo: prov ? 'provento' : 'desconto', forma: prov && primeira && temTabela ? 'tabela' : 'fixo', inicio: hojeMes(), nome: prov && primeira ? 'Vencimento' : '',
+        bases: prov ? (primeira ? ['prev', 'ir', 'adicional', 'hora_extra', 'margem'] : ['prev', 'ir', 'margem']) : [], reajusta: prov, deduz_ir: false, anexos: [] });
     },
     editRubrica: function (d) {
       var r = porId('rubricas', d.id); if (!r) return;
-      abrirFolha('rubrica', Object.assign({}, r, { base_pct: E.bool(r.base_pct), reajusta: E.bool(r.reajusta), incide_prev: E.bool(r.incide_prev), incide_ir: E.bool(r.incide_ir), deduz_ir: E.bool(r.deduz_ir),
-        valor_txt: r.forma === 'pct' ? '' : brl(r.valor), valor_pct: r.forma === 'pct' ? fmtNum(r.valor) : '' }));
+      abrirFolha('rubrica', Object.assign({}, r, { reajusta: E.bool(r.reajusta), deduz_ir: E.bool(r.deduz_ir), anexos: E.json(r.anexos, []) || [],
+        bases: E.BASES.filter(function (b) { return r.tipo === 'provento' && E.incide(r, b.id); }).map(function (b) { return b.id; }),
+        valor_txt: r.forma === 'fixo' || !r.forma ? brl(r.valor) : '', valor_pct: r.forma === 'pct' || r.forma === 'hora_extra' ? fmtNum(r.valor) : '', quantidade: fmtNum(r.quantidade) }));
     },
     salvarRubrica: function () {
-      var r = regRubrica();
-      salvarOuAvisar('rubricas', r, [[!r.nome, 'Informe o nome'], [!(r.valor > 0), 'Informe o valor'], [!r.inicio, 'Informe desde quando'], [r.fim && r.fim < r.inicio, 'O fim está antes do início']], 'Rubrica salva');
+      var r = regRubrica(), precisaValor = r.forma === 'fixo' || r.forma === 'pct';
+      salvarOuAvisar('rubricas', r, [[!r.nome, 'Informe o nome'], [precisaValor && !(r.valor > 0), 'Informe o valor'], [r.forma === 'hora_extra' && !(r.quantidade > 0), 'Informe as horas'],
+        [!r.inicio, 'Informe desde quando'], [r.fim && r.fim < r.inicio, 'O fim está antes do início']], 'Rubrica salva');
+    },
+    base: function (d) { var l = st.f.bases = st.f.bases || [], i = l.indexOf(d.b); if (i >= 0) l.splice(i, 1); else l.push(d.b); render(); },
+    encerrarRubrica: function () { st.f.fim = E.dataNoMes(st.mes, 31); render(); toast('Encerrada em ' + E.mesBR(st.mes) + ' — salve para confirmar'); },
+    tirarAnexo: function (d) { st.f.anexos.splice(Number(d.i), 1); render(); },
+    // cadastro funcional
+    funcional: function () {
+      var f = E.funcional(cfg());
+      abrirFolha('funcional', Object.assign({}, f, { aux_txt: E.num(f.aux_alimentacao) ? brl(f.aux_alimentacao) : '', saude_txt: E.num(f.aux_saude) ? brl(f.aux_saude) : '' }));
+    },
+    salvarFuncional: function () {
+      var f = st.f, o = {};
+      ['matricula', 'cargo', 'vinculo', 'lotacao', 'admissao', 'tabela', 'referencia', 'proxima_ref', 'obs'].forEach(function (k) { o[k] = String(f[k] || '').trim(); });
+      ['ref_intervalo_anos', 'quinquenio_pct', 'quinquenio_anos', 'carga_semanal', 'divisor_horas'].forEach(function (k) { var v = numBR(f[k]); o[k] = v === '' ? '' : v; });
+      o.aux_alimentacao = E.lerBRL(f.aux_txt); o.aux_saude = E.lerBRL(f.saude_txt);
+      if (o.admissao && !E.valida(o.admissao)) { toast('Data de admissão inválida'); return; }
+      if (o.proxima_ref && !E.valida(o.proxima_ref)) { toast('Data da próxima referência inválida'); return; }
+      salvarOuAvisar('config', { id: 'funcional', valor: JSON.stringify(o) }, [], 'Cadastro funcional salvo');
+    },
+    // backup
+    exportar: function () {
+      var dados = { app: 'Minhas Finanças', exportado_em: S.agora(), dados: {} };
+      S.TABELAS.forEach(function (t) { dados.dados[t] = S.db[t].filter(E.vivo); });
+      var blob = new Blob([JSON.stringify(dados, null, 1)], { type: 'application/json' }), a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'minhas-financas-' + hoje() + '.json'; document.body.appendChild(a); a.click(); a.remove();
+      toast('Backup baixado');
     },
     novoAumento: function () { abrirFolha('aumento', { data: hojeMes() }); },
     editAumento: function (d) { var a = porId('aumentos', d.id); if (a) abrirFolha('aumento', Object.assign({}, a, { pct_txt: fmtNum(a.pct) })); },
@@ -643,7 +736,8 @@
       var f = st.f, dados = dadosTabela();
       var faixasRuins = (dados.faixas || []).some(function (x) { return !(x.aliq >= 0 && x.aliq <= 100); });
       salvarOuAvisar('tabelas_fiscais', { id: f.id || S.novoId('tf'), tipo: f.tipo, vigencia: f.vigencia, obs: f.obs || '', dados: JSON.stringify(dados) },
-        [[!E.valida(f.vigencia), 'Informe a data de início'], [faixasRuins, 'Alíquota inválida em alguma faixa'], [!!dados.faixas && !dados.faixas.length, 'Inclua as faixas']],
+        [[!E.valida(f.vigencia), 'Informe a data de início'], [faixasRuins, 'Alíquota inválida em alguma faixa'], [!!dados.faixas && !dados.faixas.length, 'Inclua as faixas'],
+          [f.tipo === 'salarial' && !dados.nome, 'Informe o nome da tabela'], [f.tipo === 'salarial' && !Object.keys(dados.refs || {}).length, 'Informe os valores das referências']],
         'Tabela salva');
     }
   };
@@ -658,10 +752,34 @@
     var el = e.target;
     if (el.dataset.din) { var pos = el.value.length - el.selectionStart; el.value = E.mascara(el.value); try { var p = Math.max(0, el.value.length - pos); el.setSelectionRange(p, p); } catch (x) {} }
     if (el.dataset.f) { st.f[el.dataset.f] = el.value; atualizarPrevia(); }
+    if (el.dataset.ref) st.f.refs[el.dataset.ref] = el.value;
     if (el.dataset.fx) { var k = el.dataset.fx.split(':'); var v = numBR(el.value); st.f.faixas[+k[0]][k[1]] = v === '' ? (k[1] === 'ate' ? '' : 0) : v; }
   });
+  function lerArquivo(arq) { return new Promise(function (ok, erro) { var r = new FileReader(); r.onload = function () { ok(r.result); }; r.onerror = erro; r.readAsDataURL(arq); }); }
   raiz.addEventListener('change', function (e) {
     var el = e.target;
+    if (el.dataset.up && el.files && el.files[0]) {
+      var arq = el.files[0];
+      if (arq.size > 10 * 1024 * 1024) { toast('Arquivo maior que 10 MB'); return; }
+      st.enviando = true; render();
+      lerArquivo(arq).then(function (url) { return S.upload(el.dataset.up, arq.name, arq.type, url.split(',')[1]); })
+        .then(function (anexo) { st.f.anexos = (st.f.anexos || []).concat([anexo]); toast('Anexado — salve a rubrica'); })
+        .catch(function (x) { toast(x.message || 'Não anexou'); })
+        .then(function () { st.enviando = false; render(); });
+      return;
+    }
+    if (el.dataset.importar && el.files && el.files[0]) {
+      var leitor = new FileReader();
+      leitor.onload = function () {
+        try {
+          var j = JSON.parse(leitor.result), d = j.dados || j, n = 0;
+          S.TABELAS.forEach(function (t) { (d[t] || []).forEach(function (r) { if (r && r.id) { var x = Object.assign({}, r); delete x.atualizado_em; S.salvar(t, x); n++; } }); });
+          toast(n ? n + ' registros importados' : 'Nada para importar neste arquivo');
+        } catch (x) { toast('Arquivo inválido'); }
+      };
+      leitor.readAsText(el.files[0]);
+      return;
+    }
     if (el.dataset.cfg) { var v = numBR(el.value); if (v === '' || v < 0 || v > 100) { toast('Percentual inválido'); return; } S.salvar('config', { id: el.dataset.cfg, valor: String(v) }); toast('Ajuste salvo'); }
     if (el.type === 'date' && el.dataset.f) { if (el.value && !E.valida(el.value)) { toast('Data inválida'); return; } st.f[el.dataset.f] = el.value; atualizarPrevia(); }
   });
@@ -674,7 +792,7 @@
       '<button class="mais" data-a="lancar" aria-label="Lançar">' + ic('lancar', 22, '#fff', 2) + '</button>' + b('dividas', 'dividas', 'Dívidas') + b('salario', 'salario', 'Salário', 'so-desk') + b('mais', 'config', 'Mais') + '</nav>';
   }
   var TELAS = { mes: telaMes, salario: telaSalario, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas, cartoes: telaCartoes, cartao: telaCartao };
-  var FOLHAS = { lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao };
+  var FOLHAS = { lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional };
   function campoEmFoco() { var a = document.activeElement; return !!(a && raiz.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); }
   function render() {
     var html;

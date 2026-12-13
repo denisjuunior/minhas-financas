@@ -30,7 +30,7 @@ function criarAmbiente(opts = {}) {
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
     CacheService: { getScriptCache: () => ({ get: k => cacheMem[k] || null, put: (k, v) => { cacheMem[k] = v; } }) },
     Utilities: { base64EncodeWebSafe: b => Buffer.from(b).toString('base64url'), computeDigest: (_, s) => require('crypto').createHash('sha256').update(s).digest(),
-      DigestAlgorithm: { SHA_256: 'sha256' }, getUuid: () => require('crypto').randomUUID(), formatDate: (d, tz, f) => f.includes('HH') ? d.toISOString() : d.toISOString().slice(0, 10) },
+      DigestAlgorithm: { SHA_256: 'sha256' }, getUuid: () => require('crypto').randomUUID(), base64Decode: b => Buffer.from(b, 'base64'), newBlob: (bytes, mime, nome) => ({ bytes, mime, nome }), formatDate: (d, tz, f) => f.includes('HH') ? d.toISOString() : d.toISOString().slice(0, 10) },
     UrlFetchApp: { fetch: (url, o) => {
       if (/milhas/.test(url)) { const corpo = JSON.parse(o.payload); (ctx.__milhas = ctx.__milhas || []).push({ url, corpo, o }); const r = opts.milhas ? opts.milhas(corpo) : { ok: true };
         return { getResponseCode: () => r.__codigo || 200, getContentText: () => r.__texto != null ? r.__texto : JSON.stringify(r) }; }
@@ -41,7 +41,8 @@ function criarAmbiente(opts = {}) {
       const pastas = {}, arquivo = { pais: ['ROOT'] };
       const pasta = (id, nome) => pastas[id] || (pastas[id] = { id, nome, filhas: {}, getId: () => id, getName: () => nome,
         getFoldersByName: n => { const f = pastas[id].filhas[n]; return { hasNext: () => !!f, next: () => f }; },
-        createFolder: n => (pastas[id].filhas[n] = pasta(id + '/' + n, n)) });
+        createFolder: n => (pastas[id].filhas[n] = pasta(id + '/' + n, n)),
+        createFile: blob => { drv.arquivos = (drv.arquivos || []).concat([{ pasta: id, nome: blob.nome, mime: blob.mime, bytes: blob.bytes }]); const fid = 'arq' + drv.arquivos.length; return { getId: () => fid, getUrl: () => 'https://drive.google.com/file/d/' + fid, getName: () => blob.nome }; } });
       drv.pastas = pastas; drv.arquivo = arquivo;
       return {
         getFolderById: id => { if (opts.pastaExiste === false) throw new Error('not found'); drv.paiPedido = id; return pasta(id, 'Minhas Finanças'); },
@@ -80,13 +81,13 @@ test('setup cria as abas, cabeçalhos, tabelas fiscais e configuração; rodar d
   assert.equal(g.__props.PLANILHA_ID, 'ss1');
   const r = g.post({ token: 'T-OK', acao: 'pull' });
   assert.equal(r.ok, true);
-  assert.equal(r.dados.tabelas_fiscais.length, 4);
+  assert.equal(r.dados.tabelas_fiscais.length, 5);
   const ir = r.dados.tabelas_fiscais.find(t => t.tipo === 'irpf');
   assert.equal(JSON.parse(ir.dados).simplificado, 607.2);
   assert.equal(r.dados.config.find(c => c.id === 'regime_prev').valor, 'rpps');
   assert.equal(r.dados.config.find(c => c.id === 'margem_pct').valor, '35');   // config.valor fica como texto
   g.setup();
-  assert.equal(g.post({ token: 'T-OK', acao: 'pull' }).dados.tabelas_fiscais.length, 4);
+  assert.equal(g.post({ token: 'T-OK', acao: 'pull' }).dados.tabelas_fiscais.length, 5);
 });
 
 test('setup recusa planilha com colunas fora de ordem e aceita coluna nova no fim', () => {
@@ -275,4 +276,38 @@ test('gerarTokenMilhas cria senha longa e guarda em MILHAS_TOKEN', () => {
   const g = amb(); const t = g.gerarTokenMilhas();
   assert.ok(t.length >= 60);
   assert.equal(g.__props.MILHAS_TOKEN, t);
+});
+
+// ---------------------------------------------------------------- Leva 3
+test('Leva 3: setup traz a tabela salarial Nível Médio (LC 815/2026) e o RPPS cortando centavos', () => {
+  const g = amb(); g.setup();
+  const t = g.post({ token: 'T-OK', acao: 'pull' }).dados.tabelas_fiscais;
+  const sal = JSON.parse(t.find(x => x.tipo === 'salarial').dados);
+  assert.equal(sal.nome, 'Nível Médio');
+  assert.equal(sal.refs['R-07'], 4298.1);
+  assert.equal(JSON.parse(t.find(x => x.tipo === 'prev_rpps').dados).arred, 'truncar');
+});
+
+test('Leva 3: rubricas com bases, quantidade e anexos; formas novas aceitas', () => {
+  const g = amb(); g.setup();
+  const r = g.post({ token: 'T-OK', acao: 'push', ops: [
+    { tabela: 'rubricas', registro: { id: 'q', nome: 'Quinquênio', tipo: 'provento', forma: 'quinquenio', bases: ['prev', 'ir'], inicio: '2026-01-01', atualizado_em: ts() } },
+    { tabela: 'rubricas', registro: { id: 'he', nome: 'Hora extra', tipo: 'provento', forma: 'hora_extra', valor: 50, quantidade: 10, bases: [], anexos: [{ id: 'a1', nome: 'portaria.pdf', url: 'u' }], inicio: '2026-11-01', fim: '2026-11-30', atualizado_em: ts() } }] });
+  assert.equal(r.gravados, 2);
+  const d = g.post({ token: 'T-OK', acao: 'pull' }).dados.rubricas;
+  assert.deepEqual(JSON.parse(d.find(x => x.id === 'q').bases), ['prev', 'ir']);
+  assert.equal(d.find(x => x.id === 'he').quantidade, 10);
+  assert.equal(JSON.parse(d.find(x => x.id === 'he').anexos)[0].nome, 'portaria.pdf');
+  assert.match(g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'rubricas', registro: { id: 'x', forma: 'magica', atualizado_em: ts() } }] }).mensagem, /forma/);
+});
+
+test('Leva 3: upload de portaria vai para a subpasta Portarias da pasta pai; tipo e tamanho conferidos', () => {
+  const g = amb(); g.setup();
+  const r = g.post({ token: 'T-OK', acao: 'upload', pasta: 'portarias', nome: 'Portaria 123.pdf', mime: 'application/pdf', base64: Buffer.from('%PDF-1.4 teste').toString('base64') });
+  assert.equal(r.ok, true);
+  assert.equal(r.anexo.nome, 'Portaria 123.pdf');
+  assert.equal(g.__drive.arquivos[0].pasta, '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v/Portarias');
+  assert.match(g.post({ token: 'T-OK', acao: 'upload', mime: 'application/zip', base64: 'AAAA' }).mensagem, /PDF ou imagem/);
+  assert.match(g.post({ token: 'T-OK', acao: 'upload', mime: 'image/png', base64: 'A'.repeat(15 * 1024 * 1024) }).mensagem, /10 MB/);
+  assert.equal(g.post({ acao: 'upload', mime: 'image/png', base64: 'AAAA' }).erro, 'sem_login');
 });

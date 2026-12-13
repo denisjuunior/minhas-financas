@@ -68,7 +68,8 @@ try:
         pg.click('text=+ Provento')
         pg.fill('#f_nome', 'Auxílio-alimentação')
         valor('#f_valor_txt', '60000')
-        for f in ['reajusta', 'incide_prev', 'incide_ir']: pg.click(f'.folha [data-a="tg"][data-f="{f}"]')
+        pg.click('.folha [data-a="tg"][data-f="reajusta"]')
+        for base in ['prev', 'ir', 'margem']: pg.click(f'.folha [data-a="base"][data-b="{base}"]')   # Leva 3: bases por rubrica
         salvar()
         # 4) Sindicato 1% do bruto
         pg.click('text=+ Desconto')

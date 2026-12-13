@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var CFG = window.MF_CONFIG || {};
-  var API_MIN = '1.1.0';   // versão mínima do servidor que este app precisa
+  var API_MIN = '1.2.0';   // versão mínima do servidor que este app precisa
   var TABELAS = ['config', 'tabelas_fiscais', 'rubricas', 'aumentos', 'receitas', 'emprestimos', 'emprestimo_pagtos', 'cartoes', 'compras', 'faturas'];
   var MARGEM_PULL_MS = 10 * 60 * 1000;
 
@@ -224,6 +224,13 @@
       Store.meta.milhas = { em: Store.agora(), ok: false, codigo: e.codigo || '', erro: e.message || 'Falha ao enviar ao Milhas' };
       if (e.codigo !== 'sem_milhas') Store.meta.milhasPendente = true;
     }).then(function () { persistir(); avisar(); });
+  };
+  /** Leva 3: anexo (portaria etc.) para a pasta do Drive. Devolve { id, url, nome }. */
+  Store.upload = function (pasta, nome, mime, base64) {
+    if (Store.meta.modo === 'local' || !configurado()) return Promise.reject(new Error('Anexos precisam da nuvem ligada (Drive).'));
+    if (!navigator.onLine) return Promise.reject(new Error('Sem internet agora.'));
+    if (!Auth.token()) { Auth.pedir(); return Promise.reject(new Error('Entre com o Google para anexar.')); }
+    return api('upload', { pasta: pasta, nome: nome, mime: mime, base64: base64 }).then(function (j) { return j.anexo; });
   };
   Store.cartoesDoMilhas = function () {
     if (Store.meta.modo === 'local' || !configurado()) return Promise.reject(new Error('Precisa da nuvem ligada.'));
