@@ -1,0 +1,562 @@
+/* Minhas Finanças — telas da Leva 1: Mês (visão e projeção), Salário (holerite calculado), Dívidas, Mais (ajustes e tabelas fiscais). */
+(function () {
+  'use strict';
+  var E = window.MFEngine, S = window.MFStore, CFG = window.MF_CONFIG || {};
+  var raiz = document.getElementById('app');
+
+  // ------------------------------------------------------------ ícones
+  var I = {
+    mes: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+    salario: '<rect x="2.5" y="6" width="19" height="12" rx="3"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/>',
+    dividas: '<path d="M4 19V9l8-5 8 5v10"/><path d="M8 19v-6h8v6"/><path d="M3 19h18"/>',
+    lancar: '<path d="M12 5v14M5 12h14"/>',
+    config: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+    voltar: '<path d="M15 5l-7 7 7 7"/>', seta: '<path d="M9 5l7 7-7 7"/>', ant: '<path d="M15 6l-6 6 6 6"/>',
+    tabela: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M3 14h18M9 9v11"/>',
+    aumento: '<path d="M4 17l6-6 4 4 6-7"/><path d="M15 8h5v5"/>',
+    receita: '<path d="M12 19V5M6 11l6-6 6 6"/>', sair: '<path d="M10 4H5v16h5M16 8l4 4-4 4M20 12H9"/>',
+    sync: '<path d="M20 11a8 8 0 00-14.6-4.5M4 4v3h3M4 13a8 8 0 0014.6 4.5M20 20v-3h-3"/>'
+  };
+  function ic(n, t, cor, sw) {
+    return '<svg width="' + (t || 22) + '" height="' + (t || 22) + '" viewBox="0 0 24 24" fill="none" stroke="' + (cor || 'currentColor') + '" stroke-width="' + (sw || 1.8) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[n] + '</svg>';
+  }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  var brl = E.brl;
+  function hoje() { return E.hojeISO(); }
+  function cfg() { return E.configObj(S.db.config); }
+  function vivos(t) { return (S.db[t] || []).filter(E.vivo); }
+  function porId(t, id) { return (S.db[t] || []).find(function (x) { return x.id === id; }); }
+  /** número digitado com vírgula decimal, sem arredondar (ex.: 0,133145). */
+  function numBR(t) {
+    t = String(t == null ? '' : t).trim().replace(/[R$%\s]/g, '');
+    if (t === '') return '';
+    if (t.indexOf(',') >= 0) t = t.replace(/\./g, '').replace(',', '.');
+    else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+    var n = Number(t); return isFinite(n) ? n : '';
+  }
+  function fmtNum(v) { return v === '' || v == null ? '' : String(v).replace('.', ','); }
+
+  // ------------------------------------------------------------ estado
+  var st = { tela: 'mes', mes: E.mesDe(hoje()), folha: null, f: {}, toast: '', confirmar: '' };
+  var tToast = null;
+  function toast(msg) { st.toast = msg; render(); clearTimeout(tToast); tToast = setTimeout(function () { st.toast = ''; render(); }, 2600); }
+  function ir(tela) { st.tela = tela; st.folha = null; try { history.pushState({ tela: tela }, ''); } catch (e) {} render(); window.scrollTo(0, 0); }
+  function abrirFolha(nome, dados) { st.folha = nome; st.f = dados || {}; st.confirmar = ''; try { history.pushState({ tela: st.tela, folha: nome }, ''); } catch (e) {} render(); }
+  function fecharFolha() { if (!st.folha) return; st.folha = null; try { history.back(); } catch (e) { render(); } }
+  window.addEventListener('popstate', function (ev) {
+    var s = ev.state || {};
+    if (st.folha && !s.folha) { st.folha = null; render(); return; }
+    if (s.tela && TELAS[s.tela]) { st.tela = s.tela; st.folha = null; render(); }
+  });
+
+  // ------------------------------------------------------------ peças comuns
+  function precisaEntrar() { return S.meta.modo !== 'local' && (!S.configurado() || (!S.auth.token() && !S.db.tabelas_fiscais.length)); }
+  function indicadorSync() {
+    var s = S.status, cor = 'ponto', txt = 'Sincronizado';
+    if (S.meta.modo === 'local') { cor += ' apagado'; txt = 'Só neste aparelho'; }
+    else if (s === 'sincronizando') { cor += ' amarelo'; txt = 'Sincronizando…'; }
+    else if (s === 'offline') { cor += ' apagado'; txt = 'Sem internet · salvo aqui'; }
+    else if (s === 'login') { cor += ' amarelo'; txt = 'Entrar para sincronizar'; }
+    else if (s === 'erro') { cor += ' vermelho'; txt = 'Erro ao sincronizar'; }
+    if (S.fila.length && S.meta.modo !== 'local' && s !== 'sincronizando') txt += ' · ' + S.fila.length + ' na fila';
+    return '<button class="sync" data-a="sync">' + '<span class="' + cor + '"></span>' + txt + '</button>';
+  }
+  /** Avisos que aparecem em todas as telas: servidor desatualizado e erro de sincronização (com o motivo). */
+  function avisosTopo() {
+    var h = '';
+    if (S.servidorAtras) h += '<div class="aviso vermelho" id="avisoServidor"><span class="tag">!</span><span><b>Atualize o servidor.</b> Ele está na versão ' + esc(S.meta.versaoApi) + '; o app precisa da ' + esc(S.API_MIN) + ' ou mais nova.</span></div>';
+    if (S.status === 'erro' && S.erro) h += '<button class="aviso vermelho" id="avisoErro" data-a="sync"><span class="tag">!</span><span><b>Não sincronizou:</b> ' + esc(S.erro) + ' <u>Tentar de novo</u></span></button>';
+    return h;
+  }
+  function cabecalho(titulo, sub) {
+    return '<div class="topo"><div>' + (sub ? '<div class="sub">' + sub + '</div>' : '') + '<h1>' + titulo + '</h1></div>' + indicadorSync() + '</div>' + avisosTopo();
+  }
+  function navMes() {
+    var atual = E.mesDe(hoje());
+    return '<div class="mesnav"><button data-a="mes" data-d="-1" aria-label="Mês anterior">' + ic('ant', 20) + '</button><b id="mesAtual">' + esc(E.mesBR(st.mes, true)) + '</b>' +
+      (st.mes !== atual ? '<button class="hoje" data-a="mesHoje">hoje</button>' : '') + '<button data-a="mes" data-d="1" aria-label="Próximo mês">' + ic('seta', 20) + '</button></div>';
+  }
+  function linha(nome, sub, valor, attrs, cls) {
+    var tag = attrs ? 'button' : 'div';
+    return '<' + tag + ' class="linha" ' + (attrs || '') + '><span class="meio"><span class="n">' + nome + '</span>' + (sub ? '<span class="s">' + sub + '</span>' : '') + '</span><span class="v num ' + (cls || '') + '">' + valor + '</span></' + tag + '>';
+  }
+  function sw(campo, on, rotulo) {
+    return '<div class="trava"><span>' + rotulo + '</span><button type="button" class="sw ' + (on ? 'on' : '') + '" data-a="tg" data-f="' + campo + '" aria-pressed="' + !!on + '" aria-label="' + esc(rotulo) + '"><i></i></button></div>';
+  }
+  function seg(campo, valor, opcoes) {
+    return '<div class="seg">' + opcoes.map(function (o) { return '<button type="button" class="' + (valor === o[0] ? 'on' : '') + '" data-a="set" data-f="' + campo + '" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>';
+  }
+  function campo(rot, html, dica) { return '<div class="campo"><label class="lbl">' + rot + '</label>' + html + (dica ? '<span class="dica">' + dica + '</span>' : '') + '</div>'; }
+  function inDin(f, id) { return '<input class="din" id="' + (id || 'f_' + f) + '" data-f="' + f + '" data-din="1" inputmode="numeric" autocomplete="off" placeholder="0,00" value="' + esc(st.f[f] || '') + '">'; }
+  function inTxt(f, ph, extra) { return '<input id="f_' + f + '" data-f="' + f + '" autocomplete="off" placeholder="' + esc(ph || '') + '" value="' + esc(st.f[f] == null ? '' : st.f[f]) + '" ' + (extra || '') + '>'; }
+  function inData(f) { return '<input type="date" id="f_' + f + '" data-f="' + f + '" value="' + esc(st.f[f] || '') + '" min="1990-01-01" max="2100-12-31">'; }
+  function cabFolha(t) { return '<div class="alca"></div><div class="cab"><h2>' + t + '</h2><button class="fechar" data-a="fechar">Fechar</button></div>'; }
+  function botaoExcluir(tabela) {
+    if (!st.f.id) return '';
+    return st.confirmar === 'excluir'
+      ? '<button class="btn perigo lin" data-a="excluir" data-t="' + tabela + '">Confirmar exclusão</button>'
+      : '<button class="btn sec lin" data-a="pedirExcluir">Excluir</button>';
+  }
+  function hojeMes() { return st.mes + '-01'; }
+
+  // ------------------------------------------------------------ entrada
+  function telaEntrada() {
+    var barras = ['#0B7A5A:58', '#12B886:84', '#F59F00:46', '#1C7ED6:70', '#D6336C:36'].map(function (x) { var p = x.split(':'); return '<i style="background:' + p[0] + ';height:' + p[1] + 'px"></i>'; }).join('');
+    var acoes = S.configurado()
+      ? '<div id="gbtn"></div><p class="lbl" style="margin:0">Acesso só para o seu e-mail</p><button class="btn sec peq" data-a="local">Usar só neste aparelho (sem nuvem)</button>'
+      : '<div class="aviso ambar">Servidor ainda não ligado: preencha o config.js (veja o LEIA-ME).</div><button class="btn lin" data-a="local">Experimentar só neste aparelho</button>';
+    return '<div class="entrada"><div class="caixa"><div class="barras">' + barras + '</div><h1>Minhas Finanças</h1><p style="margin:0;color:var(--suave)">O que entra, o que já está comprometido e o que sobra.</p>' + acoes + '</div></div>';
+  }
+
+  // ------------------------------------------------------------ MÊS
+  function telaMes() {
+    var v = E.visaoMes(S.db, st.mes), h = v.holerite;
+    var html = '<main class="tela">' + cabecalho('Minhas Finanças', CFG.NOME ? 'Olá, ' + esc(CFG.NOME) : '') + navMes();
+    html += '<section class="total' + (v.sobra < 0 ? ' neg' : '') + '" id="cardSobra"><div><div class="k">Sobra de verdade</div><div class="v num" id="sobra">' + brl(v.sobra) + '</div></div>' +
+      '<div class="mini"><div><small>Entra</small><b class="num" id="entra">' + brl(v.entra) + '</b></div><div><small>Comprometido</small><b class="num" id="comprometido">' + brl(v.comprometido.total) + '</b></div></div></section>';
+    if (h.vazio) html += '<div class="vazio"><span>Cadastre o salário para o app calcular INSS/RPPS, IRPF e o líquido.</span><button class="btn" data-a="novaRubrica" data-v="provento">Cadastrar salário</button></div>';
+    if (h.margem.estourou) html += '<div class="aviso vermelho"><span class="tag">!</span><span>Consignados passam da margem: ' + brl(h.margem.usada) + ' de ' + brl(h.margem.total) + '.</span></div>';
+
+    // entra
+    html += '<div class="secao"><span class="lbl">Entra</span><button class="btn sec peq" data-a="novaReceita">+ Receita</button></div><div class="lista" id="listaEntra">';
+    if (!h.vazio) html += linha('Salário', 'líquido ' + brl(h.liquido) + (h.totalConsignado ? ' + consignados ' + brl(h.totalConsignado) : ''), brl(v.salario), 'data-a="ir" data-t="salario"');
+    v.avulsas.forEach(function (r) {
+      var parte = E.parteDe(r);
+      html += linha(esc(r.descricao || 'Receita'), E.dataBR(r.data) + (r.cliente ? ' · ' + esc(r.cliente) : '') + (E.num(r.parte_pct) && E.num(r.parte_pct) !== 100 ? ' · sua parte ' + E.pct(r.parte_pct) + '% de ' + brl(r.valor) : ''), brl(parte), 'data-a="editReceita" data-id="' + esc(r.id) + '"', 'pos');
+    });
+    if (v.carneLeao.valor > 0) html += linha('Carnê-leão estimado', 'sobre ' + brl(v.carneLeao.base) + ' de honorários', '-' + brl(v.carneLeao.valor), '', 'neg');
+    if (h.vazio && !v.avulsas.length) html += '<div class="vazio" style="padding:8px">Nada lançado neste mês.</div>';
+    html += '</div>';
+
+    // comprometido
+    html += '<div class="secao"><span class="lbl">Comprometido</span><button class="btn sec peq" data-a="ir" data-t="dividas">Dívidas</button></div><div class="lista" id="listaComprometido">';
+    h.consignados.forEach(function (c) { html += linha(esc(c.nome), 'consignado · ' + c.n + '/' + c.total + ' · desconto em folha', '-' + brl(c.valor), 'data-a="editEmprestimo" data-id="' + esc(c.id) + '"', 'neg'); });
+    v.comprometido.emprestimos.forEach(function (c) { html += linha(esc(c.nome), esc(E.TIPOS_EMP[c.tipo] || 'Empréstimo').toLowerCase() + ' · ' + c.n + '/' + c.total, '-' + brl(c.valor), 'data-a="editEmprestimo" data-id="' + esc(c.id) + '"', 'neg'); });
+    if (!h.consignados.length && !v.comprometido.emprestimos.length) html += '<div class="vazio" style="padding:8px">Nenhuma parcela neste mês.</div>';
+    html += '</div>';
+    if (v.terminam.length) html += '<div class="aviso verde"><span class="tag" style="background:var(--verde)">fim</span><span>Última parcela neste mês: ' + v.terminam.map(function (t) { return esc(t.nome) + ' (' + brl(t.valor) + ')'; }).join(', ') + '.</span></div>';
+
+    // projeção
+    var p = E.projecao(S.db, st.mes, 12), max = Math.max.apply(null, p.map(function (x) { return Math.abs(x.sobra); }).concat([1]));
+    html += '<div class="secao"><span class="lbl">Próximos 12 meses · sobra</span></div><div class="lista proj" id="projecao">' + p.map(function (x) {
+      var w = Math.max(2, Math.round(Math.abs(x.sobra) / max * 100));
+      return '<button class="linha' + (x.mes === st.mes ? ' on' : '') + '" data-a="irMes" data-m="' + x.mes + '"><span class="mes">' + E.mesBR(x.mes) + '</span><span class="trilho"><i class="' + (x.sobra < 0 ? 'neg' : '') + '" style="width:' + w + '%"></i>' +
+        (x.terminam.length ? '<em>acaba: ' + esc(x.terminam.map(function (t) { return t.nome; }).join(', ')) + '</em>' : '') + '</span><span class="v num' + (x.sobra < 0 ? ' neg' : '') + '">' + brl(x.sobra, true) + '</span></button>';
+    }).join('') + '</div>';
+    return html + '</main>';
+  }
+
+  // ------------------------------------------------------------ SALÁRIO
+  function telaSalario() {
+    var h = E.holerite(S.db, st.mes), c = cfg();
+    var html = '<main class="tela">' + cabecalho('Salário') + navMes();
+    html += '<section class="total"><div><div class="k">Líquido</div><div class="v num" id="liquido">' + brl(h.liquido) + '</div></div>' +
+      '<div class="mini"><div><small>Bruto</small><b class="num" id="bruto">' + brl(h.bruto) + '</b></div><div><small>Descontos</small><b class="num">' + brl(h.totalDescontos) + '</b></div></div></section>';
+    html += '<div class="acoes"><button class="btn sec peq" data-a="novaRubrica" data-v="provento">+ Provento</button><button class="btn sec peq" data-a="novaRubrica" data-v="desconto">+ Desconto</button><button class="btn sec peq" data-a="novoAumento">' + ic('aumento', 16) + ' Aumento %</button></div>';
+
+    html += '<div class="secao"><span class="lbl">Proventos</span></div><div class="lista" id="proventos">';
+    if (!h.proventos.length) html += '<div class="vazio" style="padding:8px">Nenhum provento neste mês.</div>';
+    h.proventos.forEach(function (p) {
+      var r = p.rubrica, sub = [];
+      if (p.pct != null) sub.push(E.pct(p.pct) + '% da base');
+      if (p.aumentos) sub.push('com ' + p.aumentos + ' aumento' + (p.aumentos > 1 ? 's' : ''));
+      if (!E.bool(r.incide_prev) && !E.bool(r.incide_ir)) sub.push('sem desconto');
+      else { if (!E.bool(r.incide_prev)) sub.push('sem previdência'); if (!E.bool(r.incide_ir)) sub.push('sem IR'); }
+      if (r.fim) sub.push('até ' + E.mesBR(E.mesDe(r.fim)));
+      html += linha(esc(p.nome), sub.join(' · '), brl(p.valor), 'data-a="editRubrica" data-id="' + esc(p.id) + '"');
+    });
+    html += '</div>';
+
+    html += '<div class="secao"><span class="lbl">Descontos</span></div><div class="lista" id="descontos">';
+    var prevNome = h.regime === 'inss' ? 'INSS' : 'Previdência (RPPS)';
+    html += linha(prevNome, h.tabPrev ? h.prev.explica + (h.prev.explica === 'progressiva' ? ' · efetiva ' + E.pct(h.prev.efetiva) + '%' : '') + ' · tabela de ' + E.dataBR(h.tabPrev.vigencia) : 'sem tabela cadastrada', '-' + brl(h.prev.valor), 'data-a="ir" data-t="tabelas"', 'neg');
+    var ir = h.ir, irSub = h.tabIR ? 'base ' + brl(ir.base) + ' · ' + (ir.simplificado ? 'desconto simplificado' : 'deduções legais') + ' · ' + E.pct(ir.aliquota) + '%' + (ir.redutor > 0 ? ' · redutor ' + brl(ir.redutor) : '') : 'sem tabela cadastrada';
+    html += linha('IRPF', irSub, '-' + brl(ir.valor), 'data-a="ir" data-t="tabelas" id="linhaIR"', 'neg');
+    h.descontos.forEach(function (d) { html += linha(esc(d.nome), (d.pct != null ? E.pct(d.pct) + '% do bruto' : '') + (E.bool(d.rubrica.deduz_ir) ? (d.pct != null ? ' · ' : '') + 'deduz do IR' : ''), '-' + brl(d.valor), 'data-a="editRubrica" data-id="' + esc(d.id) + '"', 'neg'); });
+    h.consignados.forEach(function (k) { html += linha(esc(k.nome), 'consignado · parcela ' + k.n + '/' + k.total, '-' + brl(k.valor), 'data-a="editEmprestimo" data-id="' + esc(k.id) + '"', 'neg'); });
+    html += linha('<b>Líquido</b>', '', brl(h.liquido), '', '').replace('class="linha"', 'class="linha tot"');
+    html += '</div>';
+
+    // margem consignável
+    var m = h.margem, uso = m.total > 0 ? Math.min(100, Math.round(m.usada / m.total * 100)) : 0;
+    html += '<div class="cinza" id="margem"><div class="topo"><span class="lbl">Margem consignável · ' + E.pct(m.pct) + '%</span><b class="num">' + brl(m.usada) + ' de ' + brl(m.total) + '</b></div>' +
+      '<div class="barra" style="margin-top:8px"><i class="' + (m.estourou ? 'estouro' : '') + '" style="width:' + uso + '%"></i></div><div class="lbl" style="text-transform:none;letter-spacing:0;font-weight:500;margin-top:6px">Livre: <b class="num">' + brl(m.livre) + '</b></div></div>';
+
+    // aumentos (ordem cronológica)
+    var aum = vivos('aumentos').sort(function (a, b) { return a.data < b.data ? -1 : 1; });
+    if (aum.length) {
+      html += '<div class="secao"><span class="lbl">Aumentos</span></div><div class="lista" id="aumentos">' + aum.map(function (a) {
+        return linha('+' + E.pct(a.pct) + '%', E.dataBR(a.data) + (a.obs ? ' · ' + esc(a.obs) : ''), '', 'data-a="editAumento" data-id="' + esc(a.id) + '"');
+      }).join('') + '</div>';
+    }
+    html += '<button class="sync" data-a="ir" data-t="mais">' + 'Dependentes: ' + E.num(c.dependentes) + ' · Regime: ' + (h.regime === 'inss' ? 'INSS' : 'RPPS') + ' · ajustar ›</button>';
+    return html + '</main>';
+  }
+
+  // ------------------------------------------------------------ DÍVIDAS
+  function telaDividas() {
+    var mes = E.mesDe(hoje());
+    var todos = vivos('emprestimos').map(function (e) { return { e: e, s: E.situacaoEmprestimo(e, mes) }; });
+    var ativos = todos.filter(function (x) { return !x.s.quitado; }).sort(function (a, b) { return a.s.quitacao < b.s.quitacao ? -1 : a.s.quitacao > b.s.quitacao ? 1 : String(a.e.credor).localeCompare(String(b.e.credor)); });
+    var quitados = todos.filter(function (x) { return x.s.quitado; }).sort(function (a, b) { return a.s.quitacao < b.s.quitacao ? -1 : 1; });
+    var saldo = ativos.reduce(function (s, x) { return s + x.s.saldo; }, 0);
+    var mensal = ativos.reduce(function (s, x) { return s + (x.s.noMes ? E.num(x.e.parcela_valor) : 0); }, 0);
+    var ultima = ativos.length ? ativos[ativos.length - 1].s.quitacao : '';
+    var html = '<main class="tela">' + cabecalho('Dívidas');
+    html += '<section class="total"><div><div class="k">Saldo devedor hoje</div><div class="v num" id="saldoDevedor">' + brl(saldo) + '</div></div>' +
+      '<div class="mini"><div><small>Parcelas deste mês</small><b class="num">' + brl(mensal) + '</b></div><div><small>Livre de tudo em</small><b>' + (ultima ? E.mesBR(ultima) : '—') + '</b></div></div></section>';
+    html += '<button class="btn sec peq" data-a="novoEmprestimo" style="align-self:flex-start">+ Empréstimo</button>';
+    if (!ativos.length) html += '<div class="vazio">Nenhum empréstimo ativo.</div>';
+    html += '<div class="lista" id="listaDividas">' + ativos.map(function (x) {
+      var e = x.e, s = x.s;
+      var sub = esc(E.TIPOS_EMP[e.tipo] || 'Empréstimo') + ' · ' + s.pagas + '/' + E.num(e.parcelas) + ' · ' + brl(e.parcela_valor) + '/mês · até ' + E.mesBR(s.quitacao) +
+        (s.taxa ? ' · ' + E.pct(s.taxa) + '% a.m.' + (s.taxaInformada ? '' : ' (calc.)') : '') + (E.bool(e.em_folha) ? ' · em folha' : '');
+      return linha(esc(e.credor || E.TIPOS_EMP[e.tipo]), sub, brl(s.saldo), 'data-a="editEmprestimo" data-id="' + esc(e.id) + '"');
+    }).join('') + '</div>';
+    if (quitados.length) html += '<details><summary class="lbl">Quitados (' + quitados.length + ')</summary><div class="lista">' + quitados.map(function (x) {
+      return linha(esc(x.e.credor || E.TIPOS_EMP[x.e.tipo]), 'quitado em ' + E.mesBR(x.s.quitacao), brl(x.e.valor), 'data-a="editEmprestimo" data-id="' + esc(x.e.id) + '"');
+    }).join('') + '</div></details>';
+    return html + '</main>';
+  }
+
+  // ------------------------------------------------------------ MAIS
+  function telaMais() {
+    var c = cfg();
+    var html = '<main class="tela">' + cabecalho('Mais');
+    html += '<div class="cinza" style="display:flex;flex-direction:column;gap:12px" id="ajustes"><span class="lbl">Ajustes do cálculo</span>' +
+      campo('Regime de previdência', '<div class="seg">' + [['rpps', 'RPPS (servidor)'], ['inss', 'INSS']].map(function (o) { return '<button class="' + ((c.regime_prev || 'rpps') === o[0] ? 'on' : '') + '" data-a="cfg" data-id="regime_prev" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>') +
+      '<div class="trava"><span>Dependentes para o IR</span><span class="passo"><button data-a="dep" data-d="-1" aria-label="Menos">−</button><b id="dependentes">' + E.num(c.dependentes) + '</b><button data-a="dep" data-d="1" aria-label="Mais">+</button></span></div>' +
+      campo('Margem consignável (%)', '<input id="cfgMargem" data-cfg="margem_pct" inputmode="decimal" value="' + esc(fmtNum(c.margem_pct === undefined ? 35 : c.margem_pct)) + '">', 'Confira o % na lei do seu regime.') + '</div>';
+    html += '<div class="lista">' + linha(ic('tabela', 18) + ' Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
+    // sincronização
+    var syncTxt = S.meta.modo === 'local' ? 'Dados só neste aparelho' : (S.meta.ultimaSync ? 'Última: ' + new Date(S.meta.ultimaSync).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'Ainda não sincronizou');
+    html += '<div class="cinza" style="display:flex;flex-direction:column;gap:10px"><span class="lbl">Sincronização</span><div style="font-size:14px">' + esc(syncTxt) +
+      (S.meta.versaoApi ? ' · servidor ' + esc(S.meta.versaoApi) : '') + ' · app precisa ' + esc(S.API_MIN) + '</div><div class="acoes">';
+    if (S.meta.modo === 'local') html += S.configurado() ? '<button class="btn peq" data-a="nuvem">Levar para a nuvem</button>' : '';
+    else html += '<button class="btn sec peq" data-a="sync">' + ic('sync', 16) + ' Sincronizar agora</button>' + (S.auth.email() ? '<button class="btn sec peq" data-a="sair">' + ic('sair', 16) + ' Sair (' + esc(S.auth.email()) + ')</button>' : '');
+    html += '</div></div>';
+    return html + '</main>';
+  }
+
+  // ------------------------------------------------------------ TABELAS FISCAIS
+  function telaTabelas() {
+    var html = '<main class="tela"><div class="titulo"><button class="icone" data-a="ir" data-t="mais" aria-label="Voltar">' + ic('voltar', 20) + '</button><h1>Tabelas fiscais</h1></div>' + avisosTopo();
+    Object.keys(E.NOMES_TABELAS).forEach(function (tipo) {
+      var lista = vivos('tabelas_fiscais').filter(function (t) { return t.tipo === tipo; }).sort(function (a, b) { return a.vigencia < b.vigencia ? -1 : 1; });
+      var vig = E.tabelaVigente(S.db.tabelas_fiscais, tipo, E.mesDe(hoje()));
+      html += '<div class="secao"><span class="lbl">' + esc(E.NOMES_TABELAS[tipo]) + '</span><button class="btn sec peq" data-a="novaTabela" data-t="' + tipo + '">+ Nova vigência</button></div><div class="lista" data-tipo="' + tipo + '">' +
+        lista.map(function (t) { return linha('A partir de ' + E.dataBR(t.vigencia), esc(resumoTabela(t)) + (t.obs ? ' · ' + esc(t.obs) : ''), vig && vig.id === t.id ? '<span class="badge verde">vigente</span>' : '', 'data-a="editTabela" data-id="' + esc(t.id) + '"'); }).join('') +
+        (lista.length ? '' : '<div class="vazio" style="padding:8px">Sem tabela.</div>') + '</div>';
+    });
+    return html + '</main>';
+  }
+  function resumoTabela(t) {
+    var d = E.json(t.dados, {});
+    if (t.tipo === 'irpf') return (d.faixas || []).length + ' faixas · dependente ' + brl(d.dependente) + ' · simplificado ' + brl(d.simplificado);
+    if (t.tipo === 'irpf_redutor') return 'zera até ' + brl(d.isento_ate) + ' · reduz até ' + brl(d.ate);
+    if (d.modo === 'progressiva') return 'progressiva · ' + (d.faixas || []).length + ' faixas' + (E.num(d.teto) ? ' · teto ' + brl(d.teto) : '');
+    return E.pct(d.aliquota) + '% sobre a base' + (E.num(d.teto) ? ' · teto ' + brl(d.teto) : '');
+  }
+
+  // ------------------------------------------------------------ FOLHAS (formulários)
+  function folhaLancar() {
+    return cabFolha('Lançar') + '<div class="opcoes">' +
+      '<button class="opcao" data-a="novaReceita">' + ic('receita', 22, 'var(--pri)') + '<b>Receita</b><span>Honorários, avulsos</span></button>' +
+      '<button class="opcao" data-a="novoEmprestimo">' + ic('dividas', 22, 'var(--pri)') + '<b>Empréstimo</b><span>Consignado, maquininha…</span></button>' +
+      '<button class="opcao" data-a="novoAumento">' + ic('aumento', 22, 'var(--pri)') + '<b>Aumento</b><span>Só a % e a data</span></button>' +
+      '<button class="opcao" data-a="novaRubrica" data-v="provento">' + ic('salario', 22, 'var(--pri)') + '<b>Rubrica</b><span>Provento ou desconto</span></button></div>';
+  }
+
+  // rubrica
+  function folhaRubrica() {
+    var f = st.f, prov = f.tipo !== 'desconto';
+    var h = cabFolha(f.id ? 'Editar rubrica' : (prov ? 'Novo provento' : 'Novo desconto'));
+    h += seg('tipo', prov ? 'provento' : 'desconto', [['provento', 'Provento'], ['desconto', 'Desconto']]);
+    h += campo('Nome', inTxt('nome', prov ? 'Ex.: Vencimento, Adicional por tempo' : 'Ex.: Sindicato, Plano de saúde'));
+    h += seg('forma', f.forma === 'pct' ? 'pct' : 'fixo', [['fixo', 'Valor'], ['pct', prov ? '% da base' : '% do bruto']]);
+    h += f.forma === 'pct' ? campo('Percentual', inTxt('valor_pct', 'Ex.: 10', 'inputmode="decimal"')) : campo('Valor', inDin('valor_txt'));
+    if (prov) {
+      if (f.forma !== 'pct') h += sw('base_pct', f.base_pct, 'É base dos adicionais em %') + sw('reajusta', f.reajusta, 'Reajusta com os aumentos');
+      h += sw('incide_prev', f.incide_prev, 'Desconta previdência') + sw('incide_ir', f.incide_ir, 'Desconta IR');
+    } else h += sw('deduz_ir', f.deduz_ir, 'Pensão alimentícia (deduz do IR)');
+    h += '<div class="lado">' + campo('Desde', inData('inicio')) + campo('Até (opcional)', inData('fim')) + '</div>';
+    h += '<div class="calc" id="prev">' + prevRubrica() + '</div>';
+    h += '<button class="btn lin" data-a="salvarRubrica" id="btnSalvar">Salvar</button>' + botaoExcluir('rubricas');
+    return h;
+  }
+  function regRubrica() {
+    var f = st.f;
+    return { id: f.id, nome: String(f.nome || '').trim(), tipo: f.tipo === 'desconto' ? 'desconto' : 'provento', forma: f.forma === 'pct' ? 'pct' : 'fixo',
+      valor: f.forma === 'pct' ? E.num(numBR(f.valor_pct)) : E.lerBRL(f.valor_txt), base_pct: !!f.base_pct, reajusta: !!f.reajusta,
+      incide_prev: !!f.incide_prev, incide_ir: !!f.incide_ir, deduz_ir: !!f.deduz_ir, inicio: f.inicio || '', fim: f.fim || '', obs: f.obs || '' };
+  }
+  function prevRubrica() {
+    var r = regRubrica(), db = simular('rubricas', r), mes = st.mes;
+    var antes = E.holerite(S.db, mes), depois = E.holerite(db, mes), dif = E.r2(depois.liquido - antes.liquido);
+    return 'Líquido de ' + E.mesBR(mes) + ': <b class="num">' + brl(depois.liquido) + '</b>' + (dif ? ' (' + (dif > 0 ? '+' : '') + brl(dif) + ')' : '');
+  }
+
+  // aumento
+  function folhaAumento() {
+    var h = cabFolha(st.f.id ? 'Editar aumento' : 'Aumento');
+    h += '<div class="lado">' + campo('Percentual', inTxt('pct_txt', 'Ex.: 5,5', 'inputmode="decimal"')) + campo('A partir de', inData('data')) + '</div>';
+    h += campo('Observação', inTxt('obs', 'Ex.: reajuste geral'));
+    h += '<div class="calc" id="prev">' + prevAumento() + '</div>';
+    h += '<button class="btn lin" data-a="salvarAumento" id="btnSalvar">Salvar</button>' + botaoExcluir('aumentos');
+    return h;
+  }
+  function regAumento() { var f = st.f; return { id: f.id, data: f.data || '', pct: E.num(numBR(f.pct_txt)), obs: f.obs || '' }; }
+  function prevAumento() {
+    var a = regAumento();
+    if (!a.data || !a.pct) return 'Informe o % e a data: o app recalcula bruto, descontos e líquido.';
+    var mes = E.mesDe(a.data), semEste = simular('aumentos', Object.assign({}, a, { excluido: true }));
+    var antes = E.holerite(semEste, mes), depois = E.holerite(simular('aumentos', a), mes);
+    return 'Em ' + E.mesBR(mes) + ': bruto <b class="num">' + brl(antes.bruto) + ' → ' + brl(depois.bruto) + '</b> · líquido <b class="num">' + brl(antes.liquido) + ' → ' + brl(depois.liquido) + '</b>';
+  }
+
+  // receita avulsa
+  function folhaReceita() {
+    var f = st.f, h = cabFolha(f.id ? 'Editar receita' : 'Receita avulsa');
+    h += campo('Descrição', inTxt('descricao', 'Ex.: Honorários — inventário'));
+    h += '<div class="lado">' + campo('Valor total', inDin('valor_txt')) + campo('Sua parte (%)', inTxt('parte_txt', '100', 'inputmode="decimal"')) + '</div>';
+    h += '<div class="lado">' + campo('Recebido em', inData('data')) + campo('Cliente', inTxt('cliente', '')) + '</div>';
+    h += sw('carne_leao', f.carne_leao, 'Carnê-leão (pago por pessoa física)');
+    if (f.carne_leao) h += campo('Livro-caixa do mês (opcional)', inDin('livro_txt'));
+    h += '<div class="calc" id="prev">' + prevReceita() + '</div>';
+    h += '<button class="btn lin" data-a="salvarReceita" id="btnSalvar">Salvar</button>' + botaoExcluir('receitas');
+    return h;
+  }
+  function regReceita() {
+    var f = st.f, parte = numBR(f.parte_txt);
+    return { id: f.id, data: f.data || '', descricao: String(f.descricao || '').trim(), cliente: String(f.cliente || '').trim(), valor: E.lerBRL(f.valor_txt),
+      parte_pct: parte === '' ? 100 : parte, carne_leao: !!f.carne_leao, livro_caixa: f.carne_leao ? E.lerBRL(f.livro_txt) : 0, obs: f.obs || '' };
+  }
+  function prevReceita() {
+    var r = regReceita();
+    if (!r.valor || !r.data) return 'Informe valor e data.';
+    var t = 'Sua parte: <b class="num">' + brl(E.parteDe(r)) + '</b>';
+    if (r.carne_leao) { var cl = E.carneLeao(simular('receitas', r).receitas, E.mesDe(r.data), S.db.tabelas_fiscais); t += ' · carnê-leão de ' + E.mesBR(E.mesDe(r.data)) + ': <b class="num">' + brl(cl.valor) + '</b>'; }
+    return t;
+  }
+
+  // empréstimo
+  function folhaEmprestimo() {
+    var f = st.f, h = cabFolha(f.id ? 'Editar empréstimo' : 'Novo empréstimo');
+    h += '<div class="chips">' + Object.keys(E.TIPOS_EMP).map(function (k) { return '<button type="button" class="chip ' + (f.tipo === k ? 'on' : '') + '" data-a="set" data-f="tipo" data-v="' + k + '">' + E.TIPOS_EMP[k] + '</button>'; }).join('') + '</div>';
+    h += campo('Credor', inTxt('credor', 'Ex.: Banco do Brasil, Stone'));
+    h += '<div class="lado">' + campo('Valor recebido', inDin('valor_txt')) + campo('Nº de parcelas', inTxt('parcelas', 'Ex.: 48', 'inputmode="numeric"')) + '</div>';
+    h += '<div class="lado">' + campo('Valor da parcela', inDin('parcela_txt')) + campo('1ª parcela', inData('primeira')) + '</div>';
+    h += '<div class="lado">' + campo('Taxa % a.m. (opcional)', inTxt('taxa_txt', 'calcula sozinho', 'inputmode="decimal"')) + campo('CET % a.m. (opcional)', inTxt('cet_txt', '', 'inputmode="decimal"')) + '</div>';
+    h += sw('em_folha', f.em_folha, 'Descontado em folha');
+    h += campo('Quitado em (opcional)', inData('quitado_em'));
+    h += '<div class="calc" id="prev">' + prevEmprestimo() + '</div>';
+    h += '<button class="btn lin" data-a="salvarEmprestimo" id="btnSalvar">Salvar</button>' + botaoExcluir('emprestimos');
+    return h;
+  }
+  function regEmprestimo() {
+    var f = st.f, tx = numBR(f.taxa_txt), cet = numBR(f.cet_txt);
+    return { id: f.id, tipo: f.tipo || 'outro', credor: String(f.credor || '').trim(), valor: E.lerBRL(f.valor_txt), parcelas: Math.round(E.num(numBR(f.parcelas))),
+      parcela_valor: E.lerBRL(f.parcela_txt), taxa_am: tx === '' ? '' : tx, cet_am: cet === '' ? '' : cet, primeira: f.primeira || '', em_folha: !!f.em_folha,
+      quitado_em: f.quitado_em || '', cartao_id: f.cartao_id || '', obs: f.obs || '' };
+  }
+  function prevEmprestimo() {
+    var e = regEmprestimo();
+    if (!e.parcelas || !e.parcela_valor || !e.primeira) return 'Informe parcelas, valor da parcela e a 1ª parcela.';
+    var s = E.situacaoEmprestimo(e, E.mesDe(hoje()));
+    var t = 'Quitação: <b>' + E.mesBR(s.quitacao) + '</b> · saldo hoje <b class="num">' + brl(s.saldo) + '</b> · ' + s.pagas + '/' + e.parcelas + ' pagas';
+    if (e.valor) t += '<br>Taxa ' + (s.taxaInformada ? 'informada' : 'calculada') + ': <b>' + E.pct(s.taxa) + '% a.m.</b> · custo total <b class="num">' + brl(s.custoTotal) + '</b>';
+    if (e.em_folha) {
+      var mes = E.mesDe(hoje()), semEste = simular('emprestimos', Object.assign({}, e, { excluido: true })), h = E.holerite(semEste, mes);
+      if (E.parcelaNoMes(e, mes) && e.parcela_valor > h.margem.livre + 0.005) t += '<br><b>Passa da margem livre (' + brl(h.margem.livre) + ').</b>';
+    }
+    return t;
+  }
+
+  // tabela fiscal
+  function folhaTabela() {
+    var f = st.f, t = f.tipo, h = cabFolha(E.NOMES_TABELAS[t]);
+    h += '<div class="lado">' + campo('Vale a partir de', inData('vigencia')) + campo('Base legal', inTxt('obs', 'Ex.: Lei 15.270/2025')) + '</div>';
+    if (t === 'irpf') {
+      h += '<span class="lbl">Faixas da base mensal</span><div class="faixas"><div class="f lbl" style="font-size:10px"><span>Até (vazio = acima)</span><span>Alíquota %</span><span>Deduzir</span><span></span></div>' +
+        (f.faixas || []).map(function (x, i) { return '<div class="f"><input data-fx="' + i + ':ate" value="' + esc(x.ate == null ? '' : brl(x.ate)) + '" inputmode="decimal"><input data-fx="' + i + ':aliq" value="' + esc(fmtNum(x.aliq)) + '" inputmode="decimal"><input data-fx="' + i + ':deduzir" value="' + esc(brl(x.deduzir || 0)) + '" inputmode="decimal"><button class="x" data-a="tirarFaixa" data-i="' + i + '" aria-label="Tirar faixa">×</button></div>'; }).join('') +
+        '</div><button class="btn sec peq" data-a="addFaixa" style="align-self:flex-start">+ Faixa</button>';
+      h += '<div class="lado">' + campo('Dedução por dependente', inDin('dependente')) + campo('Desconto simplificado', inDin('simplificado')) + '</div>';
+    } else if (t === 'irpf_redutor') {
+      h += '<div class="lado">' + campo('Zera o imposto até', inDin('isento_ate')) + campo('Redução máxima', inDin('reducao_max')) + '</div>';
+      h += campo('Reduz até (rendimento)', inDin('ate'));
+      h += '<div class="lado">' + campo('Redução = a −', inTxt('a', '978,62', 'inputmode="decimal"')) + campo('b × rendimento', inTxt('b', '0,133145', 'inputmode="decimal"')) + '</div>';
+    } else {
+      h += seg('modo', f.modo === 'progressiva' ? 'progressiva' : 'linear', [['linear', 'Alíquota única'], ['progressiva', 'Progressiva']]);
+      if (f.modo === 'progressiva') {
+        h += '<div class="faixas"><div class="f dois lbl" style="font-size:10px"><span>Até</span><span>Alíquota %</span><span></span></div>' +
+          (f.faixas || []).map(function (x, i) { return '<div class="f dois"><input data-fx="' + i + ':ate" value="' + esc(x.ate == null ? '' : brl(x.ate)) + '" inputmode="decimal"><input data-fx="' + i + ':aliq" value="' + esc(fmtNum(x.aliq)) + '" inputmode="decimal"><button class="x" data-a="tirarFaixa" data-i="' + i + '" aria-label="Tirar faixa">×</button></div>'; }).join('') +
+          '</div><button class="btn sec peq" data-a="addFaixa" style="align-self:flex-start">+ Faixa</button>';
+      } else h += campo('Alíquota %', inTxt('aliquota', '14', 'inputmode="decimal"'));
+      h += campo('Teto da base (opcional)', inDin('teto'));
+    }
+    h += '<button class="btn lin" data-a="salvarTabela" id="btnSalvar">Salvar</button>' + botaoExcluir('tabelas_fiscais');
+    return h;
+  }
+  function formTabela(t, nova) {
+    var d = E.json(t.dados, {}), f = { tipo: t.tipo, vigencia: nova ? '' : t.vigencia, obs: nova ? '' : (t.obs || ''), id: nova ? '' : t.id };
+    if (t.tipo === 'irpf') { f.faixas = (d.faixas || []).map(function (x) { return { ate: x.ate, aliq: x.aliq, deduzir: x.deduzir }; }); f.dependente = brl(d.dependente || 0); f.simplificado = brl(d.simplificado || 0); }
+    else if (t.tipo === 'irpf_redutor') { ['isento_ate', 'reducao_max', 'ate'].forEach(function (k) { f[k] = brl(d[k] || 0); }); f.a = fmtNum(d.a); f.b = fmtNum(d.b); }
+    else { f.modo = d.modo === 'progressiva' ? 'progressiva' : 'linear'; f.aliquota = fmtNum(d.aliquota); f.teto = E.num(d.teto) ? brl(d.teto) : ''; f.faixas = (d.faixas || []).map(function (x) { return { ate: x.ate, aliq: x.aliq }; }); }
+    return f;
+  }
+  function dadosTabela() {
+    var f = st.f, faixas = function (comDeduzir) {
+      return (f.faixas || []).map(function (x) { var o = { ate: x.ate === '' || x.ate == null ? null : E.num(x.ate), aliq: E.num(x.aliq) }; if (comDeduzir) o.deduzir = E.num(x.deduzir); return o; })
+        .sort(function (a, b) { return (a.ate == null ? Infinity : a.ate) - (b.ate == null ? Infinity : b.ate); });
+    };
+    if (f.tipo === 'irpf') return { faixas: faixas(true), dependente: E.lerBRL(f.dependente), simplificado: E.lerBRL(f.simplificado) };
+    if (f.tipo === 'irpf_redutor') return { isento_ate: E.lerBRL(f.isento_ate), reducao_max: E.lerBRL(f.reducao_max), ate: E.lerBRL(f.ate), a: E.num(numBR(f.a)), b: E.num(numBR(f.b)) };
+    var o = { modo: f.modo === 'progressiva' ? 'progressiva' : 'linear', teto: f.teto ? E.lerBRL(f.teto) : '' };
+    if (o.modo === 'progressiva') o.faixas = faixas(false); else o.aliquota = E.num(numBR(f.aliquota));
+    return o;
+  }
+
+  /** Cópia do banco com um registro trocado — para mostrar o efeito antes de salvar. */
+  function simular(tabela, reg) {
+    var db = {}; Object.keys(S.db).forEach(function (k) { db[k] = S.db[k]; });
+    var id = reg.id || '__novo';
+    db[tabela] = (S.db[tabela] || []).filter(function (x) { return x.id !== id; }).concat([Object.assign({}, reg, { id: id })]);
+    return db;
+  }
+  function atualizarPrevia() {
+    var el = document.getElementById('prev'); if (!el) return;
+    var fn = { rubrica: prevRubrica, aumento: prevAumento, receita: prevReceita, emprestimo: prevEmprestimo }[st.folha];
+    if (fn) try { el.innerHTML = fn(); } catch (e) { console.error(e); }
+  }
+
+  // ------------------------------------------------------------ ações
+  function salvarOuAvisar(tabela, reg, msgs, okMsg) {
+    for (var i = 0; i < msgs.length; i++) if (msgs[i][0]) { toast(msgs[i][1]); return false; }
+    S.salvar(tabela, reg);
+    st.folha = null; try { history.back(); } catch (e) {}
+    toast(okMsg); return true;
+  }
+  var A = {
+    ir: function (d) { ir(d.t); },
+    fechar: fecharFolha,
+    lancar: function () { abrirFolha('lancar'); },
+    local: function () { S.usarLocal(); render(); },
+    nuvem: function () { S.sairDoLocal(); toast('Enviando para a nuvem…'); },
+    sync: function () { if (S.meta.modo === 'local') return; if (!S.auth.token()) { S.auth.pedir(); return; } S.sync(); },
+    sair: function () { S.auth.sair(); },
+    mes: function (d) { st.mes = E.mesAdd(st.mes, Number(d.d)); render(); },
+    mesHoje: function () { st.mes = E.mesDe(hoje()); render(); },
+    irMes: function (d) { st.mes = d.m; render(); window.scrollTo(0, 0); },
+    tg: function (d) { st.f[d.f] = !st.f[d.f]; render(); },
+    set: function (d) {
+      st.f[d.f] = d.v;
+      if (st.folha === 'emprestimo' && d.f === 'tipo' && !st.f.id) st.f.em_folha = d.v === 'consignado';
+      if (st.folha === 'rubrica' && d.f === 'tipo' && !st.f.id) Object.assign(st.f, d.v === 'desconto' ? { incide_prev: false, incide_ir: false, reajusta: false, base_pct: false } : { incide_prev: true, incide_ir: true, reajusta: true });
+      render();
+    },
+    pedirExcluir: function () { st.confirmar = 'excluir'; render(); },
+    excluir: function (d) { S.excluir(d.t, st.f.id); st.folha = null; try { history.back(); } catch (e) {} toast('Excluído'); },
+    cfg: function (d) { S.salvar('config', { id: d.id, valor: d.v }); },
+    dep: function (d) { var n = Math.max(0, E.num(cfg().dependentes) + Number(d.d)); S.salvar('config', { id: 'dependentes', valor: String(n) }); },
+
+    novaRubrica: function (d) {
+      var prov = d.v !== 'desconto', primeira = !vivos('rubricas').some(function (r) { return r.tipo === 'provento'; });
+      abrirFolha('rubrica', { tipo: prov ? 'provento' : 'desconto', forma: 'fixo', inicio: hojeMes(), nome: prov && primeira ? 'Vencimento' : '',
+        base_pct: prov && primeira, reajusta: prov, incide_prev: prov, incide_ir: prov, deduz_ir: false });
+    },
+    editRubrica: function (d) {
+      var r = porId('rubricas', d.id); if (!r) return;
+      abrirFolha('rubrica', Object.assign({}, r, { base_pct: E.bool(r.base_pct), reajusta: E.bool(r.reajusta), incide_prev: E.bool(r.incide_prev), incide_ir: E.bool(r.incide_ir), deduz_ir: E.bool(r.deduz_ir),
+        valor_txt: r.forma === 'pct' ? '' : brl(r.valor), valor_pct: r.forma === 'pct' ? fmtNum(r.valor) : '' }));
+    },
+    salvarRubrica: function () {
+      var r = regRubrica();
+      salvarOuAvisar('rubricas', r, [[!r.nome, 'Informe o nome'], [!(r.valor > 0), 'Informe o valor'], [!r.inicio, 'Informe desde quando'], [r.fim && r.fim < r.inicio, 'O fim está antes do início']], 'Rubrica salva');
+    },
+    novoAumento: function () { abrirFolha('aumento', { data: hojeMes() }); },
+    editAumento: function (d) { var a = porId('aumentos', d.id); if (a) abrirFolha('aumento', Object.assign({}, a, { pct_txt: fmtNum(a.pct) })); },
+    salvarAumento: function () { var a = regAumento(); salvarOuAvisar('aumentos', a, [[!a.pct, 'Informe o %'], [!a.data, 'Informe a data']], 'Aumento de ' + E.pct(a.pct) + '% salvo'); },
+
+    novaReceita: function () { abrirFolha('receita', { data: st.mes === E.mesDe(hoje()) ? hoje() : hojeMes(), parte_txt: '100', carne_leao: false }); },
+    editReceita: function (d) { var r = porId('receitas', d.id); if (r) abrirFolha('receita', Object.assign({}, r, { valor_txt: brl(r.valor), parte_txt: fmtNum(r.parte_pct === '' ? 100 : r.parte_pct), carne_leao: E.bool(r.carne_leao), livro_txt: E.num(r.livro_caixa) ? brl(r.livro_caixa) : '' })); },
+    salvarReceita: function () { var r = regReceita(); salvarOuAvisar('receitas', r, [[!r.descricao, 'Informe a descrição'], [!(r.valor > 0), 'Informe o valor'], [!r.data, 'Informe a data'], [r.parte_pct <= 0 || r.parte_pct > 100, 'Sua parte deve ser de 1 a 100%']], 'Receita salva'); },
+
+    novoEmprestimo: function () { abrirFolha('emprestimo', { tipo: 'consignado', em_folha: true, primeira: '' }); },
+    editEmprestimo: function (d) {
+      var e = porId('emprestimos', d.id); if (!e) return;
+      abrirFolha('emprestimo', Object.assign({}, e, { valor_txt: E.num(e.valor) ? brl(e.valor) : '', parcela_txt: brl(e.parcela_valor), parcelas: String(E.num(e.parcelas) || ''), taxa_txt: fmtNum(e.taxa_am), cet_txt: fmtNum(e.cet_am), em_folha: E.bool(e.em_folha) }));
+    },
+    salvarEmprestimo: function () {
+      var e = regEmprestimo();
+      salvarOuAvisar('emprestimos', e, [[!e.credor, 'Informe o credor'], [!(e.parcelas > 0), 'Informe o nº de parcelas'], [!(e.parcela_valor > 0), 'Informe o valor da parcela'], [!e.primeira, 'Informe a data da 1ª parcela']], 'Empréstimo salvo');
+    },
+
+    novaTabela: function (d) {
+      var vig = E.tabelaVigente(S.db.tabelas_fiscais, d.t, E.mesDe(hoje()));
+      var base = vig ? { tipo: d.t, dados: vig.dados } : { tipo: d.t, dados: (E.TABELAS_INICIAIS.find(function (x) { return x.tipo === d.t; }) || {}).dados };
+      abrirFolha('tabela', formTabela(base, true));
+    },
+    editTabela: function (d) { var t = porId('tabelas_fiscais', d.id); if (t) abrirFolha('tabela', formTabela(t, false)); },
+    addFaixa: function () { (st.f.faixas = st.f.faixas || []).push({ ate: '', aliq: '', deduzir: 0 }); render(); },
+    tirarFaixa: function (d) { st.f.faixas.splice(Number(d.i), 1); render(); },
+    salvarTabela: function () {
+      var f = st.f, dados = dadosTabela();
+      var faixasRuins = (dados.faixas || []).some(function (x) { return !(x.aliq >= 0 && x.aliq <= 100); });
+      salvarOuAvisar('tabelas_fiscais', { id: f.id || S.novoId('tf'), tipo: f.tipo, vigencia: f.vigencia, obs: f.obs || '', dados: JSON.stringify(dados) },
+        [[!E.valida(f.vigencia), 'Informe a data de início'], [faixasRuins, 'Alíquota inválida em alguma faixa'], [!!dados.faixas && !dados.faixas.length, 'Inclua as faixas']],
+        'Tabela salva');
+    }
+  };
+
+  // ------------------------------------------------------------ eventos
+  raiz.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-a]');
+    if (el && raiz.contains(el)) { e.preventDefault(); var fn = A[el.dataset.a]; if (fn) fn(el.dataset); return; }
+    if (e.target.classList.contains('fundo')) fecharFolha();
+  });
+  raiz.addEventListener('input', function (e) {
+    var el = e.target;
+    if (el.dataset.din) { var pos = el.value.length - el.selectionStart; el.value = E.mascara(el.value); try { var p = Math.max(0, el.value.length - pos); el.setSelectionRange(p, p); } catch (x) {} }
+    if (el.dataset.f) { st.f[el.dataset.f] = el.value; atualizarPrevia(); }
+    if (el.dataset.fx) { var k = el.dataset.fx.split(':'); var v = numBR(el.value); st.f.faixas[+k[0]][k[1]] = v === '' ? (k[1] === 'ate' ? '' : 0) : v; }
+  });
+  raiz.addEventListener('change', function (e) {
+    var el = e.target;
+    if (el.dataset.cfg) { var v = numBR(el.value); if (v === '' || v < 0 || v > 100) { toast('Percentual inválido'); return; } S.salvar('config', { id: el.dataset.cfg, valor: String(v) }); toast('Ajuste salvo'); }
+    if (el.type === 'date' && el.dataset.f) { if (el.value && !E.valida(el.value)) { toast('Data inválida'); return; } st.f[el.dataset.f] = el.value; atualizarPrevia(); }
+  });
+
+  // ------------------------------------------------------------ desenho
+  function nav() {
+    var b = function (t, n, rot) { return '<button data-a="ir" data-t="' + t + '" class="' + (st.tela === t || (t === 'mais' && st.tela === 'tabelas') ? 'on' : '') + '">' + ic(n) + '<span>' + rot + '</span></button>'; };
+    return '<nav class="nav" aria-label="Navegação">' + b('mes', 'mes', 'Mês') + b('salario', 'salario', 'Salário') +
+      '<button class="mais" data-a="lancar" aria-label="Lançar">' + ic('lancar', 26, '#fff', 2.2) + '</button>' + b('dividas', 'dividas', 'Dívidas') + b('mais', 'config', 'Mais') + '</nav>';
+  }
+  var TELAS = { mes: telaMes, salario: telaSalario, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas };
+  var FOLHAS = { lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela };
+  function campoEmFoco() { var a = document.activeElement; return !!(a && raiz.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); }
+  function render() {
+    var html;
+    if (precisaEntrar()) html = telaEntrada();
+    else html = (TELAS[st.tela] || telaMes)() + nav() + (st.folha && FOLHAS[st.folha] ? '<div class="fundo"></div><div class="folha" role="dialog" aria-modal="true" id="folha">' + FOLHAS[st.folha]() + '</div>' : '');
+    if (st.toast) html += '<div class="toast" role="status">' + esc(st.toast) + '</div>';
+    var foco = document.activeElement && document.activeElement.id;
+    raiz.innerHTML = html;
+    var g = document.getElementById('gbtn'); if (g) S.auth.botao(g);
+    if (foco) { var el = document.getElementById(foco); if (el && el.focus && /^(INPUT|TEXTAREA)$/.test(el.tagName)) el.focus(); }
+  }
+
+  window.MFApp = { st: st, render: render, A: A, TELAS: TELAS, FOLHAS: FOLHAS, H: { ic: ic, esc: esc, linha: linha, campo: campo, cabecalho: cabecalho, abrirFolha: abrirFolha, fecharFolha: fecharFolha, toast: toast, ir: ir, numBR: numBR } };
+
+  // ------------------------------------------------------------ início
+  S.on(function () { if (!campoEmFoco()) render(); });
+  S.iniciar().then(function () {
+    try { history.replaceState({ tela: 'mes' }, ''); } catch (e) {}
+    render();
+    return S.auth.iniciar();
+  }).then(function () {
+    render();
+    if (S.meta.modo !== 'local' && S.configurado()) { if (S.auth.token()) S.sync(); else S.auth.pedir(); }
+  });
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
+})();

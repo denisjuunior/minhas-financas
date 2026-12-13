@@ -1,0 +1,346 @@
+/* Minhas Finanças — motor de cálculo (puro, sem tela).
+   O mesmo arquivo roda no app (docs/engine.js) e no Apps Script (gas/Engine.gs). Um teste garante que são iguais. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.MFEngine = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  // ---------------------------------------------------------------- básicos
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function num(v) {
+    if (typeof v === 'string') v = v.replace(/\s/g, '');
+    var n = Number(v); return isFinite(n) ? n : 0;
+  }
+  function bool(v) { return v === true || v === 'true' || v === 'TRUE' || v === 1 || v === '1'; }
+  function vivo(r) { return !!r && !bool(r.excluido); }
+  function r2(v) { var n = num(v); return Math.round((n + (n >= 0 ? 1e-9 : -1e-9)) * 100) / 100; }
+  function json(t, padrao) { if (t && typeof t === 'object') return t; try { var o = JSON.parse(t); return o == null ? padrao : o; } catch (e) { return padrao; } }
+
+  // ---------------------------------------------------------------- datas ('AAAA-MM-DD' e meses 'AAAA-MM')
+  function hojeISO(d) { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function mesDe(iso) { return String(iso || '').slice(0, 7); }
+  function mesAdd(mes, n) {
+    var a = +mes.slice(0, 4), m = +mes.slice(5, 7) - 1 + n;
+    a += Math.floor(m / 12); m = ((m % 12) + 12) % 12;
+    return a + '-' + pad(m + 1);
+  }
+  function mesesEntre(a, b) { return (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(5, 7) - +a.slice(5, 7)); }
+  var MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  var MESES_LONGOS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  function mesBR(mes, longo) { if (!mes) return ''; return (longo ? MESES_LONGOS : MESES)[+mes.slice(5, 7) - 1] + '/' + mes.slice(0, 4); }
+  function dataBR(iso) { if (!iso) return ''; var p = String(iso).split('-'); return p[2] + '/' + p[1] + '/' + p[0]; }
+  function valida(iso) {
+    var t = String(iso || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return false;
+    var y = +t.slice(0, 4), m = +t.slice(5, 7), d = +t.slice(8, 10);
+    return y >= 1990 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31;
+  }
+
+  // ---------------------------------------------------------------- dinheiro: 1.234,56
+  function brl(v, semCentavos) {
+    v = r2(v);
+    var neg = v < 0; v = Math.abs(v);
+    var s = semCentavos ? String(Math.round(v)) : v.toFixed(2);
+    var p = s.split('.'), int = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    return (neg ? '-' : '') + int + (semCentavos ? '' : ',' + p[1]);
+  }
+  /** "1.234,56" → 1234.56 · aceita também "1234.56" e "1234,5". */
+  function lerBRL(t) {
+    t = String(t == null ? '' : t).trim().replace(/[R$\s]/g, '');
+    if (!t) return 0;
+    if (t.indexOf(',') >= 0) t = t.replace(/\./g, '').replace(',', '.');
+    else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+    return r2(num(t));
+  }
+  /** Máscara de digitação: só dígitos, sempre com 2 casas (como app de banco). "123456" → "1.234,56". */
+  function mascara(t) {
+    var d = String(t == null ? '' : t).replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+    if (!d) return '';
+    return brl(Number(d) / 100);
+  }
+  function pct(v, casas) { return String(r2(v).toFixed(casas == null ? 2 : casas)).replace(/\.?0+$/, '').replace('.', ','); }
+
+  // ---------------------------------------------------------------- configuração
+  function configObj(lista) { var o = {}; (lista || []).forEach(function (c) { if (vivo(c)) o[c.id] = c.valor; }); return o; }
+
+  // ---------------------------------------------------------------- tabelas fiscais com vigência
+  /** A tabela do tipo vigente no mês (vigência <= último dia do mês). */
+  function tabelaVigente(tabelas, tipo, mes) {
+    var lim = mes + '-31', melhor = null;
+    (tabelas || []).forEach(function (t) {
+      if (!vivo(t) || t.tipo !== tipo || !t.vigencia || t.vigencia > lim) return;
+      if (!melhor || t.vigencia > melhor.vigencia) melhor = t;
+    });
+    return melhor ? { id: melhor.id, vigencia: melhor.vigencia, dados: json(melhor.dados, {}) } : null;
+  }
+
+  /** Contribuição progressiva por faixas: cada alíquota só sobre o pedaço dentro da faixa. faixas [{ate, aliq}] (última sem "ate"). */
+  function progressiva(base, faixas) {
+    var total = 0, ini = 0;
+    (faixas || []).forEach(function (f) {
+      var fim = f.ate == null || f.ate === '' ? Infinity : num(f.ate);
+      if (base > ini) total += (Math.min(base, fim) - ini) * num(f.aliq) / 100;
+      ini = fim;
+    });
+    return r2(total);
+  }
+
+  /** Previdência (INSS ou RPPS). dados: {modo:'progressiva'|'linear', aliquota, faixas, teto} */
+  function previdencia(base, tab) {
+    if (!tab) return { valor: 0, base: 0, explica: 'sem tabela' };
+    var d = tab.dados || {}, teto = num(d.teto);
+    var b = teto > 0 ? Math.min(base, teto) : base;
+    var v = d.modo === 'progressiva' ? progressiva(b, d.faixas) : r2(b * num(d.aliquota) / 100);
+    var explica = d.modo === 'progressiva' ? 'progressiva' : pct(d.aliquota) + '%';
+    if (teto > 0 && base > teto) explica += ' até o teto';
+    return { valor: v, base: r2(b), explica: explica, efetiva: base > 0 ? r2(v / base * 100) : 0 };
+  }
+
+  /** IRPF mensal: tabela progressiva + redutor (Lei 15.270/2025).
+      rend = rendimentos tributáveis brutos do mês; ded = {prev, dependentes, pensao, outras} */
+  function irpf(rend, ded, tabIR, tabRed) {
+    ded = ded || {};
+    var d = (tabIR && tabIR.dados) || {};
+    var porDep = num(d.dependente), nDep = num(ded.dependentes);
+    var legais = r2(num(ded.prev) + nDep * porDep + num(ded.pensao) + num(ded.outras));
+    var simpl = num(d.simplificado);
+    var usouSimpl = simpl > legais;
+    var deducao = usouSimpl ? simpl : legais;
+    var base = r2(Math.max(0, rend - deducao));
+    var faixa = null;
+    (d.faixas || []).forEach(function (f) { if (!faixa && (f.ate == null || f.ate === '' || base <= num(f.ate))) faixa = f; });
+    var bruto = faixa ? r2(Math.max(0, base * num(faixa.aliq) / 100 - num(faixa.deduzir))) : 0;
+    var red = redutor(rend, bruto, tabRed);
+    return { valor: r2(bruto - red), base: base, deducao: r2(deducao), simplificado: usouSimpl, legais: legais,
+      aliquota: faixa ? num(faixa.aliq) : 0, pelaTabela: bruto, redutor: red, efetiva: rend > 0 ? r2((bruto - red) / rend * 100) : 0 };
+  }
+  /** Redução do imposto: até "isento_ate" zera (limitada a reducao_max); até "ate" reduz a − b × rendimento. */
+  function redutor(rend, imposto, tab) {
+    if (!tab || imposto <= 0) return 0;
+    var d = tab.dados || {}, r = 0;
+    if (rend <= num(d.isento_ate)) r = num(d.reducao_max);
+    else if (rend <= num(d.ate)) r = num(d.a) - num(d.b) * rend;
+    return r2(Math.max(0, Math.min(imposto, r)));
+  }
+
+  // ---------------------------------------------------------------- salário
+  function rubricaNoMes(r, mes) {
+    if (!vivo(r)) return false;
+    if (r.inicio && mesDe(r.inicio) > mes) return false;
+    if (r.fim && mesDe(r.fim) < mes) return false;
+    return true;
+  }
+  /** Fator acumulado dos aumentos que valem para a rubrica no mês: aumentos a partir do início da rubrica e até o mês. */
+  function fatorAumentos(aumentos, desde, mes) {
+    var f = 1, lista = [];
+    (aumentos || []).filter(vivo).slice().sort(function (a, b) { return a.data < b.data ? -1 : 1; }).forEach(function (a) {
+      if (!a.data || mesDe(a.data) > mes) return;
+      if (desde && a.data < desde) return;   // aumento na mesma data do início da rubrica vale para ela
+      f *= 1 + num(a.pct) / 100; lista.push(a);
+    });
+    return { fator: f, aumentos: lista };
+  }
+
+  /** Parcela do empréstimo no mês: { n, total } ou null. */
+  function parcelaNoMes(e, mes) {
+    if (!vivo(e) || !e.primeira) return null;
+    var n = mesesEntre(mesDe(e.primeira), mes) + 1, tot = num(e.parcelas);
+    if (n < 1 || n > tot) return null;
+    if (e.quitado_em && mesDe(e.quitado_em) < mes) return null;
+    return { n: n, total: tot };
+  }
+
+  /** Holerite calculado do mês. */
+  function holerite(db, mes) {
+    var cfg = configObj(db.config);
+    var rubs = (db.rubricas || []).filter(function (r) { return rubricaNoMes(r, mes); });
+    // 1) proventos fixos (com aumentos)
+    var proventos = [], descontos = [], baseP = 0;
+    rubs.forEach(function (r) {
+      if (r.tipo !== 'provento' || r.forma === 'pct') return;
+      var fa = bool(r.reajusta) ? fatorAumentos(db.aumentos, r.inicio, mes) : { fator: 1, aumentos: [] };
+      var v = r2(num(r.valor) * fa.fator);
+      proventos.push({ id: r.id, nome: r.nome, valor: v, rubrica: r, aumentos: fa.aumentos.length });
+      if (bool(r.base_pct)) baseP += v;
+    });
+    // 2) proventos em % (adicionais sobre o vencimento-base)
+    rubs.forEach(function (r) {
+      if (r.tipo !== 'provento' || r.forma !== 'pct') return;
+      proventos.push({ id: r.id, nome: r.nome, valor: r2(baseP * num(r.valor) / 100), rubrica: r, pct: num(r.valor) });
+    });
+    var porNome = function (a, b) { return String(a.nome).localeCompare(String(b.nome), 'pt-BR'); };
+    proventos.sort(porNome);
+    var bruto = r2(proventos.reduce(function (s, p) { return s + p.valor; }, 0));
+    var baseVal = function (campo) { return r2(proventos.reduce(function (s, p) { return s + (bool(p.rubrica[campo]) ? p.valor : 0); }, 0)); };
+    var basePrev = baseVal('incide_prev'), baseIR = baseVal('incide_ir');
+
+    // 3) previdência
+    var regime = cfg.regime_prev === 'inss' ? 'inss' : 'rpps';
+    var tabPrev = tabelaVigente(db.tabelas_fiscais, 'prev_' + regime, mes);
+    var prev = previdencia(basePrev, tabPrev);
+
+    // 4) outros descontos (fixos ou % do bruto); pensão alimentícia deduz do IR
+    var pensao = 0, outrosDesc = 0;
+    rubs.forEach(function (r) {
+      if (r.tipo !== 'desconto') return;
+      var v = r.forma === 'pct' ? r2(bruto * num(r.valor) / 100) : r2(num(r.valor));
+      if (bool(r.deduz_ir)) pensao += v;
+      outrosDesc += v;
+      descontos.push({ id: r.id, nome: r.nome, valor: v, rubrica: r, pct: r.forma === 'pct' ? num(r.valor) : null });
+    });
+    descontos.sort(porNome);
+
+    // 5) IRPF
+    var tabIR = tabelaVigente(db.tabelas_fiscais, 'irpf', mes), tabRed = tabelaVigente(db.tabelas_fiscais, 'irpf_redutor', mes);
+    var ir = irpf(baseIR, { prev: prev.valor, dependentes: num(cfg.dependentes), pensao: pensao }, tabIR, tabRed);
+
+    // 6) consignados descontados em folha
+    var consig = [];
+    (db.emprestimos || []).forEach(function (e) {
+      if (!bool(e.em_folha)) return;
+      var p = parcelaNoMes(e, mes);
+      if (p) consig.push({ id: e.id, nome: e.credor || 'Consignado', valor: r2(num(e.parcela_valor)), n: p.n, total: p.total, emprestimo: e });
+    });
+    consig.sort(porNome);
+    var totConsig = r2(consig.reduce(function (s, c) { return s + c.valor; }, 0));
+
+    // 7) margem consignável: % sobre (bruto − descontos obrigatórios: previdência, IR e pensão)
+    var margemPct = cfg.margem_pct === undefined || cfg.margem_pct === '' ? 35 : num(cfg.margem_pct);
+    var baseMargem = r2(Math.max(0, bruto - prev.valor - ir.valor - pensao));
+    var margem = r2(baseMargem * margemPct / 100);
+
+    var totDesc = r2(prev.valor + ir.valor + outrosDesc + totConsig);
+    return {
+      mes: mes, proventos: proventos, descontos: descontos, consignados: consig,
+      bruto: bruto, prev: prev, regime: regime, tabPrev: tabPrev, ir: ir, tabIR: tabIR, tabRed: tabRed,
+      outrosDescontos: r2(outrosDesc), totalConsignado: totConsig, totalDescontos: totDesc, liquido: r2(bruto - totDesc),
+      margem: { pct: margemPct, base: baseMargem, total: margem, usada: totConsig, livre: r2(margem - totConsig), estourou: totConsig > margem + 0.005 },
+      vazio: !proventos.length
+    };
+  }
+
+  // ---------------------------------------------------------------- empréstimos
+  /** Taxa mensal (%) implícita pela tabela Price: valor recebido, nº de parcelas e valor da parcela. */
+  function taxaImplicita(valor, n, parcela) {
+    valor = num(valor); n = num(n); parcela = num(parcela);
+    if (!(valor > 0 && n > 0 && parcela > 0) || parcela * n <= valor + 0.005) return 0;
+    var lo = 0, hi = 1;
+    for (var k = 0; k < 200; k++) {
+      var i = (lo + hi) / 2, pv = parcela * (1 - Math.pow(1 + i, -n)) / i;
+      if (pv > valor) lo = i; else hi = i;
+    }
+    return Math.round(((lo + hi) / 2) * 1e6) / 1e4;   // em %, 2 casas na prática
+  }
+  function parcelaPrice(valor, n, taxaPct) {
+    var i = num(taxaPct) / 100; n = num(n); valor = num(valor);
+    if (!(n > 0)) return 0;
+    if (!(i > 0)) return r2(valor / n);
+    return r2(valor * i / (1 - Math.pow(1 + i, -n)));
+  }
+  /** Situação do empréstimo no mês: parcelas pagas, restantes, saldo devedor (valor presente das restantes) e quitação. */
+  function situacaoEmprestimo(e, mes) {
+    var n = num(e.parcelas), pmt = num(e.parcela_valor);
+    var taxa = num(e.taxa_am) > 0 ? num(e.taxa_am) : taxaImplicita(e.valor, n, pmt);
+    var ini = e.primeira ? mesDe(e.primeira) : mes;
+    var fim = mesAdd(ini, Math.max(0, n - 1));
+    var quitado = !!e.quitado_em && mesDe(e.quitado_em) <= mes;
+    // pagas até o mês (inclui a do próprio mês)
+    var pagas = quitado ? n : Math.max(0, Math.min(n, mesesEntre(ini, mes) + 1));
+    var rest = n - pagas, i = taxa / 100;
+    var saldo = rest <= 0 ? 0 : (i > 0 ? r2(pmt * (1 - Math.pow(1 + i, -rest)) / i) : r2(pmt * rest));
+    var p = parcelaNoMes(e, mes);
+    return {
+      taxa: taxa, taxaInformada: num(e.taxa_am) > 0, pagas: pagas, restantes: rest, saldo: saldo, aPagar: r2(pmt * rest),
+      jurosFuturos: r2(pmt * rest - saldo), quitacao: quitado ? mesDe(e.quitado_em) : fim, quitado: quitado || rest <= 0,
+      noMes: p, totalPago: r2(pmt * pagas), custoTotal: r2(pmt * n - num(e.valor))
+    };
+  }
+  var TIPOS_EMP = { consignado: 'Consignado', maquininha: 'Maquininha', pessoal: 'Pessoal', rotativo: 'Rotativo', parc_fatura: 'Parcelamento de fatura', outro: 'Outro' };
+
+  // ---------------------------------------------------------------- receitas avulsas (honorários)
+  /** Carnê-leão estimado do mês sobre a minha parte dos honorários de pessoa física (tabela mensal + redutor). */
+  function carneLeao(receitas, mes, tabelas) {
+    var tot = 0, ded = 0;
+    (receitas || []).forEach(function (r) {
+      if (!vivo(r) || mesDe(r.data) !== mes || !bool(r.carne_leao)) return;
+      tot += parteDe(r); ded += num(r.livro_caixa);
+    });
+    if (tot <= 0) return { base: 0, valor: 0 };
+    var tabIR = tabelaVigente(tabelas, 'irpf', mes), tabRed = tabelaVigente(tabelas, 'irpf_redutor', mes);
+    var r = irpf(r2(tot), { outras: ded }, tabIR, tabRed);
+    return { base: r2(tot), valor: r.valor, detalhe: r };
+  }
+  function parteDe(r) { var p = r.parte_pct === '' || r.parte_pct == null ? 100 : num(r.parte_pct); return r2(num(r.valor) * p / 100); }
+
+  // ---------------------------------------------------------------- visão do mês e projeção
+  function visaoMes(db, mes) {
+    var h = holerite(db, mes);
+    var avulsas = (db.receitas || []).filter(function (r) { return vivo(r) && mesDe(r.data) === mes; })
+      .sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : String(a.descricao).localeCompare(String(b.descricao)); });
+    var totAvulsas = r2(avulsas.reduce(function (s, r) { return s + parteDe(r); }, 0));
+    var cl = carneLeao(db.receitas, mes, db.tabelas_fiscais);
+    var fora = [];
+    (db.emprestimos || []).forEach(function (e) {
+      if (bool(e.em_folha)) return;
+      var p = parcelaNoMes(e, mes);
+      if (p) fora.push({ id: e.id, nome: e.credor || TIPOS_EMP[e.tipo] || 'Empréstimo', tipo: e.tipo, valor: r2(num(e.parcela_valor)), n: p.n, total: p.total });
+    });
+    fora.sort(function (a, b) { return String(a.nome).localeCompare(String(b.nome), 'pt-BR'); });
+    var totFora = r2(fora.reduce(function (s, x) { return s + x.valor; }, 0));
+    // "entra" conta o salário antes dos consignados; eles aparecem no comprometido (sobra = entra − comprometido)
+    var entra = r2(h.liquido + h.totalConsignado + totAvulsas - cl.valor);
+    var terminam = [];
+    (db.emprestimos || []).forEach(function (e) {
+      if (!vivo(e) || !e.primeira) return;
+      var s = situacaoEmprestimo(e, mes);
+      if (!e.quitado_em && s.quitacao === mes) terminam.push({ id: e.id, nome: e.credor || TIPOS_EMP[e.tipo], valor: r2(num(e.parcela_valor)) });
+    });
+    return {
+      mes: mes, holerite: h, avulsas: avulsas, totalAvulsas: totAvulsas, carneLeao: cl,
+      entra: entra, salario: r2(h.liquido + h.totalConsignado),
+      comprometido: { emprestimos: fora, foraDaFolha: totFora, consignados: h.consignados, emFolha: h.totalConsignado, total: r2(totFora + h.totalConsignado) },
+      sobra: r2(entra - totFora - h.totalConsignado), terminam: terminam
+    };
+  }
+  /** Próximos n meses (receitas avulsas só entram no mês em que foram lançadas). */
+  function projecao(db, mes, n) {
+    var out = [];
+    for (var k = 0; k < (n || 12); k++) {
+      var m = mesAdd(mes, k), v = visaoMes(db, m);
+      out.push({ mes: m, entra: v.entra, comprometido: v.comprometido.total, sobra: v.sobra, liquido: v.holerite.liquido, terminam: v.terminam });
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------- tabelas oficiais iniciais
+  /* Fontes: Lei 15.191/2025 (tabela mensal desde 05/2025), Lei 15.270/2025 (redutor desde 01/2026),
+     Portaria Interministerial MPS/MF 13/2026 (INSS 2026). RPPS: alíquota a conferir no holerite. */
+  var TABELAS_INICIAIS = [
+    { id: 'tf_irpf_2025_05', tipo: 'irpf', vigencia: '2025-05-01', obs: 'Lei 15.191/2025', dados: { faixas: [
+      { ate: 2428.80, aliq: 0, deduzir: 0 }, { ate: 2826.65, aliq: 7.5, deduzir: 182.16 }, { ate: 3751.05, aliq: 15, deduzir: 394.16 },
+      { ate: 4664.68, aliq: 22.5, deduzir: 675.49 }, { ate: null, aliq: 27.5, deduzir: 908.73 }], dependente: 189.59, simplificado: 607.20 } },
+    { id: 'tf_red_2026_01', tipo: 'irpf_redutor', vigencia: '2026-01-01', obs: 'Lei 15.270/2025', dados: { isento_ate: 5000, reducao_max: 312.89, ate: 7350, a: 978.62, b: 0.133145 } },
+    { id: 'tf_inss_2026_01', tipo: 'prev_inss', vigencia: '2026-01-01', obs: 'Portaria MPS/MF 13/2026', dados: { modo: 'progressiva', teto: 8475.55, faixas: [
+      { ate: 1621.00, aliq: 7.5 }, { ate: 2902.84, aliq: 9 }, { ate: 4354.27, aliq: 12 }, { ate: 8475.55, aliq: 14 }] } },
+    { id: 'tf_rpps_2020_01', tipo: 'prev_rpps', vigencia: '2020-01-01', obs: 'Conferir no holerite', dados: { modo: 'linear', aliquota: 14, teto: '' } }
+  ];
+  var NOMES_TABELAS = { irpf: 'IRPF · tabela mensal', irpf_redutor: 'IRPF · redutor', prev_rpps: 'Previdência · RPPS', prev_inss: 'Previdência · INSS' };
+
+  function cmpVersao(a, b) {
+    var x = String(a || '0').split('.'), y = String(b || '0').split('.');
+    for (var i = 0; i < 3; i++) { var d = (+x[i] || 0) - (+y[i] || 0); if (d) return d < 0 ? -1 : 1; }
+    return 0;
+  }
+
+  return {
+    pad: pad, num: num, bool: bool, vivo: vivo, r2: r2, json: json,
+    hojeISO: hojeISO, mesDe: mesDe, mesAdd: mesAdd, mesesEntre: mesesEntre, mesBR: mesBR, dataBR: dataBR, valida: valida,
+    brl: brl, lerBRL: lerBRL, mascara: mascara, pct: pct, configObj: configObj,
+    tabelaVigente: tabelaVigente, progressiva: progressiva, previdencia: previdencia, irpf: irpf, redutor: redutor,
+    rubricaNoMes: rubricaNoMes, fatorAumentos: fatorAumentos, parcelaNoMes: parcelaNoMes, holerite: holerite,
+    taxaImplicita: taxaImplicita, parcelaPrice: parcelaPrice, situacaoEmprestimo: situacaoEmprestimo, TIPOS_EMP: TIPOS_EMP,
+    carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
+    TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, cmpVersao: cmpVersao
+  };
+});

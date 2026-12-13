@@ -1,0 +1,281 @@
+/**
+ * Minhas Finanças — API (Google Apps Script + Google Sheets)
+ * Leva 1: login Google, sincronização (pull/push), planilha e tabelas fiscais iniciais.
+ *
+ * Propriedades do script (Configurações do projeto › Propriedades do script):
+ *   CLIENT_ID          ID do cliente OAuth (Google Cloud) usado pelo app
+ *   EMAILS_PERMITIDOS  seu e-mail Google (só ele entra)
+ *   PLANILHA_ID        preenchido sozinho pelo setup()
+ *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY, MILHAS_URL, MILHAS_TOKEN — nunca no código)
+ */
+
+var VERSAO_API = '1.0.0';
+
+// colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
+var TABELAS = {
+  config:            ['id', 'valor', 'atualizado_em', 'excluido'],
+  tabelas_fiscais:   ['id', 'tipo', 'vigencia', 'dados', 'obs', 'atualizado_em', 'excluido'],
+  rubricas:          ['id', 'nome', 'tipo', 'forma', 'valor', 'base_pct', 'reajusta', 'incide_prev', 'incide_ir', 'deduz_ir', 'inicio', 'fim', 'obs', 'atualizado_em', 'excluido'],
+  aumentos:          ['id', 'data', 'pct', 'obs', 'atualizado_em', 'excluido'],
+  receitas:          ['id', 'data', 'descricao', 'cliente', 'valor', 'parte_pct', 'livro_caixa', 'carne_leao', 'obs', 'atualizado_em', 'excluido'],
+  emprestimos:       ['id', 'tipo', 'credor', 'valor', 'parcelas', 'parcela_valor', 'taxa_am', 'cet_am', 'primeira', 'em_folha', 'cartao_id', 'quitado_em', 'obs', 'atualizado_em', 'excluido'],
+  emprestimo_pagtos: ['id', 'emprestimo_id', 'data', 'valor', 'tipo', 'obs', 'atualizado_em', 'excluido']
+};
+var NOMES_ABAS = { config: 'Config', tabelas_fiscais: 'Tabelas_Fiscais', rubricas: 'Rubricas', aumentos: 'Aumentos',
+  receitas: 'Receitas_Avulsas', emprestimos: 'Emprestimos', emprestimo_pagtos: 'Emprestimo_Pagtos' };
+var CAMPOS_BOOL = { excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1 };
+var CAMPOS_NUM = { valor: 1, pct: 1, parte_pct: 1, livro_caixa: 1, parcelas: 1, parcela_valor: 1, taxa_am: 1, cet_am: 1 };
+var CAMPOS_DATA = { vigencia: 1, inicio: 1, fim: 1, data: 1, primeira: 1, quitado_em: 1 };
+var TIPOS_VALIDOS = {
+  tabelas_fiscais: { tipo: { irpf: 1, irpf_redutor: 1, prev_rpps: 1, prev_inss: 1 } },
+  rubricas: { tipo: { provento: 1, desconto: 1 }, forma: { fixo: 1, pct: 1 } },
+  emprestimos: { tipo: { consignado: 1, maquininha: 1, pessoal: 1, rotativo: 1, parc_fatura: 1, outro: 1 } }
+};
+var LIMITE_CELULA_ = 48000;   // o Sheets aceita no máximo 50.000 caracteres por célula
+
+// ---------------------------------------------------------------- entrada HTTP
+
+function doGet() {
+  return json_({ ok: true, app: 'Minhas Finanças', versao: VERSAO_API });
+}
+
+function doPost(e) {
+  try {
+    var req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    var email = verificarLogin_(req.token);
+    var r;
+    if (req.acao === 'ping') r = { email: email };
+    else if (req.acao === 'pull') r = pull_(req.desde || '');
+    else if (req.acao === 'push') r = push_(req.ops || []);
+    else throw erro_('acao_invalida', 'Ação desconhecida: ' + req.acao + '. O servidor pode estar desatualizado.');
+    r.ok = true;
+    r.agora = agoraISO_();
+    r.versao = VERSAO_API;   // o app compara com o API_MIN dele e avisa "Atualize o servidor"
+    return json_(r);
+  } catch (err) {
+    return json_({ ok: false, erro: err.codigo || 'erro', mensagem: err.mensagem || String(err && err.message || err), versao: VERSAO_API });
+  }
+}
+
+function json_(obj) { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
+function erro_(codigo, mensagem) { var e = new Error(mensagem); e.codigo = codigo; e.mensagem = mensagem; return e; }
+function agoraISO_() { return new Date().toISOString(); }
+
+// ---------------------------------------------------------------- login (só o seu e-mail)
+
+function verificarLogin_(token) {
+  if (!token) throw erro_('sem_login', 'Entre com a sua conta Google.');
+  var props = PropertiesService.getScriptProperties();
+  var cache = CacheService.getScriptCache();
+  var chave = 'tk_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token)).substring(0, 43);
+  var emCache = cache.get(chave);
+  if (emCache) return emCache;
+
+  var resp = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(token), { muteHttpExceptions: true });
+  if (resp.getResponseCode() !== 200) throw erro_('login_invalido', 'Login expirado. Entre de novo.');
+  var info = JSON.parse(resp.getContentText());
+  if (!props.getProperty('CLIENT_ID')) throw erro_('sem_config', 'Falta a propriedade CLIENT_ID no Apps Script.');
+  if (info.aud !== props.getProperty('CLIENT_ID')) throw erro_('login_invalido', 'Login de outro aplicativo.');
+  if (String(info.email_verified) !== 'true') throw erro_('login_invalido', 'E-mail não verificado.');
+  var email = String(info.email || '').toLowerCase();
+  if (permitidos_().indexOf(email) < 0) throw erro_('sem_permissao', 'O e-mail ' + email + ' não tem acesso.');
+
+  var restante = Number(info.exp) - Math.floor(Date.now() / 1000) - 60;
+  cache.put(chave, email, Math.max(60, Math.min(21600, restante)));
+  return email;
+}
+
+function permitidos_() {
+  return String(PropertiesService.getScriptProperties().getProperty('EMAILS_PERMITIDOS') || '')
+    .toLowerCase().split(/[\s,;]+/).filter(function (s) { return s; });
+}
+
+// ---------------------------------------------------------------- planilha
+
+function planilha_() {
+  var id = PropertiesService.getScriptProperties().getProperty('PLANILHA_ID');
+  if (!id) throw erro_('sem_planilha', 'Rode a função setup() no editor do Apps Script.');
+  return SpreadsheetApp.openById(id);
+}
+
+function aba_(ss, tabela) {
+  var sh = ss.getSheetByName(NOMES_ABAS[tabela]);
+  if (!sh) throw erro_('sem_aba', 'Aba ' + NOMES_ABAS[tabela] + ' não encontrada. Rode setup() de novo.');
+  return sh;
+}
+
+function lerAba_(sh, tabela) {
+  var cols = TABELAS[tabela];
+  var ult = sh.getLastRow();
+  var linhas = ult > 1 ? sh.getRange(2, 1, ult - 1, cols.length).getValues() : [];
+  var indice = {};
+  linhas.forEach(function (l, i) { if (l[0] !== '' && l[0] !== null) indice[String(l[0])] = i + 2; });
+  return { cols: cols, linhas: linhas, indice: indice };
+}
+
+function ehNum_(t, c) { return !!CAMPOS_NUM[c] && !(t === 'config' && c === 'valor'); }
+
+function linhaParaObj_(cols, linha, t) {
+  var o = {};
+  cols.forEach(function (c, i) {
+    var v = linha[i];
+    if (v instanceof Date) v = Utilities.formatDate(v, 'UTC', c === 'atualizado_em' ? "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'" : 'yyyy-MM-dd');
+    if (CAMPOS_BOOL[c]) v = (v === true || v === 'TRUE' || v === 'true' || v === 1);
+    else if (ehNum_(t, c)) v = (v === '' || v === null) ? '' : Number(v);
+    else v = (v === null || v === undefined) ? '' : String(v);
+    o[c] = v;
+  });
+  return o;
+}
+
+function objParaLinha_(cols, o, t) {
+  return cols.map(function (c) {
+    var v = o[c];
+    if (v === undefined || v === null) return '';
+    if (CAMPOS_BOOL[c]) return v === true || v === 'true' || v === 'TRUE' || v === 1;
+    if (ehNum_(t, c)) return (v === '' ? '' : Number(v));
+    if (typeof v === 'object') v = JSON.stringify(v);
+    return caber_(String(v));
+  });
+}
+
+/* Texto/JSON grande demais para uma célula é enxugado antes de gravar (senão a sincronização inteira trava). */
+function caber_(txt) {
+  if (txt.length <= LIMITE_CELULA_) return txt;
+  var o; try { o = JSON.parse(txt); } catch (e) { return txt.slice(0, LIMITE_CELULA_); }
+  var encurtar = function (x, max) {
+    if (typeof x === 'string') return x.length > max ? x.slice(0, max) + '…' : x;
+    if (Array.isArray(x)) return x.map(function (y) { return encurtar(y, max); });
+    if (x && typeof x === 'object') { var r = {}; Object.keys(x).forEach(function (k) { r[k] = encurtar(x[k], max); }); return r; }
+    return x;
+  };
+  var maiorLista = function (x) {
+    var melhor = null;
+    (function busca(y) {
+      if (Array.isArray(y)) { if (!melhor || y.length > melhor.length) melhor = y; y.forEach(busca); }
+      else if (y && typeof y === 'object') Object.keys(y).forEach(function (k) { busca(y[k]); });
+    })(x);
+    return melhor;
+  };
+  [600, 300, 160].forEach(function (max) { if (JSON.stringify(o).length > LIMITE_CELULA_) o = encurtar(o, max); });
+  var guarda = 0, s = JSON.stringify(o);
+  while (s.length > LIMITE_CELULA_ && guarda++ < 200) {   // tira do fim da maior lista, na proporção do excesso
+    var l = maiorLista(o); if (!l || !l.length) break;
+    l.splice(Math.max(0, l.length - Math.max(1, Math.ceil(l.length * (s.length - LIMITE_CELULA_) / s.length) + 1)));
+    s = JSON.stringify(o);
+  }
+  return s.length > LIMITE_CELULA_ ? s.slice(0, LIMITE_CELULA_) : s;
+}
+
+// ---------------------------------------------------------------- sincronização
+
+function pull_(desde) {
+  var ss = planilha_();
+  var dados = {};
+  Object.keys(TABELAS).forEach(function (t) {
+    var a = lerAba_(aba_(ss, t), t);
+    dados[t] = a.linhas
+      .filter(function (l) { return l[0] !== '' && l[0] !== null; })
+      .map(function (l) { return linhaParaObj_(a.cols, l, t); })
+      .filter(function (o) { return !desde || String(o.atualizado_em) > desde; });
+  });
+  return { dados: dados };
+}
+
+function validar_(tabela, r) {
+  if (!TABELAS[tabela]) throw erro_('tabela_invalida', 'Tabela inválida: ' + tabela + '. O servidor pode estar desatualizado.');
+  if (!r || !r.id || String(r.id).length > 64) throw erro_('registro_invalido', 'Registro sem id (' + tabela + ').');
+  if (!r.atualizado_em) throw erro_('registro_invalido', 'Registro sem data de atualização (' + tabela + ').');
+  if (r.excluido === true) return;
+  for (var c in CAMPOS_DATA) if (r[c] && !/^\d{4}-\d{2}-\d{2}$/.test(String(r[c]))) throw erro_('registro_invalido', 'Data inválida em ' + c + ' (' + tabela + ').');
+  for (var n in CAMPOS_NUM) if (!(tabela === 'config' && n === 'valor') && r[n] !== undefined && r[n] !== '' && !isFinite(Number(r[n]))) throw erro_('registro_invalido', 'Número inválido em ' + n + ' (' + tabela + ').');
+  var tv = TIPOS_VALIDOS[tabela];
+  if (tv) for (var k in tv) if (r[k] !== undefined && r[k] !== '' && !tv[k][r[k]]) throw erro_('registro_invalido', 'Valor inválido em ' + k + ': ' + r[k] + '.');
+  if (tabela === 'tabelas_fiscais' && r.dados) { try { JSON.parse(typeof r.dados === 'string' ? r.dados : JSON.stringify(r.dados)); } catch (e) { throw erro_('registro_invalido', 'Tabela fiscal com dados inválidos.'); } }
+}
+
+/** ops: [{ tabela, registro }]. Grava se for mais novo que o da planilha (vale a alteração mais recente). */
+function push_(ops) {
+  if (!ops.length) return { gravados: 0, ignorados: 0 };
+  ops.forEach(function (op) { validar_(op.tabela, op.registro); });
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var ss = planilha_();
+    var porTabela = {};
+    ops.forEach(function (op) { (porTabela[op.tabela] = porTabela[op.tabela] || []).push(op.registro); });
+    var gravados = 0, ignorados = 0;
+    Object.keys(porTabela).forEach(function (t) {
+      var sh = aba_(ss, t), a = lerAba_(sh, t);
+      var novas = [], novasIdx = {}, colAtual = a.cols.indexOf('atualizado_em');
+      porTabela[t].forEach(function (r) {
+        var linhaNova = objParaLinha_(a.cols, r, t), id = String(r.id), nLinha = a.indice[id];
+        if (nLinha) {
+          var atual = a.linhas[nLinha - 2];
+          var atualTs = atual[colAtual] instanceof Date ? atual[colAtual].toISOString() : String(atual[colAtual]);
+          if (String(r.atualizado_em) >= atualTs) { sh.getRange(nLinha, 1, 1, a.cols.length).setValues([linhaNova]); a.linhas[nLinha - 2] = linhaNova; gravados++; }
+          else ignorados++;
+        } else if (novasIdx[id] !== undefined) {
+          if (String(r.atualizado_em) >= String(novas[novasIdx[id]][colAtual])) novas[novasIdx[id]] = linhaNova;
+          gravados++;
+        } else { novasIdx[id] = novas.length; novas.push(linhaNova); gravados++; }
+      });
+      if (novas.length) sh.getRange(sh.getLastRow() + 1, 1, novas.length, a.cols.length).setValues(novas);
+    });
+    return { gravados: gravados, ignorados: ignorados };
+  } finally { lock.releaseLock(); }
+}
+
+// ---------------------------------------------------------------- instalação
+
+/** Cria (ou atualiza) a planilha. Pode rodar quantas vezes quiser: colunas novas só entram no fim. */
+function setup() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('PLANILHA_ID');
+  var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.create('Minhas Finanças — Banco de dados');
+  if (!id) props.setProperty('PLANILHA_ID', ss.getId());
+
+  Object.keys(TABELAS).forEach(function (t) {
+    var sh = ss.getSheetByName(NOMES_ABAS[t]) || ss.insertSheet(NOMES_ABAS[t]);
+    var cols = TABELAS[t];
+    var atual = sh.getLastRow() >= 1 ? sh.getRange(1, 1, 1, cols.length).getValues()[0] : [];
+    atual.forEach(function (v, i) { if (v && v !== cols[i]) throw erro_('cabecalho', 'A coluna ' + (i + 1) + ' da aba ' + NOMES_ABAS[t] + ' é "' + v + '", esperado "' + cols[i] + '". Não mexa na ordem das colunas.'); });
+    sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold').setBackground('#D3F9E8');
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, sh.getMaxRows(), cols.length).setNumberFormat('@');
+    cols.forEach(function (c, i) { if (ehNum_(t, c)) sh.getRange(2, i + 1, sh.getMaxRows() - 1, 1).setNumberFormat('0.######'); });
+  });
+  var padrao = ss.getSheetByName('Página1') || ss.getSheetByName('Sheet1');
+  if (padrao && ss.getSheets().length > 1) ss.deleteSheet(padrao);
+
+  semear_();
+  Logger.log('Planilha pronta: ' + ss.getUrl());
+  if (!props.getProperty('CLIENT_ID')) Logger.log('Falta a propriedade CLIENT_ID (veja o LEIA-ME).');
+  if (!permitidos_().length) Logger.log('Falta a propriedade EMAILS_PERMITIDOS (seu e-mail).');
+  return ss.getUrl();
+}
+
+/** Dados iniciais: tabelas oficiais (do motor) e configuração padrão. Não sobrescreve o que já existe. */
+function semear_() {
+  var atual = pull_('').dados, agora = agoraISO_(), ops = [];
+  var temTab = {}; atual.tabelas_fiscais.forEach(function (t) { temTab[t.id] = 1; });
+  MFEngine.TABELAS_INICIAIS.forEach(function (t) {
+    if (!temTab[t.id]) ops.push({ tabela: 'tabelas_fiscais', registro: { id: t.id, tipo: t.tipo, vigencia: t.vigencia, dados: JSON.stringify(t.dados), obs: t.obs, atualizado_em: agora } });
+  });
+  var temCfg = {}; atual.config.forEach(function (c) { temCfg[c.id] = 1; });
+  [['regime_prev', 'rpps'], ['dependentes', '0'], ['margem_pct', '35']].forEach(function (c) {
+    if (!temCfg[c[0]]) ops.push({ tabela: 'config', registro: { id: c[0], valor: c[1], atualizado_em: agora } });
+  });
+  if (ops.length) push_(ops);
+}
+
+/** Teste rápido no editor: confere planilha e propriedades. */
+function diagnostico() {
+  var props = PropertiesService.getScriptProperties();
+  Logger.log('Versão do servidor: ' + VERSAO_API);
+  Logger.log('PLANILHA_ID: ' + (props.getProperty('PLANILHA_ID') || '(falta — rode setup)'));
+  Logger.log('CLIENT_ID: ' + (props.getProperty('CLIENT_ID') ? 'ok' : '(falta)'));
+  Logger.log('EMAILS_PERMITIDOS: ' + (permitidos_().join(', ') || '(falta)'));
+  var p = pull_('');
+  Object.keys(p.dados).forEach(function (t) { Logger.log(t + ': ' + p.dados[t].length + ' registros'); });
+}

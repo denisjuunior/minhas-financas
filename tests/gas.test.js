@@ -1,0 +1,170 @@
+// Testa o Code.gs no Node com imitações simples dos serviços do Google (Apps Script).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const vm = require('vm');
+const path = require('path');
+
+function criarAmbiente(opts = {}) {
+  const props = Object.assign({ CLIENT_ID: 'cid.apps.googleusercontent.com', EMAILS_PERMITIDOS: 'denilson@exemplo.com' }, opts.props || {});
+  const cacheMem = {}, fetches = [];
+  class Range {
+    constructor(sh, r, c, nr, nc) { Object.assign(this, { sh, r, c, nr, nc }); }
+    getValues() { const out = []; for (let i = 0; i < this.nr; i++) { const row = []; for (let j = 0; j < this.nc; j++) { const v = (this.sh.data[this.r - 1 + i] || [])[this.c - 1 + j]; row.push(v === undefined ? '' : v); } out.push(row); } return out; }
+    setValues(v) { v.forEach(row => row.forEach(x => { if (typeof x === 'string' && x.length > 50000) throw new Error('A entrada contém mais que o limite máximo de 50000 caracteres em uma única célula.'); }));
+      v.forEach((row, i) => { const ri = this.r - 1 + i; this.sh.data[ri] = this.sh.data[ri] || []; row.forEach((x, j) => { this.sh.data[ri][this.c - 1 + j] = x; }); }); return this; }
+    setFontWeight() { return this; } setBackground() { return this; } setNumberFormat() { return this; }
+  }
+  class Sheet {
+    constructor(name) { this.name = name; this.data = []; }
+    getLastRow() { let n = 0; this.data.forEach((r, i) => { if (r && r.some(x => x !== '' && x !== undefined)) n = i + 1; }); return n; }
+    getMaxRows() { return 1000; }
+    getRange(r, c, nr = 1, nc = 1) { return new Range(this, r, c, nr, nc); }
+    setFrozenRows() {}
+  }
+  const sheets = {};
+  const ss = { getId: () => 'ss1', getUrl: () => 'https://docs.google.com/ss1', getSheetByName: n => sheets[n] || null,
+    insertSheet: n => (sheets[n] = new Sheet(n)), getSheets: () => Object.values(sheets), deleteSheet: s => delete sheets[s.name] };
+  const ctx = {
+    console,
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
+    CacheService: { getScriptCache: () => ({ get: k => cacheMem[k] || null, put: (k, v) => { cacheMem[k] = v; } }) },
+    Utilities: { base64EncodeWebSafe: b => Buffer.from(b).toString('base64url'), computeDigest: (_, s) => require('crypto').createHash('sha256').update(s).digest(),
+      DigestAlgorithm: { SHA_256: 'sha256' }, formatDate: (d, tz, f) => f.includes('HH') ? d.toISOString() : d.toISOString().slice(0, 10) },
+    UrlFetchApp: { fetch: (url) => { fetches.push(url); const tok = decodeURIComponent(url.split('id_token=')[1]); const info = opts.tokens && opts.tokens[tok];
+      return { getResponseCode: () => info ? 200 : 400, getContentText: () => JSON.stringify(info || {}) }; } },
+    SpreadsheetApp: { create: () => ss, openById: () => ss },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    ContentService: { createTextOutput: s => ({ s, setMimeType() { return this; } }), MimeType: { JSON: 'json' } },
+    Logger: { log(m) { if (process.env.DBG) console.log('LOG', m); } }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../gas/Engine.gs'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../gas/Code.gs'), 'utf8'), ctx);
+  ctx.__props = props; ctx.__sheets = sheets; ctx.__fetches = fetches;
+  ctx.post = (body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).s);
+  return ctx;
+}
+function amb(extra) {
+  const fut = String(Math.floor(Date.now() / 1000) + 3600);
+  return criarAmbiente(Object.assign({ tokens: {
+    'T-OK': { aud: 'cid.apps.googleusercontent.com', email: 'Denilson@exemplo.com', email_verified: 'true', exp: fut },
+    'T-OUTRO-APP': { aud: 'outro', email: 'denilson@exemplo.com', email_verified: 'true', exp: fut },
+    'T-ESTRANHO': { aud: 'cid.apps.googleusercontent.com', email: 'x@y.com', email_verified: 'true', exp: fut } } }, extra || {}));
+}
+const ts = (s = 5) => new Date(Date.now() + s * 1000).toISOString();
+
+test('Engine.gs é a mesma cópia do docs/engine.js', () => {
+  assert.equal(fs.readFileSync(path.join(__dirname, '../gas/Engine.gs'), 'utf8'), fs.readFileSync(path.join(__dirname, '../docs/engine.js'), 'utf8'));
+});
+
+test('setup cria as abas, cabeçalhos, tabelas fiscais e configuração; rodar de novo não duplica', () => {
+  const g = amb();
+  g.setup();
+  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Config', 'Emprestimo_Pagtos', 'Emprestimos', 'Receitas_Avulsas', 'Rubricas', 'Tabelas_Fiscais']);
+  assert.equal(g.__props.PLANILHA_ID, 'ss1');
+  const r = g.post({ token: 'T-OK', acao: 'pull' });
+  assert.equal(r.ok, true);
+  assert.equal(r.dados.tabelas_fiscais.length, 4);
+  const ir = r.dados.tabelas_fiscais.find(t => t.tipo === 'irpf');
+  assert.equal(JSON.parse(ir.dados).simplificado, 607.2);
+  assert.equal(r.dados.config.find(c => c.id === 'regime_prev').valor, 'rpps');
+  assert.equal(r.dados.config.find(c => c.id === 'margem_pct').valor, '35');   // config.valor fica como texto
+  g.setup();
+  assert.equal(g.post({ token: 'T-OK', acao: 'pull' }).dados.tabelas_fiscais.length, 4);
+});
+
+test('setup recusa planilha com colunas fora de ordem e aceita coluna nova no fim', () => {
+  const g = amb(); g.setup();
+  g.__sheets.Aumentos.data[0][1] = 'pct';
+  assert.throws(() => g.setup(), /Não mexa na ordem/);
+  g.__sheets.Aumentos.data[0][1] = 'data';
+  g.TABELAS.aumentos.push('coluna_nova');
+  g.setup();
+  assert.equal(g.__sheets.Aumentos.data[0].slice(-1)[0], 'coluna_nova');
+});
+
+test('login: sem token, token ruim, outro app, e-mail não permitido', () => {
+  const g = amb(); g.setup();
+  assert.equal(g.post({ acao: 'pull' }).erro, 'sem_login');
+  assert.equal(g.post({ token: 'T-RUIM', acao: 'pull' }).erro, 'login_invalido');
+  assert.equal(g.post({ token: 'T-OUTRO-APP', acao: 'pull' }).erro, 'login_invalido');
+  const x = g.post({ token: 'T-ESTRANHO', acao: 'pull' });
+  assert.equal(x.erro, 'sem_permissao');
+  assert.match(x.mensagem, /x@y\.com/);
+  assert.equal(g.post({ token: 'T-OK', acao: 'ping' }).email, 'denilson@exemplo.com');
+});
+
+test('login fica em cache', () => {
+  const g = amb(); g.setup();
+  g.post({ token: 'T-OK', acao: 'ping' }); g.post({ token: 'T-OK', acao: 'ping' });
+  assert.equal(g.__fetches.length, 1);
+});
+
+test('toda resposta traz VERSAO_API (inclusive erro) e ação desconhecida avisa servidor desatualizado', () => {
+  const g = amb(); g.setup();
+  assert.equal(g.post({ token: 'T-OK', acao: 'ping' }).versao, g.VERSAO_API);
+  const r = g.post({ token: 'T-OK', acao: 'cartoes_sync' });
+  assert.equal(r.erro, 'acao_invalida');
+  assert.equal(r.versao, g.VERSAO_API);
+  assert.match(r.mensagem, /desatualizado/);
+  assert.equal(JSON.parse(g.doGet().s).versao, g.VERSAO_API);
+});
+
+test('push grava rubrica, empréstimo e receita; tipos certos na volta; pull "desde" traz só o novo', () => {
+  const g = amb(); g.setup();
+  const desde = new Date(Date.now() + 1000).toISOString(), t1 = ts();
+  const r = g.post({ token: 'T-OK', acao: 'push', ops: [
+    { tabela: 'rubricas', registro: { id: 'r1', nome: 'Vencimento', tipo: 'provento', forma: 'fixo', valor: 8123.45, base_pct: true, reajusta: true, incide_prev: true, incide_ir: true, inicio: '2026-01-01', atualizado_em: t1 } },
+    { tabela: 'emprestimos', registro: { id: 'e1', tipo: 'consignado', credor: 'Banco', valor: 20000, parcelas: 48, parcela_valor: 600, primeira: '2026-01-05', em_folha: true, atualizado_em: t1 } },
+    { tabela: 'receitas', registro: { id: 'h1', data: '2026-12-10', descricao: 'Honorários', valor: 1500, parte_pct: 50, carne_leao: true, atualizado_em: t1 } }
+  ] });
+  assert.equal(r.gravados, 3);
+  const p = g.post({ token: 'T-OK', acao: 'pull', desde });
+  assert.equal(p.dados.rubricas[0].valor, 8123.45);
+  assert.equal(p.dados.rubricas[0].incide_ir, true);
+  assert.equal(p.dados.rubricas[0].deduz_ir, false);
+  assert.equal(p.dados.emprestimos[0].em_folha, true);
+  assert.equal(p.dados.receitas[0].parte_pct, 50);
+  assert.equal(p.dados.tabelas_fiscais.length, 0);
+});
+
+test('vale a alteração mais recente; a mais velha é ignorada', () => {
+  const g = amb(); g.setup();
+  const t1 = ts(5), t0 = ts(2), t2 = ts(9);
+  g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'aumentos', registro: { id: 'a1', data: '2026-11-01', pct: 5, atualizado_em: t1 } }] });
+  const velho = g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'aumentos', registro: { id: 'a1', data: '2026-11-01', pct: 9, atualizado_em: t0 } }] });
+  assert.equal(velho.ignorados, 1);
+  g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'aumentos', registro: { id: 'a1', data: '2026-11-01', pct: 6, atualizado_em: t2 } }] });
+  const a = g.post({ token: 'T-OK', acao: 'pull' }).dados.aumentos;
+  assert.equal(a.length, 1);
+  assert.equal(a[0].pct, 6);
+});
+
+test('validação: data, número, tipo e tabela inválidos voltam com o motivo', () => {
+  const g = amb(); g.setup();
+  const push = (tabela, registro) => g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela, registro: Object.assign({ id: 'x', atualizado_em: ts() }, registro) }] });
+  assert.match(push('aumentos', { data: '01/11/2026', pct: 5 }).mensagem, /Data inválida em data/);
+  assert.match(push('aumentos', { data: '2026-11-01', pct: 'cinco' }).mensagem, /Número inválido em pct/);
+  assert.match(push('emprestimos', { tipo: 'agiota' }).mensagem, /Valor inválido em tipo/);
+  assert.match(push('cartoes', {}).mensagem, /Tabela inválida/);
+  assert.match(push('tabelas_fiscais', { tipo: 'irpf', vigencia: '2027-01-01', dados: '{quebrado' }).mensagem, /dados inválidos/);
+  assert.equal(push('aumentos', { excluido: true, data: 'lixo' }).ok, true);   // exclusão passa mesmo com campo velho ruim
+});
+
+test('JSON grande é enxugado para caber na célula (limite de 50.000 caracteres)', () => {
+  const g = amb(); g.setup();
+  const faixas = Array.from({ length: 4000 }, (_, i) => ({ ate: i * 10, aliq: 1, deduzir: 0, obs: 'x'.repeat(40) }));
+  const r = g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'tabelas_fiscais', registro: { id: 'big', tipo: 'irpf', vigencia: '2030-01-01', dados: JSON.stringify({ faixas }), atualizado_em: ts() } }] });
+  assert.equal(r.ok, true);
+  const t = g.post({ token: 'T-OK', acao: 'pull' }).dados.tabelas_fiscais.find(x => x.id === 'big');
+  assert.ok(t.dados.length <= 48000);
+  assert.ok(JSON.parse(t.dados).faixas.length > 100);
+});
+
+test('sem planilha: erro claro pedindo setup', () => {
+  const g = amb();
+  const r = g.post({ token: 'T-OK', acao: 'pull' });
+  assert.equal(r.erro, 'sem_planilha');
+  assert.match(r.mensagem, /setup/);
+});
