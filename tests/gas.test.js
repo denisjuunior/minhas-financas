@@ -22,7 +22,7 @@ function criarAmbiente(opts = {}) {
     getRange(r, c, nr = 1, nc = 1) { return new Range(this, r, c, nr, nc); }
     setFrozenRows() {}
   }
-  const sheets = {};
+  const sheets = {}, drv = {};
   const ss = { getId: () => 'ss1', getUrl: () => 'https://docs.google.com/ss1', getSheetByName: n => sheets[n] || null,
     insertSheet: n => (sheets[n] = new Sheet(n)), getSheets: () => Object.values(sheets), deleteSheet: s => delete sheets[s.name] };
   const ctx = {
@@ -34,6 +34,18 @@ function criarAmbiente(opts = {}) {
     UrlFetchApp: { fetch: (url) => { fetches.push(url); const tok = decodeURIComponent(url.split('id_token=')[1]); const info = opts.tokens && opts.tokens[tok];
       return { getResponseCode: () => info ? 200 : 400, getContentText: () => JSON.stringify(info || {}) }; } },
     SpreadsheetApp: { create: () => ss, openById: () => ss },
+    DriveApp: (() => {
+      const pastas = {}, arquivo = { pais: ['ROOT'] };
+      const pasta = (id, nome) => pastas[id] || (pastas[id] = { id, nome, filhas: {}, getId: () => id, getName: () => nome,
+        getFoldersByName: n => { const f = pastas[id].filhas[n]; return { hasNext: () => !!f, next: () => f }; },
+        createFolder: n => (pastas[id].filhas[n] = pasta(id + '/' + n, n)) });
+      drv.pastas = pastas; drv.arquivo = arquivo;
+      return {
+        getFolderById: id => { if (opts.pastaExiste === false) throw new Error('not found'); drv.paiPedido = id; return pasta(id, 'Minhas Finanças'); },
+        getFileById: () => ({ getParents: () => { let i = 0; const l = arquivo.pais.map(p => ({ getId: () => p })); return { hasNext: () => i < l.length, next: () => l[i++] }; },
+          moveTo: f => { arquivo.pais = [f.getId()]; drv.movida = (drv.movida || 0) + 1; } })
+      };
+    })(),
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     ContentService: { createTextOutput: s => ({ s, setMimeType() { return this; } }), MimeType: { JSON: 'json' } },
     Logger: { log(m) { if (process.env.DBG) console.log('LOG', m); } }
@@ -41,7 +53,7 @@ function criarAmbiente(opts = {}) {
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../gas/Engine.gs'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../gas/Code.gs'), 'utf8'), ctx);
-  ctx.__props = props; ctx.__sheets = sheets; ctx.__fetches = fetches;
+  ctx.__props = props; ctx.__sheets = sheets; ctx.__drive = drv; ctx.__fetches = fetches;
   ctx.post = (body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).s);
   return ctx;
 }
@@ -167,4 +179,23 @@ test('sem planilha: erro claro pedindo setup', () => {
   const r = g.post({ token: 'T-OK', acao: 'pull' });
   assert.equal(r.erro, 'sem_planilha');
   assert.match(r.mensagem, /setup/);
+});
+
+test('setup põe a planilha na pasta pai do Drive (uma vez só) e subpastas nascem dentro dela', () => {
+  const g = amb(); g.setup();
+  assert.equal(g.__drive.paiPedido, '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v');
+  assert.deepEqual(g.__drive.arquivo.pais, ['1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v']);
+  g.setup();
+  assert.equal(g.__drive.movida, 1);
+  const sub = g.subpasta_('Extratos');
+  assert.equal(sub.getId(), '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v/Extratos');
+  assert.equal(g.subpasta_('Extratos'), sub);   // não duplica
+});
+
+test('PASTA_DRIVE troca a pasta pai; pasta inexistente não derruba o setup', () => {
+  const g = amb({ props: { PASTA_DRIVE: 'OUTRA' } }); g.setup();
+  assert.equal(g.__drive.paiPedido, 'OUTRA');
+  const h = amb({ pastaExiste: false });
+  assert.doesNotThrow(() => h.setup());
+  assert.throws(() => h.subpasta_('X'), /Não consegui abrir a pasta/);
 });

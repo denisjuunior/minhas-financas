@@ -6,10 +6,12 @@
  *   CLIENT_ID          ID do cliente OAuth (Google Cloud) usado pelo app
  *   EMAILS_PERMITIDOS  seu e-mail Google (só ele entra)
  *   PLANILHA_ID        preenchido sozinho pelo setup()
+ *   PASTA_DRIVE        opcional: ID da pasta pai no Drive (padrão: a pasta "Minhas Finanças" do Denilson)
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY, MILHAS_URL, MILHAS_TOKEN — nunca no código)
  */
 
-var VERSAO_API = '1.0.0';
+var VERSAO_API = '1.0.1';
+var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
 var TABELAS = {
@@ -226,6 +228,26 @@ function push_(ops) {
   } finally { lock.releaseLock(); }
 }
 
+// ---------------------------------------------------------------- Drive: pasta pai e subpastas
+
+function pastaPai_() {
+  var id = PropertiesService.getScriptProperties().getProperty('PASTA_DRIVE') || PASTA_PAI_PADRAO;
+  try { return DriveApp.getFolderById(id); }
+  catch (e) { throw erro_('sem_pasta', 'Não consegui abrir a pasta do Drive (' + id + '). Confira se ela existe e é sua.'); }
+}
+/** Subpasta dentro da pasta pai (cria na primeira vez). Toda pasta nova do app passa por aqui. */
+function subpasta_(nome) {
+  var pai = pastaPai_(), it = pai.getFoldersByName(nome);
+  return it.hasNext() ? it.next() : pai.createFolder(nome);
+}
+/** Garante que a planilha está dentro da pasta pai (move se estiver em outro lugar). */
+function planilhaNaPasta_(ssId) {
+  var pai = pastaPai_(), arq = DriveApp.getFileById(ssId), pais = arq.getParents(), ja = false;
+  while (pais.hasNext()) if (pais.next().getId() === pai.getId()) ja = true;
+  if (!ja) arq.moveTo(pai);
+  return pai.getName();
+}
+
 // ---------------------------------------------------------------- instalação
 
 /** Cria (ou atualiza) a planilha. Pode rodar quantas vezes quiser: colunas novas só entram no fim. */
@@ -249,6 +271,7 @@ function setup() {
   if (padrao && ss.getSheets().length > 1) ss.deleteSheet(padrao);
 
   semear_();
+  try { Logger.log('Planilha na pasta do Drive: ' + planilhaNaPasta_(ss.getId())); } catch (e) { Logger.log('Atenção: ' + (e.mensagem || e)); }
   Logger.log('Planilha pronta: ' + ss.getUrl());
   if (!props.getProperty('CLIENT_ID')) Logger.log('Falta a propriedade CLIENT_ID (veja o LEIA-ME).');
   if (!permitidos_().length) Logger.log('Falta a propriedade EMAILS_PERMITIDOS (seu e-mail).');
@@ -276,6 +299,7 @@ function diagnostico() {
   Logger.log('PLANILHA_ID: ' + (props.getProperty('PLANILHA_ID') || '(falta — rode setup)'));
   Logger.log('CLIENT_ID: ' + (props.getProperty('CLIENT_ID') ? 'ok' : '(falta)'));
   Logger.log('EMAILS_PERMITIDOS: ' + (permitidos_().join(', ') || '(falta)'));
+  try { Logger.log('Pasta do Drive: ' + pastaPai_().getName()); } catch (e) { Logger.log('Pasta do Drive: ' + e.mensagem); }
   var p = pull_('');
   Object.keys(p.dados).forEach(function (t) { Logger.log(t + ': ' + p.dados[t].length + ' registros'); });
 }

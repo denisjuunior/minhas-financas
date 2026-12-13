@@ -18,7 +18,7 @@ Tabelas já cadastradas: IRPF mensal (Lei 15.191/2025), redutor até R$ 7.350 (L
 ## Ligar a nuvem (só na primeira vez)
 
 1. `cd MinhasFinancas` · `clasp create --type standalone --title "Minhas Finanças API" --rootDir gas` · `clasp push` · `clasp open`
-2. No editor, rode **setup**: ele cria a planilha *Minhas Finanças — Banco de dados*.
+2. No editor, rode **setup**: ele cria a planilha *Minhas Finanças — Banco de dados* dentro da pasta pai do Drive (`1CTGcH6i…`). Toda subpasta futura também nasce lá dentro.
 3. Google Cloud (pode ser o mesmo projeto do Milhas): *Credenciais › ID do cliente OAuth › Aplicativo da Web*. Em origens, adicione `https://denisjuunior.github.io` e `http://localhost:8000`.
 4. *Propriedades do script*: `CLIENT_ID` (o ID acima) e `EMAILS_PERMITIDOS` (seu e-mail). Rode **diagnostico**.
 5. *Implantar › Nova implantação › App da Web*, executar como **Eu**, acesso **Qualquer pessoa**. Copie a URL `/exec`.
@@ -30,10 +30,10 @@ Para testar sem servidor: `python -m http.server 8000 -d docs` › **Experimenta
 ## Testes
 
 ```
-node --test tests/*.test.js        # 32 testes: motor (exemplos da Receita) e servidor
+node --test tests/*.test.js        # 34 testes: motor (exemplos da Receita) e servidor
 python tests/ui_test_leva1.py      # 37 verificações no navegador (Playwright)
 ```
 
 ## Versões
 
-Servidor `VERSAO_API = 1.0.0` · app `API_MIN = 1.0.0` · cache `mf-v1`.
+Servidor `VERSAO_API = 1.0.1` · app `API_MIN = 1.0.0` · cache `mf-v1`.
