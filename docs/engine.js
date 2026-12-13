@@ -511,6 +511,86 @@
       .sort(function (a, b) { return String(a.nome).localeCompare(String(b.nome), 'pt-BR'); });
   }
 
+  // ---------------------------------------------------------------- férias (Leva 3.2)
+  /* Conferência de férias como a folha da Prefeitura faz:
+     - dias trabalhados (30 − dias gozados) pagos proporcionalmente; os dias vendidos são trabalhados;
+     - férias = remuneração × dias gozados / 30; 1/3 sobre 30 dias (gozados + vendidos);
+     - abono pecuniário = remuneração × dias vendidos / 30, com o 1/3 dele (isento de IR);
+     - previdência em duas partes (folha e férias), só sobre a base de previdência;
+     - IR da folha e IR das férias (férias + 1/3) calculados separados, cada um com o desconto simplificado se for maior.
+     remuneração = proventos que entram na base do IR (vencimento, quinquênio, gratificação). */
+  function ferias(db, mes, o) {
+    o = o || {};
+    var goz = Math.max(0, Math.min(30, Math.round(num(o.gozados === undefined ? 30 : o.gozados))));
+    var vend = Math.max(0, Math.min(30 - goz, Math.round(num(o.vendidos))));
+    var terco30 = o.terco30 !== false, abonoTerco = o.abonoComTerco !== false;
+    var h = holerite(db, mes), trab = 30 - goz;
+    var trib = h.proventos.filter(function (p) { return incide(p.rubrica, 'ir') && p.rubrica.forma !== 'hora_extra'; });
+    var indeniz = h.proventos.filter(function (p) { return !incide(p.rubrica, 'ir'); });
+    var rem = r2(trib.reduce(function (s, p) { return s + p.valor; }, 0));
+    var proporcionais = trib.map(function (p) { return { nome: p.nome + ' (' + trab + ' dias)', valor: r2(p.valor * trab / 30), id: p.id }; });
+    var valFerias = r2(rem * goz / 30);
+    var terco = r2(rem * (terco30 ? goz + vend : goz) / 30 / 3);
+    var abono = r2(rem * vend / 30 * (abonoTerco ? 4 / 3 : 1));
+    var tabPrev = h.tabPrev;
+    var prevFolha = previdencia(r2(h.bases.prev * trab / 30), tabPrev), prevFerias = previdencia(r2(h.bases.prev * goz / 30), tabPrev);
+    var dep = h.dependentes, pensao = h.descontos.reduce(function (s, d) { return s + (bool(d.rubrica.deduz_ir) ? d.valor : 0); }, 0);
+    var rendFolha = r2(proporcionais.reduce(function (s, p) { return s + p.valor; }, 0));
+    var irFolha = irpf(rendFolha, { prev: prevFolha.valor, dependentes: dep, pensao: pensao }, h.tabIR, h.tabRed);
+    var irFerias = irpf(r2(valFerias + terco), { prev: prevFerias.valor, dependentes: dep }, h.tabIR, h.tabRed);
+    var totIndeniz = r2(indeniz.reduce(function (s, p) { return s + p.valor; }, 0));
+    var bruto = r2(rendFolha + totIndeniz + valFerias + terco + abono);
+    var outros = h.outrosDescontos, consig = h.totalConsignado;
+    var totDesc = r2(prevFolha.valor + prevFerias.valor + irFolha.valor + irFerias.valor + outros + consig);
+    var liquido = r2(bruto - totDesc);
+    var liquidoFerias = r2(valFerias + terco + abono - prevFerias.valor - irFerias.valor);
+    return {
+      mes: mes, gozados: goz, vendidos: vend, trabalhados: trab, remuneracao: rem,
+      proventos: proporcionais.concat(indeniz.map(function (p) { return { nome: p.nome, valor: p.valor, id: p.id }; }))
+        .concat([{ nome: 'Férias (' + goz + ' dias)', valor: valFerias, tipo: 'ferias' }, { nome: '1/3 de férias', valor: terco, tipo: 'terco' }])
+        .concat(vend ? [{ nome: 'Abono pecuniário (' + vend + ' dias' + (abonoTerco ? ' + 1/3' : '') + ')', valor: abono, tipo: 'abono' }] : []),
+      descontos: [{ nome: 'Previdência — folha', valor: prevFolha.valor, base: prevFolha.base }, { nome: 'Previdência — férias', valor: prevFerias.valor, base: prevFerias.base },
+        { nome: 'IRRF — folha', valor: irFolha.valor, base: irFolha.base }, { nome: 'IRRF — férias', valor: irFerias.valor, base: irFerias.base, simplificado: irFerias.simplificado }]
+        .concat(h.descontos.map(function (d) { return { nome: d.nome, valor: d.valor }; }))
+        .concat(h.consignados.map(function (c) { return { nome: c.nome + ' (' + c.n + '/' + c.total + ')', valor: c.valor }; })),
+      bruto: bruto, totalDescontos: totDesc, liquido: liquido, liquidoFerias: liquidoFerias,
+      baseIR: r2(irFolha.base + irFerias.base), basePrev: r2(prevFolha.base + prevFerias.base),
+      adiantado: r2(liquido - totIndeniz), saldoFimDoMes: totIndeniz, normal: h.liquido
+    };
+  }
+
+  // ---------------------------------------------------------------- contas correntes e cheque especial (Leva 3.2)
+  var IOF_PADRAO = { iof_dia: 0.0082, iof_adicional: 0.38 };
+  /** Custo de usar o limite: juros (simples, pro rata dia) só depois dos dias sem juros + IOF (0,0082%/dia até 365 dias + 0,38%). */
+  function custoChequeEspecial(conta, valor, dias) {
+    valor = Math.max(0, num(valor)); dias = Math.max(0, Math.round(num(dias)));
+    var livres = Math.max(0, Math.round(num(conta && conta.dias_sem_juros)));
+    var cobrados = Math.max(0, dias - livres);
+    var juros = r2(valor * num(conta && conta.juros_am) / 100 / 30 * cobrados);
+    var iofDia = conta && conta.iof_dia !== '' && conta.iof_dia != null ? num(conta.iof_dia) : IOF_PADRAO.iof_dia;
+    var iofAd = conta && conta.iof_adicional !== '' && conta.iof_adicional != null ? num(conta.iof_adicional) : IOF_PADRAO.iof_adicional;
+    var iof = valor > 0 && dias > 0 ? r2(valor * iofDia / 100 * Math.min(dias, 365) + valor * iofAd / 100) : 0;
+    var total = r2(juros + iof);
+    return { valor: valor, dias: dias, diasSemJuros: Math.min(dias, livres), diasCobrados: cobrados, juros: juros, iof: iof, total: total, pct: valor > 0 ? r2(total / valor * 100) : 0 };
+  }
+  /** Próxima data de cobrança dos juros/IOF (dia do mês da conta). */
+  function proximaCobranca(conta, hoje) {
+    var d = Math.round(num(conta && conta.dia_cobranca)); if (!(d >= 1 && d <= 31)) return '';
+    var m = mesDe(hoje), alvo = dataNoMes(m, d);
+    return alvo > hoje ? alvo : dataNoMes(mesAdd(m, 1), d);
+  }
+  function diasAte(de, ate) { return Math.round((Date.UTC(+ate.slice(0, 4), +ate.slice(5, 7) - 1, +ate.slice(8, 10)) - Date.UTC(+de.slice(0, 4), +de.slice(5, 7) - 1, +de.slice(8, 10))) / 86400000); }
+  /** Situação da conta: saldo informado, limite disponível e, se estiver negativa, quanto vai custar até a próxima cobrança. */
+  function situacaoConta(db, conta, hoje) {
+    hoje = hoje || hojeISO();
+    var saldo = num(conta.saldo), lim = num(conta.limite_especial), usado = saldo < 0 ? -saldo : 0;
+    var prox = proximaCobranca(conta, hoje), desde = valida(conta.negativo_desde) ? conta.negativo_desde : (valida(conta.saldo_em) ? conta.saldo_em : hoje);
+    var custo = usado > 0 && prox ? custoChequeEspecial(conta, usado, Math.max(1, diasAte(desde, prox))) : null;
+    var emprestimos = (db.emprestimos || []).filter(function (e) { return vivo(e) && e.conta_id === conta.id; });
+    return { saldo: r2(saldo), limite: lim, usado: r2(usado), disponivel: r2(Math.max(0, saldo) + lim - usado), pctUso: lim > 0 ? Math.min(100, Math.round(usado / lim * 100)) : 0,
+      proximaCobranca: prox, custo: custo, emprestimos: emprestimos };
+  }
+
   // ---------------------------------------------------------------- tabelas oficiais iniciais
   /* Fontes: Lei 15.191/2025 (tabela mensal desde 05/2025), Lei 15.270/2025 (redutor desde 01/2026),
      Portaria Interministerial MPS/MF 13/2026 (INSS 2026). RPPS: alíquota a conferir no holerite. */
@@ -544,7 +624,8 @@
     rubricaNoMes: rubricaNoMes, fatorAumentos: fatorAumentos, parcelaNoMes: parcelaNoMes, holerite: holerite,
     faturaDaData: faturaDaData, datasFatura: datasFatura, parcelas: parcelas, itensCartao: itensCartao, fatura: fatura, limiteCartao: limiteCartao,
     gastosPorMes: gastosPorMes, cartoesAtivos: cartoesAtivos, pagamentoFatura: pagamentoFatura,
-    alvoAumento: alvoAumento, aplicaNaRubrica: aplicaNaRubrica,
+    alvoAumento: alvoAumento, aplicaNaRubrica: aplicaNaRubrica, ferias: ferias,
+    custoChequeEspecial: custoChequeEspecial, proximaCobranca: proximaCobranca, situacaoConta: situacaoConta, diasAte: diasAte, IOF_PADRAO: IOF_PADRAO,
     taxaImplicita: taxaImplicita, parcelaPrice: parcelaPrice, situacaoEmprestimo: situacaoEmprestimo, TIPOS_EMP: TIPOS_EMP,
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
     TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, cmpVersao: cmpVersao

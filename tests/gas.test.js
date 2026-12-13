@@ -77,7 +77,7 @@ test('Engine.gs é a mesma cópia do docs/engine.js', () => {
 test('setup cria as abas, cabeçalhos, tabelas fiscais e configuração; rodar de novo não duplica', () => {
   const g = amb();
   g.setup();
-  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Cartoes', 'Compras', 'Config', 'Emprestimo_Pagtos', 'Emprestimos', 'Faturas', 'Receitas_Avulsas', 'Rubricas', 'Tabelas_Fiscais']);
+  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Cartoes', 'Compras', 'Config', 'Contas', 'Emprestimo_Pagtos', 'Emprestimos', 'Faturas', 'Receitas_Avulsas', 'Rubricas', 'Tabelas_Fiscais']);
   assert.equal(g.__props.PLANILHA_ID, 'ss1');
   const r = g.post({ token: 'T-OK', acao: 'pull' });
   assert.equal(r.ok, true);
@@ -310,4 +310,17 @@ test('Leva 3: upload de portaria vai para a subpasta Portarias da pasta pai; tip
   assert.match(g.post({ token: 'T-OK', acao: 'upload', mime: 'application/zip', base64: 'AAAA' }).mensagem, /PDF ou imagem/);
   assert.match(g.post({ token: 'T-OK', acao: 'upload', mime: 'image/png', base64: 'A'.repeat(15 * 1024 * 1024) }).mensagem, /10 MB/);
   assert.equal(g.post({ acao: 'upload', mime: 'image/png', base64: 'AAAA' }).erro, 'sem_login');
+});
+
+test('Leva 3.2: contas correntes e empréstimo ligado à conta', () => {
+  const g = amb(); g.setup();
+  const r = g.post({ token: 'T-OK', acao: 'push', ops: [
+    { tabela: 'contas', registro: { id: 'k1', banco: 'Bradesco', limite_especial: 2000, juros_am: 7.9, dia_cobranca: 5, dias_sem_juros: 10, iof_dia: 0.0082, iof_adicional: 0.38, saldo: -150.5, saldo_em: '2026-12-13', atualizado_em: ts() } },
+    { tabela: 'emprestimos', registro: { id: 'e1', tipo: 'consignado', credor: 'Bradesco', conta_id: 'k1', parcelas: 41, parcela_valor: 305.43, primeira: '2024-09-01', em_folha: true, atualizado_em: ts() } }] });
+  assert.equal(r.gravados, 2);
+  const d = g.post({ token: 'T-OK', acao: 'pull' }).dados;
+  assert.equal(d.contas[0].saldo, -150.5);
+  assert.equal(d.contas[0].iof_dia, 0.0082);
+  assert.equal(d.emprestimos[0].conta_id, 'k1');
+  assert.match(g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'contas', registro: { id: 'k2', saldo_em: '13/12/2026', atualizado_em: ts() } }] }).mensagem, /saldo_em/);
 });
