@@ -261,3 +261,13 @@ details summary{list-style:none;cursor:pointer} details summary::-webkit-details
 .proj.grade .linha{background:none;border:none;display:flex;align-items:center;gap:8px;padding:6px 0;font:inherit;cursor:pointer;color:inherit;text-align:left}
 .proj.grade .mes{width:56px;font-size:12px} .proj.grade .v{font-size:13px;min-width:52px;text-align:right}
 .proj.grade .fins{grid-column:1/-1;font-size:11.5px;color:var(--suave);font-style:normal;padding:6px 0 4px;border-top:1px solid var(--linha);margin-top:2px}
+/* Leva 4.3.1: alinhamento no computador — dicas em grade dentro da largura da tela */
+@media (min-width:760px){
+  .dicas{margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));overflow:visible}
+  .dica{max-width:none;min-height:0}
+  .cats .nome{width:34%}
+  .duas>div>.lista{flex:1}
+}
+.dica{box-sizing:border-box}
+.duas>div{align-self:stretch}
+@media (min-width:960px){ .tela.mes{max-width:900px;margin-left:calc(220px + max(0px, (100vw - 220px - 900px)/2))} }
