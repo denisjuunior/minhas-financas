@@ -65,6 +65,10 @@ try:
         mes = pg.evaluate("MFApp.st.mes"); fat = pg.evaluate("MFEngine.faturaDaData(MFStore.db.cartoes[0], MFEngine.hojeISO())")
         while pg.evaluate("MFApp.st.mes") < fat: pg.click('.mesnav button:last-child'); pg.wait_for_timeout(100)
         ok('Cashback e bônus' in pg.locator('#creditosMes').inner_text() and '34,50' in pg.locator('#creditosMes').inner_text(), 'Mês mostra o cashback como crédito')
+        # saldo anterior importado antes com categoria: perde a categoria ao abrir o app
+        pg.evaluate("MFStore.salvar('compras', { id: 'sx', data: '2026-12-02', descricao: 'Saldo não pago da fatura anterior', valor: 1100, parcelas: 1, cartao_id: MFStore.db.cartoes[0].id, tipo: 'saldo', categoria_id: 'cat-tarifas' })")
+        pg.reload(); pg.wait_for_timeout(1500)
+        ok(pg.evaluate("MFStore.db.compras.filter(function(k){return k.id==='sx'})[0].categoria_id") == '', 'saldo anterior fica sem categoria')
         b.close()
 finally:
     srv.terminate()

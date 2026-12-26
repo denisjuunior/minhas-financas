@@ -631,11 +631,14 @@
   function partesRat(l) { return (l || []).map(function (p) { return { categoria_id: p.categoria_id, valor: E.lerBRL(p.valor_txt) }; }); }
   /** Leva 4.2: anuidades que já estavam em "Tarifas e juros" passam para "Anuidades de cartão" (uma vez). */
   function migrarAnuidades() {
-    if (S.meta.migAnuidade || !catPorId('cat-anuidades')) return;
-    var n = 0;
-    vivos('compras').forEach(function (k) { if (k.categoria_id === 'cat-tarifas' && (k.tipo === 'anuidade' || /\bANUIDADE/i.test(String(k.descricao || '')))) { S.salvar('compras', { id: k.id, categoria_id: 'cat-anuidades' }); n++; } });
-    S.meta.migAnuidade = Date.now();
-    if (n) toast(n + ' anuidade(s) movida(s) para "Anuidades de cartão"');
+    var n = 0, m = 0;
+    // saldo não pago da fatura anterior não tem categoria (não é gasto novo)
+    vivos('compras').forEach(function (k) { if (k.categoria_id && (k.tipo === 'saldo' || /^saldo n[aã]o pago da fatura anterior/i.test(String(k.descricao || '')))) { S.salvar('compras', { id: k.id, categoria_id: '', tipo: 'saldo' }); m++; } });
+    if (!S.meta.migAnuidade && catPorId('cat-anuidades')) {
+      vivos('compras').forEach(function (k) { if (k.categoria_id === 'cat-tarifas' && (k.tipo === 'anuidade' || /\bANUIDADE/i.test(String(k.descricao || '')))) { S.salvar('compras', { id: k.id, categoria_id: 'cat-anuidades' }); n++; } });
+      S.meta.migAnuidade = Date.now();
+    }
+    if (n || m) toast([n ? n + ' anuidade(s) em "Anuidades de cartão"' : '', m ? 'saldo anterior sem categoria' : ''].filter(Boolean).join(' · '));
   }
   function catsL() { return E.categorias(S.db); }
   function catPorId(id) { return catsL().find(function (c) { return c.id === id; }); }
