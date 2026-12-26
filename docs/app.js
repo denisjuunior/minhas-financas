@@ -444,7 +444,8 @@
     var f = st.f, h = cabFolha(f.id ? 'Editar conta' : 'Nova conta');
     h += '<div class="lado">' + campo('Banco', inTxt('banco', 'Ex.: Bradesco')) + campo('Apelido', inTxt('apelido', 'Ex.: Conta salário')) + '</div>';
     h += '<div class="lado">' + campo('Agência', inTxt('agencia', '', 'inputmode="numeric"')) + campo('Conta', inTxt('numero', '')) + '</div>';
-    h += '<div class="lado">' + campo('Saldo atual', '<div style="display:flex;gap:6px"><button type="button" class="chip ' + (f.negativo ? 'on' : '') + '" data-a="tg" data-f="negativo" style="flex:none">' + (f.negativo ? '−' : '+') + '</button>' + inDin('saldo_txt') + '</div>') + campo('Saldo em', inData('saldo_em')) + '</div>';
+    h += campo('Saldo atual', seg('negativo', f.negativo ? 'sim' : 'nao', [['nao', 'Positivo'], ['sim', 'Negativo (no vermelho)']]));
+    h += '<div class="lado">' + campo('Valor do saldo', '<input class="din' + (f.negativo ? ' negativo' : '') + '" id="f_saldo_txt" data-f="saldo_txt" data-din="1" data-sinal="1" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + esc((f.negativo && f.saldo_txt ? '-' : '') + (f.saldo_txt || '')) + '">', 'Pode digitar o sinal de menos') + campo('Saldo em', inData('saldo_em')) + '</div>';
     h += '<div class="lado">' + campo('Limite especial', inDin('limite_txt')) + campo('Juros % a.m.', inTxt('juros_txt', 'Ex.: 7,9', 'inputmode="decimal"')) + '</div>';
     h += '<div class="lado">' + campo('Dia da cobrança', inTxt('dia_cobranca', 'Ex.: 5', 'inputmode="numeric"')) + campo('Dias sem juros', inTxt('dias_sem_juros', '0', 'inputmode="numeric"')) + '</div>';
     h += '<div class="lado">' + campo('IOF % ao dia', inTxt('iof_dia_txt', '0,0082', 'inputmode="decimal"')) + campo('IOF adicional %', inTxt('iof_ad_txt', '0,38', 'inputmode="decimal"')) + '</div>';
@@ -456,7 +457,7 @@
     return h;
   }
   function regConta() {
-    var f = st.f, sal = E.lerBRL(f.saldo_txt), n = function (k) { var v = numBR(f[k]); return v === '' ? '' : v; };
+    var f = st.f, sal = Math.abs(E.lerBRL(f.saldo_txt)), n = function (k) { var v = numBR(f[k]); return v === '' ? '' : v; };
     return { id: f.id, banco: String(f.banco || '').trim(), apelido: String(f.apelido || '').trim(), agencia: String(f.agencia || '').trim(), numero: String(f.numero || '').trim(),
       cor: f.cor || CORES[3], saldo: f.negativo ? -sal : sal, saldo_em: f.saldo_em || '', negativo_desde: f.negativo ? (f.negativo_desde || '') : '',
       limite_especial: E.lerBRL(f.limite_txt), juros_am: n('juros_txt'), dia_cobranca: n('dia_cobranca'), dias_sem_juros: n('dias_sem_juros'),
@@ -787,7 +788,7 @@
     irMes: function (d) { st.mes = d.m; render(); window.scrollTo(0, 0); },
     tg: function (d) { st.f[d.f] = !st.f[d.f]; if (d.f === 'bloqueado' && st.f.bloqueado && !st.f.recebido_em) st.f.recebido_em = hoje(); render(); },
     set: function (d) {
-      st.f[d.f] = d.v;
+      st.f[d.f] = d.f === 'negativo' ? d.v === 'sim' : d.v;
       if (st.folha === 'emprestimo' && d.f === 'tipo' && !st.f.id) st.f.em_folha = d.v === 'consignado';
       if (st.folha === 'emprestimo' && d.f === 'tipo' && d.v === 'consignado') st.f.cartao_id = '';
       if (st.folha === 'emprestimo' && d.f === 'conta_id' && d.v && !String(st.f.credor || '').trim()) { var kc = porId('contas', d.v); if (kc) st.f.credor = kc.banco; }
@@ -954,6 +955,13 @@
   });
   raiz.addEventListener('input', function (e) {
     var el = e.target;
+    if (el.dataset.sinal) {   // saldo da conta: "-" deixa negativo; tirar o "-" volta a positivo
+      var neg = /[-−]/.test(el.value), mudou = !!st.f.negativo !== neg;
+      st.f.negativo = neg; st.f.saldo_txt = E.mascara(el.value); el.value = (neg ? '-' : '') + st.f.saldo_txt;   // mantém o "-" mesmo antes dos números
+      el.classList.toggle('negativo', neg);
+      if (mudou) { var bs = raiz.querySelectorAll('[data-f="negativo"]'); for (var i = 0; i < bs.length; i++) bs[i].classList.toggle('on', (bs[i].dataset.v === 'sim') === neg); }
+      atualizarPrevia(); return;
+    }
     if (el.dataset.din) { var pos = el.value.length - el.selectionStart; el.value = E.mascara(el.value); try { var p = Math.max(0, el.value.length - pos); el.setSelectionRange(p, p); } catch (x) {} }
     if (el.dataset.f === '_validade') { var dg = el.value.replace(/\D/g, '').slice(0, 4), v = dg.length > 2 ? dg.slice(0, 2) + '/' + dg.slice(2) : dg; if (el.value !== v) el.value = v; }   // MM/AA
     if (el.dataset.f) { st.f[el.dataset.f] = el.value; atualizarPrevia(); }
