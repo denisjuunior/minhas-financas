@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.8.0';
+var VERSAO_API = '1.8.1';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -30,11 +30,12 @@ var TABELAS = {
   cartoes:           ['id', 'nome', 'banco', 'final', 'membro_id', 'adicionais', 'programa_id', 'pts_por_dolar', 'cobranded', 'cobrand_programa_id', 'anuidade', 'cor', 'obs', 'atualizado_em', 'excluido', 'foto', 'vip_programa', 'vip_acessos', 'vip_renova', 'vip_extras', 'vip_salas', 'link', 'anuidade_tipo', 'anuidade_desc', 'anuidade_cond', 'anuidade_ate', 'anuidade_inicio', 'cancelado_em', 'anuidade_mensal', 'anuidade_faixas', 'gastos',
                       'limite_total', 'dia_fechamento', 'dia_vencimento',
                       'bloqueado', 'recebido_em', 'validade_mes', 'status_em', 'funcao',
-                      'conta_id', 'sem_limite', 'limite_compartilhado'],   // Leva 4: limite_compartilhado (Banco do Brasil: limite único)   // Leva 3.6: sem_limite = sem limite pré-definido (ex.: Amex Platinum) · Leva 3.5: cartão ligado a uma conta (ex.: cartão Wise → conta Wise)   // Leva 3.3 (+ funcao na 3.4): situação do cartão, igual nos dois apps
+                      'conta_id', 'sem_limite', 'limite_compartilhado', 'cotacao_pontos'],   // Leva 4: limite_compartilhado (Banco do Brasil: limite único)   // Leva 3.6: sem_limite = sem limite pré-definido (ex.: Amex Platinum) · Leva 3.5: cartão ligado a uma conta (ex.: cartão Wise → conta Wise)   // Leva 3.3 (+ funcao na 3.4): situação do cartão, igual nos dois apps
   compras:           ['id', 'data', 'descricao', 'valor', 'parcelas', 'cartao_id', 'origem', 'obs', 'atualizado_em', 'excluido',
                       'moeda', 'valor_moeda', 'cotacao', 'iof_pct',   // Leva 3.5: compra em moeda estrangeira (valor = em reais)
                       'fatura_mes', 'parcela_ini', 'parcela_total', 'tipo', 'categoria_id', 'pessoa_id', 'pessoa_valor', 'chave', 'final', 'importacao_id'],   // Leva 4: importação de faturas, categoria e parte de outra pessoa
-  faturas:           ['id', 'cartao_id', 'mes', 'paga', 'pago_valor', 'pago_em', 'obs', 'atualizado_em', 'excluido'],
+  faturas:           ['id', 'cartao_id', 'mes', 'paga', 'pago_valor', 'pago_em', 'obs', 'atualizado_em', 'excluido',
+                      'vencimento', 'fechamento', 'pontos_creditados'],   // Leva 4.1 (+ pontos creditados pelo programa): datas reais (lidas do PDF), quando o dia do cartão mudou
   // Leva 3.2 — contas correntes com cheque especial
   contas:            ['id', 'banco', 'apelido', 'agencia', 'numero', 'cor', 'limite_especial', 'juros_am', 'dia_cobranca', 'dias_sem_juros', 'iof_dia', 'iof_adicional',
                       'saldo', 'saldo_em', 'negativo_desde', 'obs', 'atualizado_em', 'excluido',
@@ -53,8 +54,8 @@ var CAMPOS_BOOL = { bloqueado: 1, excluido: 1, base_pct: 1, reajusta: 1, incide_
 var CAMPOS_NUM = { valor: 1, pct: 1, parte_pct: 1, livro_caixa: 1, parcelas: 1, parcela_valor: 1, taxa_am: 1, cet_am: 1,
   pts_por_dolar: 1, anuidade: 1, anuidade_desc: 1, anuidade_mensal: 1, vip_acessos: 1, limite_total: 1, dia_fechamento: 1, dia_vencimento: 1, pago_valor: 1, quantidade: 1,
   limite_especial: 1, valor_moeda: 1, cotacao: 1, iof_pct: 1, juros_am: 1, dia_cobranca: 1, dias_sem_juros: 1, iof_dia: 1, iof_adicional: 1, saldo: 1,
-  parcela_ini: 1, parcela_total: 1, pessoa_valor: 1, ordem: 1, total: 1, soma: 1, linhas: 1, novas: 1, repetidas: 1 };
-var CAMPOS_DATA = { recebido_em: 1, vigencia: 1, inicio: 1, fim: 1, data: 1, primeira: 1, quitado_em: 1, anuidade_ate: 1, anuidade_inicio: 1, cancelado_em: 1, pago_em: 1, saldo_em: 1, negativo_desde: 1, vencimento: 1 };
+  parcela_ini: 1, parcela_total: 1, pessoa_valor: 1, pontos_creditados: 1, cotacao_pontos: 1, ordem: 1, total: 1, soma: 1, linhas: 1, novas: 1, repetidas: 1 };
+var CAMPOS_DATA = { recebido_em: 1, vigencia: 1, inicio: 1, fim: 1, data: 1, primeira: 1, quitado_em: 1, anuidade_ate: 1, anuidade_inicio: 1, cancelado_em: 1, pago_em: 1, saldo_em: 1, negativo_desde: 1, vencimento: 1, fechamento: 1 };
 var TIPOS_VALIDOS = {
   tabelas_fiscais: { tipo: { irpf: 1, irpf_redutor: 1, prev_rpps: 1, prev_inss: 1, salarial: 1 } },
   rubricas: { tipo: { provento: 1, desconto: 1 }, forma: { fixo: 1, pct: 1, tabela: 1, quinquenio: 1, hora_extra: 1 } },
@@ -477,7 +478,8 @@ function semear_() {
     if (!temCfg[c[0]]) ops.push({ tabela: 'config', registro: { id: c[0], valor: c[1], atualizado_em: agora } });
   });
   // Leva 4: categorias padrão (só na primeira vez; depois você edita à vontade)
-  if (!atual.categorias.length) MFEngine.CATEGORIAS_PADRAO.forEach(function (c) { ops.push({ tabela: 'categorias', registro: { id: c.id, nome: c.nome, cor: c.cor, ordem: c.ordem, atualizado_em: agora } }); });
+  var temCat = {}; atual.categorias.forEach(function (c) { temCat[c.id] = 1; });   // só as que faltam (as que você excluiu não voltam)
+  MFEngine.CATEGORIAS_PADRAO.forEach(function (c) { if (!temCat[c.id]) ops.push({ tabela: 'categorias', registro: { id: c.id, nome: c.nome, cor: c.cor, ordem: c.ordem, atualizado_em: agora } }); });
   if (ops.length) push_(ops);
 }
 

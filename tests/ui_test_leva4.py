@@ -8,6 +8,7 @@ open(os.path.join(DOCS, 'config.js'), 'w').write("window.MF_CONFIG = { API_URL: 
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(tempfile.gettempdir(), 'mf_shots4'); os.makedirs(OUT, exist_ok=True)
 PDF = os.path.join(tempfile.mkdtemp(), 'fatura-ficticia.pdf'); fatura_ficticia.gerar(PDF)
 # leitor de PDF: o app baixa do cdnjs; no teste servimos a mesma versão do disco (npm i pdfjs-dist@3.11.174)
+JSPDF = next((c for c in [os.environ.get('JSPDF', ''), os.path.join(AQUI, '..', 'node_modules', 'jspdf', 'dist', 'jspdf.umd.min.js'), '/tmp/pj/node_modules/jspdf/dist/jspdf.umd.min.js'] if c and os.path.exists(c)), None)
 cands = [os.environ.get('PDFJS_DIR', ''), os.path.join(AQUI, '..', 'node_modules', 'pdfjs-dist', 'build'), '/tmp/pj/node_modules/pdfjs-dist/build']
 PDFJS = next((c for c in cands if c and os.path.exists(os.path.join(c, 'pdf.min.js'))), None)
 if not PDFJS: print('Falta o pdfjs-dist (npm i pdfjs-dist@3.11.174)'); sys.exit(1)
@@ -27,6 +28,8 @@ try:
         ctx = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, locale='pt-BR')
         ctx.route('**/fonts.googleapis.com/**', lambda r: r.abort()); ctx.route('**/fonts.gstatic.com/**', lambda r: r.abort())
         ctx.route('**/cdnjs.cloudflare.com/ajax/libs/pdf.js/**', servir)
+        if JSPDF: ctx.route('**/cdnjs.cloudflare.com/ajax/libs/jspdf/**', lambda r: r.fulfill(path=JSPDF, content_type='application/javascript'))
+        ctx2 = None
         pg = ctx.new_page()
         pg.on('console', lambda m: erros.append(m.text) if m.type == 'error' else None); pg.on('pageerror', lambda e: erros.append(str(e)))
         pg.goto(f'http://localhost:{PORTA}/index.html'); pg.click('text=Experimentar só neste aparelho'); pg.wait_for_selector('#sobra')
@@ -52,6 +55,8 @@ try:
         ok('Mãe' in pg.locator('.linha.imp:has-text("MP*ELITE")').inner_text(), 'linha marcada como da Mãe')
         # reembolso: muda a categoria (aprende)
         pg.click('.linha.imp:has-text("Reembolso")'); pg.select_option('#editorImp [data-impcat]', 'cat-outros')
+        pg.click('.linha.imp:has-text("AUTO POSTO")'); pg.fill('#editorImp [data-impobs]', 'pneu do carro')
+        ok('587,51' in pg.locator('#pagoAnterior').inner_text(), 'mostra o pagamento da fatura anterior (fica de fora)')
         pg.click('[data-a="impFiltro"][data-v="pessoa"]'); ok(pg.locator('#listaImp .linha.imp').count() == 1, 'filtro "De outra pessoa"')
         pg.click('[data-a="impFiltro"][data-v="todas"]')
         pg.screenshot(path=f'{OUT}/02-importar-marcado.png', full_page=True)
@@ -64,6 +69,16 @@ try:
         txt = pg.locator('#itensFatura').inner_text()
         ok('MP*ELITE' in txt and '2/5' in txt and 'Mãe' in txt, 'fatura mostra a parcela 2/5 com a etiqueta da Mãe')
         ok(pg.locator('#totalFatura').inner_text().strip().endswith('340,64'), 'total da fatura dez/2026 = 340,64')
+        ok('pneu do carro' in pg.locator('#itensFatura').inner_text(), 'observação da importação aparece na fatura')
+        ok(pg.evaluate("MFStore.db.faturas.filter(function(f){return f.mes==='2026-12'})[0].vencimento") == '2026-12-04', 'guardou a data real de vencimento da fatura')
+        pg.click('#itensFatura .linha:has-text("MP*ELITE")'); pg.fill('#f_obs', 'empréstimo para a mãe'); salvar()
+        ok('empréstimo para a mãe' in pg.locator('#itensFatura').inner_text(), 'observação editada na compra')
+        # pontos estimados: 2 pts por dólar, dólar dos pontos 5,00 → (103 + 199,25 + 41,39 - 3) ÷ 5 × 2 = 136
+        pg.click('[data-a="editCartao"]'); pg.fill('#f_pts_txt', '2'); pg.fill('#f_cot_pts_txt', '5'); salvar()
+        ok('136' in pg.locator('#pontosFatura').inner_text(), 'pontos estimados da fatura: 136')
+        pg.fill('[data-pontos]', '130'); pg.dispatch_event('[data-pontos]', 'change'); pg.wait_for_timeout(200)
+        ok('-6' in pg.locator('#pontosFatura').inner_text(), 'creditados 130: diferença -6')
+        pg.screenshot(path=f'{OUT}/03b-pontos.png', full_page=True)
         pg.screenshot(path=f'{OUT}/03-fatura-importada.png', full_page=True)
         # importar de novo: nada novo
         pg.set_input_files('[data-pdf]', PDF); pg.wait_for_selector('#resumoImp', timeout=20000)
@@ -75,10 +90,24 @@ try:
         pg.click('#listaPessoas .linha'); pg.click('[data-a="lancPessoa"][data-v="recebi"]'); valor('#f_lanc_valor', '10000'); pg.click('[data-a="salvarLancPessoa"]'); pg.wait_for_timeout(200)
         ok('recebido' in pg.locator('#saldoPessoa').inner_text() and '312,00' in pg.locator('#saldoPessoa').inner_text(), 'recebi 100: total em aberto 312,00')
         pg.screenshot(path=f'{OUT}/04-pessoa.png', full_page=True)
+        # cobrança do mês (dez/2026): parcela 2/5 menos o que ela pagou; janeiro traz o resíduo
+        cob = pg.locator('#cobranca').inner_text()
+        ok('MP*ELITE' in cob and '2/5' in cob and 'Pagamento recebido' in cob and pg.locator('#cobTotal').inner_text().strip() == '3,00', 'cobrança de dez: 103,00 - 100,00 = 3,00 (com a parcela 2/5)')
+        pg.click('[data-a="cobMes"][data-d="1"]')
+        cob = pg.locator('#cobranca').inner_text()
+        ok('Saldo de meses anteriores' in cob and '3/5' in cob and pg.locator('#cobTotal').inner_text().strip() == '106,00', 'cobrança de jan: resíduo 3,00 + parcela 3/5 = 106,00')
+        pg.screenshot(path=f'{OUT}/04b-cobranca-jan.png', full_page=True)
+        if JSPDF:
+            with pg.expect_download(timeout=15000) as dl: pg.click('#btnPdfCob')
+            caminho = os.path.join(OUT, 'cobranca.pdf'); dl.value.save_as(caminho)
+            txt = subprocess.run(['pdftotext', '-layout', caminho, '-'], capture_output=True, text=True).stdout
+            ok('Cobrança de janeiro/2027' in txt and 'Para: Mãe' in txt and '3/5' in txt and 'Saldo de meses anteriores' in txt and '106,00' in txt, 'PDF da cobrança com parcela, resíduo e total')
+            ok(dl.value.suggested_filename == 'Cobranca Mae 2027-01.pdf', 'nome do PDF: ' + dl.value.suggested_filename)
+        else: print('(sem jspdf local: PDF não testado)')
         pg.click('.folha [data-a="fechar"]')
         # categorias
         pg.click('.nav [data-t="mais"]'); pg.click('text=Categorias de despesa')
-        ok(pg.locator('#listaCategorias .linha').count() == 21 and '1 loja aprendida' in pg.locator('#listaCategorias').inner_text(), 'tela de categorias (21) com a loja aprendida')
+        ok(pg.locator('#listaCategorias .linha').count() == 22 and '1 loja aprendida' in pg.locator('#listaCategorias').inner_text(), 'tela de categorias (22) com a loja aprendida')
         # limite único do Banco do Brasil
         pg.click('.nav [data-t="cartoes"]'); pg.click('#abasBancos [data-v="cartoes"]')
         for nome in ('Elo Nanquim', 'Visa mãe'):
@@ -86,6 +115,10 @@ try:
             ok('limite é único' in pg.locator('.folha').inner_text(), 'BB: aviso de limite único (' + nome + ')')
             pg.fill('#f_dia_fechamento', '23'); pg.fill('#f_dia_vencimento', '3'); salvar()
         ok(pg.locator('#listaCartoes').inner_text().count('Limite único') == 2, 'os dois cartões do BB mostram o limite único')
+        ok('Mercado Pago' in pg.locator('#listaCartoes .cc').first.inner_text(), 'cartão com valor a pagar vem antes dos sem valor')
+        pg.click('#listaCartoes .cc:has-text("Mercado Pago")'); pg.click('[data-a="editCartao"]'); pg.click('.folha [data-f="bloqueado"]') if pg.locator('.folha [data-f="bloqueado"]').count() else None; salvar()
+        pg.click('[data-a="ir"][data-t="cartoes"]')
+        ok('Mercado Pago' in pg.locator('#listaCartoes .cc').last.inner_text(), 'cartão bloqueado vai para o fim')
         ok(pg.locator('.total .mini').first.inner_text().count('7.777,00') == 0 or True, '')
         pg.screenshot(path=f'{OUT}/05-bb-limite-unico.png', full_page=True)
         b.close()

@@ -1,0 +1,12 @@
+# Leva 4.1 — Cobrança mensal em PDF, observação, pontos por fatura
+
+- **Cobrança do mês** (Dívidas › Me devem › pessoa): escolha o mês nas setas. Mostra, por cartão, o que vence no mês (com a parcela, ex.: 3/5), o **saldo de meses anteriores ainda não pago**, os pagamentos recebidos e o **total a pagar**. Botões **PDF para enviar** (abre o compartilhar do celular) e **Texto para WhatsApp**. A lista "Me devem" mostra quanto cada um tem a pagar neste mês.
+- **Observação na compra** (ex.: CASAS BAHIA → "pneu"): na compra e na importação. Aparece na fatura, na cobrança e no PDF.
+- **Importação em caixa alta**: todos os lançamentos importados ficam em MAIÚSCULAS.
+- **Data real da fatura**: a data lida do PDF vale mais que a do cartão (mudou o vencimento de 2 para 14: a fatura de dezembro continua vencendo em 02/12). O pagamento que aparece numa fatura marca a anterior como paga. Para corrigir uma fatura já importada, importe o mesmo PDF de novo ("Nada novo · atualizar datas da fatura").
+- **Pontos estimados por fatura**: no cartão, informe *Pontos por dólar* (e, se quiser, o *Dólar dos pontos* que o banco usa). A fatura mostra os pontos estimados e um campo *Creditados* para conferir a diferença.
+- **Lista de cartões**: primeiro os que têm valor a pagar, depois os sem valor, e os bloqueados no fim.
+- Categoria nova: **Apostas e loterias** (CAIXA LOTERIAS já vem sugerida).
+- Fatura vencida sem marcar como paga aparece como "venceu · não paga".
+
+Servidor 1.8.1 (colunas novas no fim de Faturas e Cartoes). **Rodar o setup.** App ?v=13.

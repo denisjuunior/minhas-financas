@@ -68,7 +68,7 @@ test('categorias: sugestão por dica, por tipo e aprendida com a correção', ()
   const db = { regras: [{ id: 'r', loja: E.chaveLoja('L G LUCIANO 22'), categoria_id: 'cat-beleza', pessoa_id: '' }] };
   assert.equal(E.sugerir(db, 'L G LUCIANO').categoria_id, 'cat-beleza');
   assert.equal(E.chaveLoja('MP*CHIQUINHOSORV'), 'CHIQUINHOSORV');
-  assert.equal(E.categorias({}).length, 21);
+  assert.equal(E.categorias({}).length, 22); assert.equal(E.sugerir({}, 'CAIXA LOTERIAS S A').categoria_id, 'cat-apostas');
 });
 
 /* ---- leitor de PDF com páginas sintéticas (as faturas reais ficam só no computador) ---- */
@@ -92,8 +92,8 @@ test('leitor: Bradesco — parcela colada no nome, estorno com "-", encargos do 
   assert.equal(r.confere, true, JSON.stringify(r));
   assert.deepEqual(r.finais, ['7709', '9517']);
   assert.deepEqual(r.itens.map(i => [i.descricao, i.n, i.de, i.valor, i.tipo, i.final]), [
-    ['MP *ELITE', 7, 10, 506, 'compra', '7709'], ['PULLMAN', 2, 5, 86.48, 'compra', '7709'], ['Encargos · PULLMAN', 1, 1, 10.9, 'encargo', '7709'],
-    ['DL *Jean Paul Gaulti', 8, 10, 116.9, 'compra', '9517'], ['SHOPEE *FENG', 1, 1, -12.28, 'credito', '9517']]);
+    ['MP *ELITE', 7, 10, 506, 'compra', '7709'], ['PULLMAN', 2, 5, 86.48, 'compra', '7709'], ['ENCARGOS · PULLMAN', 1, 1, 10.9, 'encargo', '7709'],
+    ['DL *JEAN PAUL GAULTI', 8, 10, 116.9, 'compra', '9517'], ['SHOPEE *FENG', 1, 1, -12.28, 'credito', '9517']]);
   assert.equal(r.itens[0].data, '2026-04-22');
 });
 
@@ -140,7 +140,7 @@ test('leitor: Mercado Pago — "Parcela 2 de 2", reembolso é crédito, compra e
     [624, [94, 'BRL 0 = USD 1 = R$ 0'], [506, 'BRL 39.99']]
   ])]);
   assert.equal(r.banco, 'mercadopago'); assert.equal(r.confere, true, JSON.stringify(r));
-  assert.deepEqual(r.itens.map(i => [i.descricao, i.valor, i.n, i.de]), [['Reembolso MERCADOLIVRE*MERCADOLIVRE', -3, 1, 1], ['MP*MP', 199.25, 2, 2], ['OPENAI *CHATGPT SUBSCR', 41.39, 1, 1]]);
+  assert.deepEqual(r.itens.map(i => [i.descricao, i.valor, i.n, i.de]), [['REEMBOLSO MERCADOLIVRE*MERCADOLIVRE', -3, 1, 1], ['MP*MP', 199.25, 2, 2], ['OPENAI *CHATGPT SUBSCR', 41.39, 1, 1]]);
   assert.equal(r.itens[2].moeda, 'USD'); assert.equal(r.itens[2].valor_moeda, 39.99);
 });
 
@@ -168,4 +168,58 @@ test('cartão cancelado com parcela a vencer continua na lista até a última fa
     compras: [{ id: 'e', cartao_id: 'i', data: '2026-10-03', valor: 252.2, parcelas: 2, fatura_mes: '2026-12', parcela_ini: 2, parcela_total: 3 }] };
   assert.equal(E.cartoesAtivos(db, '2027-01').length, 1);
   assert.equal(E.cartoesAtivos(db, '2027-02').length, 0);
+});
+
+test('cobrança do mês: itens do mês por cartão (com parcela), resíduo do mês anterior e pagamentos', () => {
+  const c2 = { id: 'c2', nome: 'Caixa', dia_fechamento: 18, dia_vencimento: 28 };
+  const db = { cartoes: [cartao, c2], pessoas: [{ id: 'p1', nome: 'Mãe' }],
+    compras: [
+      { id: 'a', cartao_id: 'c1', data: '2026-04-22', descricao: 'MP *ELITE', valor: 2024, parcelas: 4, fatura_mes: '2026-12', parcela_ini: 7, parcela_total: 10, pessoa_id: 'p1', pessoa_valor: 2024 },
+      { id: 'b', cartao_id: 'c2', data: '2026-12-05', descricao: 'FARMACIA', valor: 90, parcelas: 1, pessoa_id: 'p1', pessoa_valor: 90 },
+      { id: 'c', cartao_id: 'c1', data: '2026-12-02', descricao: 'MERCADO', valor: 100, parcelas: 1, pessoa_id: 'p1', pessoa_valor: 50 }],
+    pessoa_lanc: [{ id: 'l1', pessoa_id: 'p1', data: '2026-12-20', tipo: 'recebi', valor: 400 }, { id: 'l2', pessoa_id: 'p1', data: '2027-01-12', tipo: 'recebi', valor: 100 }] };
+  const dez = E.cobrancaMes(db, 'p1', '2026-12', '2027-01-15');
+  assert.equal(dez.anterior, 0);
+  assert.equal(dez.totalMes, 596);   // ELITE 7/10 (506) + farmácia (90)
+  assert.deepEqual(dez.grupos.map(g => [g.cartao.nome, g.total, g.itens.map(i => i.compra.descricao + ' ' + i.n + '/' + i.total)]), [['Visa', 506, ['MP *ELITE 7/10']], ['Caixa', 90, ['FARMACIA 1/1']]]);
+  assert.equal(dez.recebidoMes, 400); assert.equal(dez.aPagar, 196);
+  const jan = E.cobrancaMes(db, 'p1', '2027-01', '2027-01-15');
+  assert.equal(jan.anterior, 196);                   // resíduo de dezembro
+  assert.equal(jan.totalMes, 556);                   // ELITE 8/10 + metade do mercado (fatura de jan)
+  assert.equal(jan.recebidoMes, 100); assert.equal(jan.aPagar, 652);
+  assert.equal(jan.futuro, 1012);                    // parcelas 9 e 10
+  assert.deepEqual(jan.meses, ['2026-12', '2027-01', '2027-02', '2027-03']);
+});
+
+test('data real da fatura: mudou o dia de vencimento (2 → 14), a fatura de dez continua vencendo em 02/12', () => {
+  const c = { id: 'aa', nome: 'AAdvantage', dia_fechamento: 8, dia_vencimento: 14 };
+  const db = { cartoes: [c], faturas: [{ id: 'aa|2026-12', cartao_id: 'aa', mes: '2026-12', vencimento: '2026-12-02', paga: false }],
+    compras: [{ id: 'k', cartao_id: 'aa', data: '2026-11-20', descricao: 'X', valor: 36, parcelas: 1, fatura_mes: '2026-12' }] };
+  const dez = E.fatura(db, 'aa', '2026-12', '2026-12-26');
+  assert.equal(dez.vencimento, '2026-12-02'); assert.equal(dez.fechamento, '2026-11-26');
+  assert.equal(E.fatura(db, 'aa', '2027-01', '2026-12-26').vencimento, '2027-01-14');
+  assert.equal(dez.status, 'vencida');
+});
+
+test('leitor: guarda o pagamento da fatura anterior (para marcar como paga)', () => {
+  const pg = (linhas) => ({ itens: linhas.flatMap(([y, ...its]) => its.map(([x, s]) => ({ x, y, w: s.length * 2.5, s }))) });
+  const r = I.ler([pg([[60, [42, 'Mercado Pago']], [66, [432, 'Vencimento: 04/12/2026']], [633, [335, 'Total'], [488, 'R$ 10,00']],
+    [237, [42, '04/11'], [94, 'Pagamento da fatura de novembro/2026'], [509, 'R$ 587,51']], [319, [42, 'Cartão Visa [************5929]']], [400, [42, '16/10'], [94, 'LOJA'], [508, 'R$ 10,00']]])]);
+  assert.equal(r.pagoAnterior, 587.51); assert.equal(r.pagamentos[0].data, '2026-11-04');
+});
+
+test('pontos estimados da fatura: compras ÷ dólar × pontos por dólar; encargos e anuidade fora; compara com o creditado', () => {
+  const c = { id: 'u', nome: 'Unique', dia_fechamento: 24, dia_vencimento: 1, pts_por_dolar: 2.2 };
+  const db = { cartoes: [c], config: [{ id: 'cotacoes', valor: JSON.stringify({ USD: { valor: 5.5 } }) }],
+    faturas: [{ id: 'u|2026-12', cartao_id: 'u', mes: '2026-12', pontos_creditados: 1000 }],
+    compras: [
+      { id: 'a', cartao_id: 'u', data: '2026-11-11', descricao: 'LOJA', valor: 2750, parcelas: 1, fatura_mes: '2026-12', tipo: 'compra' },
+      { id: 'b', cartao_id: 'u', data: '2026-11-12', descricao: 'ESTORNO', valor: -110, parcelas: 1, fatura_mes: '2026-12', tipo: 'credito' },
+      { id: 'c', cartao_id: 'u', data: '2026-11-24', descricao: 'ANUIDADE', valor: 55, parcelas: 1, fatura_mes: '2026-12', tipo: 'anuidade' },
+      { id: 'd', cartao_id: 'u', data: '2026-11-24', descricao: 'IOF', valor: 2.7, parcelas: 1, fatura_mes: '2026-12', tipo: 'encargo' }] };
+  const p = E.pontosFatura(db, 'u', '2026-12', '2026-12-26');
+  assert.equal(p.base, 2640); assert.equal(p.estimados, 1056); assert.equal(p.creditados, 1000); assert.equal(p.diferenca, -56);
+  c.cotacao_pontos = 6.2669;   // cotação do banco para os pontos
+  assert.equal(E.pontosFatura(db, 'u', '2026-12', '2026-12-26').estimados, Math.floor(2640 / 6.2669 * 2.2));
+  assert.equal(E.pontosFatura({ cartoes: [{ id: 'x' }], compras: [] }, 'x', '2026-12').estimados, null);
 });

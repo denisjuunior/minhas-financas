@@ -440,10 +440,17 @@
     return v > f ? fecha : mesAdd(fecha, 1);
   }
   /** Datas de fechamento e vencimento da fatura do mês (mês do vencimento). */
-  function datasFatura(cartao, mes) {
+  function datasFatura(cartao, mes, db) {
     var f = diaOk(cartao && cartao.dia_fechamento, 1), v = diaOk(cartao && cartao.dia_vencimento, 10);
-    var mesFecha = v > f ? mes : mesAdd(mes, -1);
-    return { fechamento: dataNoMes(mesFecha, f), vencimento: dataNoMes(mes, v) };
+    var mesFecha = v > f ? mes : mesAdd(mes, -1), d = { fechamento: dataNoMes(mesFecha, f), vencimento: dataNoMes(mes, v) };
+    // Leva 4.1: a data real da fatura (lida do PDF importado) vale mais que a calculada — ex.: mudou o dia de vencimento
+    var pg = db && cartao ? pagamentoFatura(db, cartao.id, mes) : null;
+    if (pg && valida(pg.vencimento)) {
+      var gap = Math.round((new Date(d.vencimento + 'T12:00:00') - new Date(d.fechamento + 'T12:00:00')) / 864e5), fe = new Date(pg.vencimento + 'T12:00:00');
+      fe.setDate(fe.getDate() - gap);
+      d = { fechamento: valida(pg.fechamento) ? pg.fechamento : fe.getFullYear() + '-' + pad(fe.getMonth() + 1) + '-' + pad(fe.getDate()), vencimento: pg.vencimento, real: true };
+    }
+    return d;
   }
   /** Divide em parcelas; os centavos que sobram ficam na 1ª. */
   function parcelas(valor, n) {
@@ -478,7 +485,7 @@
     var itens = itensCartao(db, cartaoId).filter(function (i) { return i.fatura === mes; })
       .sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : String(a.descricao).localeCompare(String(b.descricao)); });
     var total = r2(itens.reduce(function (s, i) { return s + i.valor; }, 0));
-    var d = datasFatura(c, mes), pg = pagamentoFatura(db, cartaoId, mes);
+    var d = datasFatura(c, mes, db), pg = pagamentoFatura(db, cartaoId, mes);
     hoje = hoje || hojeISO();
     var status = pg && bool(pg.paga) ? 'paga' : hoje >= d.vencimento ? 'vencida' : hoje >= d.fechamento ? 'fechada' : 'aberta';
     return { cartao: c, mes: mes, itens: itens, total: total, fechamento: d.fechamento, vencimento: d.vencimento, status: status, pagamento: pg,
@@ -514,7 +521,7 @@
     var c = (db.cartoes || []).find(function (x) { return x.id === cartaoId; }) || {};
     var aberta = faturaDaData(c, hoje), usado = 0, futuras = 0, porFatura = {};
     itensCartao(db, cartaoId).forEach(function (i) {
-      if (datasFatura(c, i.fatura).vencimento <= hoje) return;          // vencida: já paga
+      if (datasFatura(c, i.fatura, db).vencimento <= hoje) return;          // vencida: já paga
       porFatura[i.fatura] = (porFatura[i.fatura] || 0) + i.valor;
     });
     Object.keys(porFatura).forEach(function (m) {
@@ -677,11 +684,12 @@
     ['combustivel', 'Combustível', '#4F5D75'], ['saude', 'Saúde', '#2E8B7A'], ['farmacia', 'Farmácia', '#3A9E8F'], ['casa', 'Casa', '#8A6D3B'], ['contas', 'Contas e serviços', '#6B6B9E'],
     ['assinaturas', 'Assinaturas', '#7A5C99'], ['educacao', 'Educação', '#2F7EA8'], ['lazer', 'Lazer', '#C2577E'], ['viagem', 'Viagem', '#1F8A9E'], ['vestuario', 'Vestuário', '#A0522D'],
     ['presentes', 'Presentes', '#C76B98'], ['pets', 'Pets', '#8B7D3A'], ['trabalho', 'Trabalho/escritório', '#556B2F'], ['beleza', 'Beleza e cuidados', '#B0609A'],
-    ['maquininha', 'Empréstimo de maquininha', '#9E4F3A'], ['tarifas', 'Tarifas e juros', '#9E3A3A'], ['outros', 'Outros', '#7D7D7D']
+    ['apostas', 'Apostas e loterias', '#6E5A2E'], ['maquininha', 'Empréstimo de maquininha', '#9E4F3A'], ['tarifas', 'Tarifas e juros', '#9E3A3A'], ['outros', 'Outros', '#7D7D7D']
   ].map(function (x, i) { return { id: 'cat-' + x[0], nome: x[1], cor: x[2], ordem: i + 1 }; });
   /* Palavras que já dão uma boa primeira sugestão (depois o app aprende com as correções). */
   var DICAS_CATEGORIA = [
     [/\b(MP ?\*? ?ELITE|MP ?\*? ?MADAME)\b/, 'maquininha'],
+    [/LOTERI|APOSTA|\bBET|MEGA ?SENA|LOTOFACIL|QUINA\b/, 'apostas'],
     [/AUTO ?POSTO|POSTO |COMBUST|SHELL|IPIRANGA|PETROBRAS|\bBR MANIA/, 'combustivel'],
     [/PAO DE ACUCAR|SUPERMERC|MERCADO(?!LIVRE| ?PAGO)|ATACAD|ASSAI|CARREFOUR|DIA BRASIL|SAVEGNAGO|TAUSTE|MUFFATO|HORTIFRUTI|SACOLAO/, 'mercado'],
     [/IFOOD|IFD |RESTAUR|LANCHON|OUTBACK|GRILL|ESFIHA|PIZZ|BURGER|BAR\b|ESPETO|SORVET|GELAT|CHIQUINHO|PADARIA|PAES|CONFEIT|BACIO|CAFE|BEER|CHOPP|FRANGO/, 'restaurante'],
@@ -735,7 +743,7 @@
       var total = r2(num(it.valor) * rest), pct = e.pessoa_id ? (e.pessoa_pct == null || e.pessoa_pct === '' ? 100 : num(e.pessoa_pct)) : 0;
       novas.push({ id: idNovo ? idNovo() : 'imp-' + i, data: it.data, descricao: it.descricao, valor: total, parcelas: rest, cartao_id: cartaoId, origem: 'importacao',
         fatura_mes: leitura.mes, parcela_ini: rest > 1 || de > 1 ? n : 1, parcela_total: rest > 1 || de > 1 ? de : 1, tipo: it.tipo || 'compra',
-        categoria_id: e.categoria_id || '', pessoa_id: e.pessoa_id || '', pessoa_valor: pct ? r2(total * pct / 100) : '', chave: ch, final: it.final || '',
+        categoria_id: e.categoria_id || '', pessoa_id: e.pessoa_id || '', pessoa_valor: pct ? r2(total * pct / 100) : '', chave: ch, final: it.final || '', obs: String(e.obs || '').trim(),
         moeda: it.moeda || '', valor_moeda: it.valor_moeda ? r2(it.valor_moeda * rest) : '', cotacao: it.cotacao || '' });
     });
     return { novas: novas, repetidas: repetidas };
@@ -750,7 +758,7 @@
         var k = i.compra; if (!k || !k.pessoa_id || !ps[k.pessoa_id]) return;
         var partes = parcelas(num(k.pessoa_valor), k.parcelas), v = partes[i.n - (num(k.parcela_ini) || 1)] || 0;
         if (!v) return;
-        var venc = datasFatura(c, i.fatura).vencimento, item = { compra: k, cartao: c, n: i.n, total: i.total, fatura: i.fatura, vencimento: venc, valor: v, vencido: venc <= hoje };
+        var venc = datasFatura(c, i.fatura, db).vencimento, item = { compra: k, cartao: c, n: i.n, total: i.total, fatura: i.fatura, vencimento: venc, valor: v, vencido: venc <= hoje };
         ps[k.pessoa_id].itens.push(item);
         if (item.vencido) ps[k.pessoa_id].vencido += v; else ps[k.pessoa_id].aVencer += v;
       });
@@ -769,6 +777,42 @@
       p.saldo = r2(p.vencido - p.recebido); p.total = r2(p.vencido + p.aVencer - p.recebido);
       return p;
     }).sort(function (a, b) { return String(a.pessoa.nome).localeCompare(String(b.pessoa.nome), 'pt-BR'); });
+  }
+  /** Leva 4.1: pontos/milhas estimados de uma fatura = compras do mês (sem encargos, anuidade e saldo anterior; estornos descontam)
+      ÷ cotação do dólar × pontos por dólar do cartão. Para conferir com o que o programa creditou. */
+  function pontosFatura(db, cartaoId, mes, hoje) {
+    var c = (db.cartoes || []).find(function (x) { return x.id === cartaoId; }) || {}, pts = num(c.pts_por_dolar);
+    var f = fatura(db, cartaoId, mes, hoje), base = 0;
+    f.itens.forEach(function (i) { var t = i.compra && i.compra.tipo; if (i.tipo === 'compra' && t !== 'encargo' && t !== 'anuidade' && t !== 'saldo') base += i.valor; });
+    base = r2(Math.max(0, base));
+    var usd = num(c.cotacao_pontos) || cotacao(db, 'USD'), pg = pagamentoFatura(db, cartaoId, mes);
+    var est = pts > 0 && usd > 0 ? Math.floor(base / usd * pts) : null, cred = pg && pg.pontos_creditados !== '' && pg.pontos_creditados != null ? num(pg.pontos_creditados) : null;
+    return { base: base, cotacao: usd || null, pts: pts, estimados: est, creditados: cred, diferenca: est != null && cred != null ? cred - est : null };
+  }
+  /** Leva 4.1: cobrança do mês para uma pessoa — o que vence no mês (fatura que vence nele), o resíduo dos meses
+      anteriores ainda não pago (positivo = ela deve; negativo = pagou a mais) e o que ela pagou no mês. */
+  function cobrancaMes(db, pessoaId, mes, hoje) {
+    var d = devedores(db, hoje).find(function (x) { return x.pessoa.id === pessoaId; });
+    if (!d) return null;
+    var ini = mes + '-01', anterior = 0, doMes = [], emprestimos = [], recebidos = [], futuro = 0, totalMes = 0, recebidoMes = 0;
+    d.itens.forEach(function (i) {
+      if (i.fatura < mes) anterior += i.valor;
+      else if (i.fatura === mes) { doMes.push(i); totalMes += i.valor; }
+      else futuro += i.valor;
+    });
+    d.lancamentos.forEach(function (l) {
+      var m = String(l.data).slice(0, 7), v = num(l.valor);
+      if (l.tipo === 'emprestei') { if (m < mes) anterior += v; else if (m === mes) { emprestimos.push(l); totalMes += v; } else futuro += v; }
+      else { if (String(l.data) < ini) anterior -= v; else if (m === mes) { recebidos.push(l); recebidoMes += v; } }
+    });
+    var porCartao = {}, ordem = [];
+    doMes.forEach(function (i) { var k = i.cartao.id; if (!porCartao[k]) { porCartao[k] = { cartao: i.cartao, vencimento: i.vencimento, itens: [], total: 0 }; ordem.push(k); } porCartao[k].itens.push(i); porCartao[k].total += i.valor; });
+    var grupos = ordem.map(function (k) { var g = porCartao[k]; g.total = r2(g.total); g.itens.sort(function (a, b) { return String(a.compra.data) < String(b.compra.data) ? -1 : String(a.compra.data) > String(b.compra.data) ? 1 : String(a.compra.descricao).localeCompare(String(b.compra.descricao)); }); return g; })
+      .sort(function (a, b) { return a.vencimento < b.vencimento ? -1 : a.vencimento > b.vencimento ? 1 : String(a.cartao.nome).localeCompare(String(b.cartao.nome), 'pt-BR'); });
+    anterior = r2(anterior); totalMes = r2(totalMes); recebidoMes = r2(recebidoMes);
+    var meses = {}; d.itens.forEach(function (i) { meses[i.fatura] = 1; }); d.lancamentos.forEach(function (l) { meses[String(l.data).slice(0, 7)] = 1; });
+    return { pessoa: d.pessoa, mes: mes, anterior: anterior, grupos: grupos, emprestimos: emprestimos, recebidos: recebidos, totalMes: totalMes, recebidoMes: recebidoMes,
+      aPagar: r2(anterior + totalMes - recebidoMes), futuro: r2(futuro), meses: Object.keys(meses).sort() };
   }
   /** Gasto por categoria numa fatura/mês (sem as partes de outras pessoas). */
   function gastosPorCategoria(db, mes) {
@@ -807,7 +851,7 @@
     taxaImplicita: taxaImplicita, parcelaPrice: parcelaPrice, situacaoEmprestimo: situacaoEmprestimo, TIPOS_EMP: TIPOS_EMP,
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
     CATEGORIAS_PADRAO: CATEGORIAS_PADRAO, chaveLoja: chaveLoja, categorias: categorias, sugerir: sugerir, chaveCompra: chaveCompra, compraDaImportacao: compraDaImportacao,
-    devedores: devedores, gastosPorCategoria: gastosPorCategoria,
+    devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
     TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, cmpVersao: cmpVersao
   };
 });

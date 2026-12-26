@@ -105,7 +105,7 @@
     for (i = 0; i < ls.length && total == null; i++) if (b.total.test(ls[i].texto)) {
       for (var k = 0; k <= 2 && total == null && i + k < ls.length; k++) total = valorTexto(k ? ls[i + k].texto : ls[i].texto.replace(b.total, ''));
     }
-    var itens = [], final = '', finais = [], ult = null, uc = null, parou = false, saldoAnt = 0, pagos = 0;
+    var itens = [], pagamentos = [], final = '', finais = [], ult = null, uc = null, parou = false, saldoAnt = 0, pagos = 0;
     function novo(o) { o.final = o.final || final; itens.push(o); ult = o; if (o.tipo === 'compra') uc = o; return o; }
     ls.forEach(function (l) {
       if (parou) return;
@@ -135,7 +135,10 @@
         }
         if (!moe) return;
         var txt = desc.join(' ').replace(/\s+/g, ' ').trim();
-        if (IGNORA.test(txt)) { ult = null; return; }
+        if (IGNORA.test(txt)) {   // pagamento da fatura anterior: não é lançamento, mas serve para marcar a anterior como paga
+          if (/PAG|PGTO|OBRIGADO/i.test(txt) && !/ANTERIOR/i.test(txt) && moe.v) pagamentos.push({ ddmm: md[1], valor: moe.v });
+          ult = null; return;
+        }
         txt = txt.replace(/^\d\s+(?=[A-Z])/, '');
         var pc = parcelaDe(txt), v = moe.v;
         credito = credito || moe.neg || /^(Reembolso|Estorno|REVERSAO|REVERSÃO|Devolu|CASHBACK|AJUSTE CRED)/i.test(pc.desc);
@@ -165,14 +168,17 @@
     // datas, cotação e soma
     itens.forEach(function (it) {
       if (!it.final) it.final = finais[0] || '';
+      it.descricao = String(it.descricao || '').replace(/\s+/g, ' ').trim().toLocaleUpperCase('pt-BR');   // tudo em caixa alta, igual em todos os bancos
       it.data = it.ddmm ? anoDe(it.ddmm, venc, it.n) : venc;
       if (it.moeda && it.valor_moeda) it.cotacao = r2(Math.abs(it.valor) / it.valor_moeda * 10000) / 10000;
       delete it.ddmm;
     });
     itens.forEach(function (it) { if (it.ref) { it.data = it.ref.data; it.ref = true; } });
+    pagamentos.forEach(function (p) { p.data = anoDe(p.ddmm, venc, 1); delete p.ddmm; });
     var soma = r2(itens.reduce(function (s, it) { return s + it.valor; }, 0));
     return { banco: b.id, bancoNome: b.nome, vencimento: venc, mes: venc.slice(0, 7), total: total, soma: soma,
-      confere: total != null && Math.abs(soma - total) < 0.015, diferenca: total == null ? null : r2(total - soma), finais: finais, itens: itens };
+      confere: total != null && Math.abs(soma - total) < 0.015, diferenca: total == null ? null : r2(total - soma), finais: finais, itens: itens,
+      pagamentos: pagamentos, pagoAnterior: r2(pagamentos.reduce(function (s, p) { return s + p.valor; }, 0)) };
   }
 
   /** Chave para não importar duas vezes a mesma linha. */
