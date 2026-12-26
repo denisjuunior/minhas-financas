@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.5.0';
+var VERSAO_API = '1.6.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -29,7 +29,7 @@ var TABELAS = {
   // Leva 2 — cartões com as MESMAS colunas do Minhas Milhas (para integrar) + limite e dias da fatura no fim
   cartoes:           ['id', 'nome', 'banco', 'final', 'membro_id', 'adicionais', 'programa_id', 'pts_por_dolar', 'cobranded', 'cobrand_programa_id', 'anuidade', 'cor', 'obs', 'atualizado_em', 'excluido', 'foto', 'vip_programa', 'vip_acessos', 'vip_renova', 'vip_extras', 'vip_salas', 'link', 'anuidade_tipo', 'anuidade_desc', 'anuidade_cond', 'anuidade_ate', 'anuidade_inicio', 'cancelado_em', 'anuidade_mensal', 'anuidade_faixas', 'gastos',
                       'limite_total', 'dia_fechamento', 'dia_vencimento',
-                      'bloqueado', 'recebido_em', 'validade_mes', 'status_em'],   // Leva 3.3: situação do cartão, igual nos dois apps
+                      'bloqueado', 'recebido_em', 'validade_mes', 'status_em', 'funcao'],   // Leva 3.3 (+ funcao na 3.4): situação do cartão, igual nos dois apps
   compras:           ['id', 'data', 'descricao', 'valor', 'parcelas', 'cartao_id', 'origem', 'obs', 'atualizado_em', 'excluido'],
   faturas:           ['id', 'cartao_id', 'mes', 'paga', 'pago_valor', 'pago_em', 'obs', 'atualizado_em', 'excluido'],
   // Leva 3.2 — contas correntes com cheque especial
@@ -46,7 +46,8 @@ var CAMPOS_DATA = { recebido_em: 1, vigencia: 1, inicio: 1, fim: 1, data: 1, pri
 var TIPOS_VALIDOS = {
   tabelas_fiscais: { tipo: { irpf: 1, irpf_redutor: 1, prev_rpps: 1, prev_inss: 1, salarial: 1 } },
   rubricas: { tipo: { provento: 1, desconto: 1 }, forma: { fixo: 1, pct: 1, tabela: 1, quinquenio: 1, hora_extra: 1 } },
-  emprestimos: { tipo: { consignado: 1, maquininha: 1, pessoal: 1, rotativo: 1, parc_fatura: 1, outro: 1 } }
+  emprestimos: { tipo: { consignado: 1, maquininha: 1, pessoal: 1, rotativo: 1, parc_fatura: 1, outro: 1 } },
+  cartoes: { funcao: { credito: 1, debito: 1, multiplo: 1 } }
 };
 var LIMITE_CELULA_ = 48000;   // o Sheets aceita no máximo 50.000 caracteres por célula
 
@@ -255,10 +256,10 @@ function push_(ops) {
 /* O Finanças é a fonte do cadastro básico do cartão (nome, banco, final, cor, cancelado) e do gasto mensal.
    O Milhas continua dono dos campos dele (programa, pontos, anuidade, sala VIP). A conversa é servidor → servidor,
    com uma senha própria (MILHAS_TOKEN aqui = FIN_TOKEN lá). Nada disso passa pelo celular. */
-var CAMPOS_MILHAS_ = ['id', 'nome', 'banco', 'final', 'cor', 'cancelado_em', 'bloqueado', 'recebido_em', 'validade_mes', 'status_em'];
+var CAMPOS_MILHAS_ = ['id', 'nome', 'banco', 'final', 'cor', 'cancelado_em', 'bloqueado', 'recebido_em', 'validade_mes', 'status_em', 'funcao'];
 /* Leva 3.3: a situação do cartão (bloqueado, recebido em, validade) vai e volta entre os dois apps.
    Cada lado marca status_em quando muda; vale a mais nova. Aqui aplicamos o que veio do Milhas e for mais novo. */
-var SITUACAO_ = ['bloqueado', 'recebido_em', 'validade_mes'];
+var SITUACAO_ = ['bloqueado', 'recebido_em', 'validade_mes', 'funcao'];
 function aplicarSituacaoMilhas_(lista) {
   var d = pull_('').dados, porId = {}, agora = agoraISO_(), ops = [];
   d.cartoes.forEach(function (c) { porId[c.id] = c; });
@@ -271,6 +272,7 @@ function aplicarSituacaoMilhas_(lista) {
     r.bloqueado = b;
     r.recebido_em = b && /^\d{4}-\d{2}-\d{2}$/.test(String(m.recebido_em || '')) ? String(m.recebido_em) : '';
     r.validade_mes = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m.validade_mes || '')) ? String(m.validade_mes) : '';
+    r.funcao = /^(credito|debito|multiplo)$/.test(String(m.funcao || '')) ? String(m.funcao) : '';   // Leva 3.4
     r.status_em = veio; r.atualizado_em = agora;
     ops.push({ tabela: 'cartoes', registro: r });
   });

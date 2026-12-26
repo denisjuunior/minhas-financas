@@ -380,6 +380,7 @@
   // ------------------------------------------------------------ CARTÕES (Leva 2)
   var STATUS_FAT = { aberta: 'aberta', fechada: 'fechada', paga: 'paga', vencida: 'vencida' };
   var BADGE_FAT = { aberta: '', fechada: 'ambar', paga: 'verde', vencida: '' };
+  function cartoesCredito() { return E.cartoesAtivos(S.db).filter(function (c) { return c.funcao !== 'debito'; }); }   // Leva 3.4: débito não tem fatura
   function validadeTxt(ym) { return /^\d{4}-\d{2}$/.test(String(ym || '')) ? ym.slice(5, 7) + '/' + ym.slice(2, 4) : ''; }
   function validadeMes(t) {
     var m = /^\s*(\d{1,2})\s*\/?\s*(\d{2}|\d{4})\s*$/.exec(String(t || '')); if (!m) return '';
@@ -408,9 +409,11 @@
     html += '<div class="secao c-azul"><span class="lbl">Cartões</span></div>';
     var usado = 0, total = 0, abertas = 0;
     var blocos = cs.map(function (c) {
+      var info = '<span class="meio"><b>' + esc(c.nome) + situacaoCartao(c, hj) + '</b><small>' + esc([c.banco, { debito: 'débito', multiplo: 'múltiplo' }[c.funcao] || '', c.final ? 'final ' + c.final : '', validadeTxt(c.validade_mes) ? 'val. ' + validadeTxt(c.validade_mes) : '', (c.bloqueado === true || c.bloqueado === 'true') ? 'aguardando desbloqueio' + (c.recebido_em ? ' desde ' + E.dataBR(c.recebido_em).slice(0, 5) : '') : ''].filter(Boolean).join(' · ')) + '</small></span>';
+      if (c.funcao === 'debito') return '<button class="cc" data-a="editCartao" data-id="' + esc(c.id) + '"><span class="cab">' + corCartao(c) + info + '</span><span class="lim"><span>Cartão de débito: sai direto da conta, sem fatura</span></span></button>';   // Leva 3.4
       var l = E.limiteCartao(S.db, c.id, hj), f = E.fatura(S.db, c.id, l.aberta, hj);
       usado += l.usado; total += l.total; abertas += f.total;
-      return '<button class="cc" data-a="verCartao" data-id="' + esc(c.id) + '"><span class="cab">' + corCartao(c) + '<span class="meio"><b>' + esc(c.nome) + situacaoCartao(c, hj) + '</b><small>' + esc([c.banco, c.final ? 'final ' + c.final : '', validadeTxt(c.validade_mes) ? 'val. ' + validadeTxt(c.validade_mes) : '', (c.bloqueado === true || c.bloqueado === 'true') ? 'aguardando desbloqueio' + (c.recebido_em ? ' desde ' + E.dataBR(c.recebido_em).slice(0, 5) : '') : ''].filter(Boolean).join(' · ')) + '</small></span></span>' +
+      return '<button class="cc" data-a="verCartao" data-id="' + esc(c.id) + '"><span class="cab">' + corCartao(c) + info + '</span>' +
         '<span class="fat"><span class="lbl">Fatura ' + E.mesBR(f.mes) + ' · vence ' + E.dataBR(f.vencimento).slice(0, 5) + '</span><span class="v num">' + brl(f.total) + '</span></span>' +
         (l.total ? '<span class="barra"><i class="' + (l.disponivel < 0 ? 'estouro' : '') + '" style="width:' + l.pct + '%"></i></span><span class="lim"><span>Disponível <b class="num" style="color:var(--tinta);font-weight:500">' + brl(l.disponivel) + '</b> de ' + brl(l.total) + '</span><span>parcelas futuras ' + brl(l.futuras) + '</span></span>'
           : '<span class="lim"><span>Informe o limite para controlar o disponível</span></span>') + '</button>';
@@ -497,7 +500,7 @@
 
   // compra no cartão
   function folhaCompra() {
-    var f = st.f, cs = E.cartoesAtivos(S.db), h = cabFolha(f.id ? 'Editar compra' : 'Compra no cartão');
+    var f = st.f, cs = cartoesCredito(), h = cabFolha(f.id ? 'Editar compra' : 'Compra no cartão');
     h += '<input class="din grande" id="f_valor_txt" data-f="valor_txt" data-din="1" inputmode="numeric" autocomplete="off" placeholder="0,00" value="' + esc(f.valor_txt || '') + '" style="height:58px;font-size:30px;font-weight:500;border:none;border-bottom:1px solid var(--tinta);outline:none;padding:0;width:100%">';
     h += campo('Descrição', inTxt('descricao', 'Ex.: Mercado, Farmácia'));
     h += '<div class="chips" id="chipsCartao">' + cs.map(function (c) { return '<button type="button" class="chip ' + (f.cartao_id === c.id ? 'on' : '') + '" data-a="set" data-f="cartao_id" data-v="' + esc(c.id) + '">' + esc(c.nome) + (c.final ? ' ' + esc(c.final) : '') + '</button>'; }).join('') + '</div>';
@@ -522,8 +525,12 @@
     var f = st.f, h = cabFolha(f.id ? 'Editar cartão' : 'Novo cartão');
     h += campo('Nome', inTxt('nome', 'Ex.: Nubank, C6 Carbon'));
     h += '<div class="lado">' + campo('Banco', inTxt('banco', '')) + campo('Final', inTxt('final', '1234', 'inputmode="numeric" maxlength="4"')) + '</div>';
-    h += campo('Limite total', inDin('limite_txt'));
-    h += '<div class="lado">' + campo('Dia do fechamento', inTxt('dia_fechamento', 'Ex.: 3', 'inputmode="numeric"')) + campo('Dia do vencimento', inTxt('dia_vencimento', 'Ex.: 10', 'inputmode="numeric"')) + '</div>';
+    var fn = f.funcao || (f.id ? '' : 'credito');   // Leva 3.4: crédito, débito ou múltiplo
+    h += campo('Função', seg('funcao', fn, [['credito', 'Crédito'], ['debito', 'Débito'], ['multiplo', 'Múltiplo']]));
+    if (fn !== 'debito') {
+      h += campo('Limite total', inDin('limite_txt'));
+      h += '<div class="lado">' + campo('Dia do fechamento', inTxt('dia_fechamento', 'Ex.: 3', 'inputmode="numeric"')) + campo('Dia do vencimento', inTxt('dia_vencimento', 'Ex.: 10', 'inputmode="numeric"')) + '</div>';
+    }
     h += campo('Cor', '<div class="cores">' + CORES.map(function (c) { return '<button type="button" class="cor ' + ((f.cor || CORES[0]) === c ? 'on' : '') + '" style="background:' + c + '" data-a="set" data-f="cor" data-v="' + c + '" aria-label="Cor ' + c + '"></button>'; }).join('') + '</div>');
     h += campo('Validade', inTxt('_validade', 'MM/AA', 'inputmode="numeric" maxlength="5" autocomplete="cc-exp"'));
     h += sw('bloqueado', !!f.bloqueado, 'Cartão bloqueado (novo, aguardando desbloqueio)');
@@ -667,7 +674,7 @@
     h += '<div class="lado">' + campo('Valor recebido', inDin('valor_txt')) + campo('Nº de parcelas', inTxt('parcelas', 'Ex.: 48', 'inputmode="numeric"')) + '</div>';
     h += '<div class="lado">' + campo('Valor da parcela', inDin('parcela_txt')) + campo('1ª parcela', inData('primeira')) + '</div>';
     h += '<div class="lado">' + campo('Taxa % a.m. (opcional)', inTxt('taxa_txt', 'calcula sozinho', 'inputmode="decimal"')) + campo('CET % a.m. (opcional)', inTxt('cet_txt', '', 'inputmode="decimal"')) + '</div>';
-    var cs = E.cartoesAtivos(S.db);
+    var cs = cartoesCredito();
     if (f.tipo !== 'consignado' && cs.length) h += campo('Pago na fatura do cartão', '<div class="chips"><button type="button" class="chip ' + (!f.cartao_id ? 'on' : '') + '" data-a="set" data-f="cartao_id" data-v="">Não</button>' +
       cs.map(function (c) { return '<button type="button" class="chip ' + (f.cartao_id === c.id ? 'on' : '') + '" data-a="set" data-f="cartao_id" data-v="' + esc(c.id) + '">' + esc(c.nome) + '</button>'; }).join('') + '</div>');
     if (!f.cartao_id) h += sw('em_folha', f.em_folha, 'Descontado em folha');
@@ -820,12 +827,15 @@
       var vm = validadeMes(f._validade);
       if (String(f._validade || '').trim() && !vm) { toast('Validade inválida: use MM/AA (ex.: 08/31)'); return; }
       r.bloqueado = !!f.bloqueado; r.recebido_em = r.bloqueado ? (f.recebido_em || '') : ''; r.validade_mes = vm;
-      if (!atual ? (r.bloqueado || vm) : (!!(atual.bloqueado === true || atual.bloqueado === 'true') !== r.bloqueado || String(atual.recebido_em || '') !== r.recebido_em || String(atual.validade_mes || '') !== vm)) r.status_em = new Date().toISOString();
+      r.funcao = /^(credito|debito|multiplo)$/.test(String(f.funcao || '')) ? f.funcao : (atual ? '' : 'credito');
+      var so_debito = r.funcao === 'debito';
+      if (so_debito) { r.limite_total = ''; r.dia_fechamento = ''; r.dia_vencimento = ''; }
+      if (!atual ? (r.bloqueado || vm || r.funcao) : (!!(atual.bloqueado === true || atual.bloqueado === 'true') !== r.bloqueado || String(atual.recebido_em || '') !== r.recebido_em || String(atual.validade_mes || '') !== vm || String(atual.funcao || '') !== r.funcao)) r.status_em = new Date().toISOString();
       else if (!atual) r.status_em = '';
-      salvarOuAvisar('cartoes', r, [[!r.nome, 'Informe o nome'], [!(df >= 1 && df <= 31), 'Dia do fechamento de 1 a 31'], [!(dv >= 1 && dv <= 31), 'Dia do vencimento de 1 a 31']], 'Cartão salvo');
+      salvarOuAvisar('cartoes', r, [[!r.nome, 'Informe o nome'], [!so_debito && !(df >= 1 && df <= 31), 'Dia do fechamento de 1 a 31'], [!so_debito && !(dv >= 1 && dv <= 31), 'Dia do vencimento de 1 a 31']], 'Cartão salvo');
     },
     novaCompra: function (d) {
-      var cs = E.cartoesAtivos(S.db);
+      var cs = cartoesCredito();
       if (!cs.length) { st.folha = null; toast('Cadastre um cartão primeiro'); ir('cartoes'); return; }
       var ultimo = st.ultimoCartao && porId('cartoes', st.ultimoCartao) ? st.ultimoCartao : cs[0].id;
       abrirFolha('compra', { data: hoje(), parcelas: 1, cartao_id: (d && d.c) || (st.tela === 'cartao' ? st.param : ultimo) });

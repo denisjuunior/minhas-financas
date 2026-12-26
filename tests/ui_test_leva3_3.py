@@ -51,6 +51,18 @@ try:
         pg.fill('#f__validade', ''); pg.click('#f__validade'); pg.keyboard.type('0932'); salvar()
         c = pg.evaluate("MFStore.db.cartoes.filter(function(c){return c.nome==='XP Visa Infinite'})[0]")
         ok(c['bloqueado'] is False and c['validade_mes'] == '2032-09' and c['recebido_em'] == '', 'desbloqueado e validade nova')
+        # Leva 3.4: função — débito não pede limite nem dias e não aparece nas compras
+        pg.click('.nav [data-t="cartoes"]'); pg.click('[data-a="novoCartao"]'); pg.fill('#f_nome', 'Débito Itaú')
+        ok(pg.locator('.folha [data-a="set"][data-f="funcao"].on').inner_text() == 'Crédito', 'cartão novo começa como Crédito')
+        pg.click('.folha [data-a="set"][data-f="funcao"][data-v="debito"]'); pg.wait_for_timeout(100)
+        ok(pg.locator('#f_limite_txt').count() == 0 and pg.locator('#f_dia_fechamento').count() == 0, 'débito: sem limite e sem dias da fatura')
+        salvar()
+        d = pg.evaluate("MFStore.db.cartoes.filter(function(c){return c.nome==='Débito Itaú'})[0]")
+        ok(d and d['funcao'] == 'debito' and d['status_em'], 'cartão de débito salvo (%s)' % (d and d.get('funcao')))
+        ok('sem fatura' in pg.locator('#listaCartoes').inner_text(), 'lista: débito sem fatura')
+        pg.click('[data-a="novaCompra"]'); pg.wait_for_timeout(150)
+        ok('Débito Itaú' not in pg.locator('#chipsCartao').inner_text() and 'XP Visa Infinite' in pg.locator('#chipsCartao').inner_text(), 'compra no cartão não oferece o de débito')
+        pg.screenshot(path=f'{OUT}/03-debito.png', full_page=True)
         b.close()
 finally:
     srv.terminate()
