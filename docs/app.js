@@ -722,7 +722,7 @@
     S.salvar('regras', { id: r ? r.id : S.novoId('rg'), loja: loja, categoria_id: categoriaId, pessoa_id: r ? r.pessoa_id || '' : '' });
   }
 
-  function importarPdf(cartaoId, arq) {
+  function importarPdf(cartaoId, arq, compartilhado) {
     st.lendoPdf = true; render();
     arq.arrayBuffer().then(paginasPdf).then(function (pgs) {
       var l = MFImportar.ler(pgs);
@@ -733,8 +733,31 @@
       st.imp = { cartao_id: cid, leitura: l, esc: esc0, aberto: -1, filtro: 'todas', arquivo: arq.name };
       var rp = repetidasImp();
       Object.keys(rp).forEach(function (ix) { var k0 = rp[ix].compra, e0 = esc0[+ix]; e0.categoria_id = k0.categoria_id || ''; e0.pessoa_id = k0.pessoa_id || ''; e0.fantasia = k0.fantasia || e0.fantasia; e0.obs = k0.obs || ''; e0.sug = e0.categoria_id; });
+      st.imp.compartilhado = !!compartilhado && !alvo;   // não achou o cartão pelo final: pede para escolher
       st.param = cid; st.lendoPdf = false; ir('importar');
     }).catch(function (e) { st.lendoPdf = false; toast(e.message || 'Não consegui ler este PDF'); render(); });
+  }
+  /** Leva 4.5: PDF que veio pelo "Compartilhar" do celular (ex.: app do banco). Descobre o cartão pelo final; se não achar, você escolhe na tela de importação. */
+  function receberCompartilhado() {
+    var q = location.search;
+    if (!/compartilhado=/.test(q) || !window.caches) return;
+    try { history.replaceState({ tela: 'mes' }, '', location.pathname); } catch (e) {}
+    if (/compartilhado=(vazio|erro)/.test(q)) { toast('Não recebi o PDF. Tente compartilhar de novo.'); return; }
+    caches.open('mf-compartilhado').then(function (c) {
+      return c.match('./compartilhado.pdf').then(function (r) {
+        if (!r) { toast('Não encontrei o PDF compartilhado'); return; }
+        var nome = decodeURIComponent(r.headers.get('X-Nome') || 'fatura.pdf');
+        return r.blob().then(function (b) {
+          c.delete('./compartilhado.pdf');
+          var cs = cartoesCredito();
+          if (!cs.length) { toast('Cadastre o cartão antes de importar a fatura'); st.abaBancos = 'cartoes'; ir('cartoes'); return; }
+          var arq = typeof File === 'function' ? new File([b], nome, { type: 'application/pdf' }) : b;
+          if (!arq.arrayBuffer) arq.arrayBuffer = function () { return new Response(b).arrayBuffer(); };
+          toast('Lendo ' + nome + '…');
+          importarPdf(cs[0].id, arq, true);
+        });
+      });
+    }).catch(function () { toast('Não consegui abrir o PDF compartilhado'); });
   }
   function repetidasImp() {
     var im = st.imp, r = E.compraDaImportacao(S.db, im.cartao_id, im.leitura, im.esc.map(function () { return {}; })), m = {};
@@ -751,6 +774,7 @@
     if (l.pagoAnterior > 0) html += '<div class="aviso" id="pagoAnterior"><span>Pagamento da fatura anterior: <b>' + brl(l.pagoAnterior) + '</b>' + (E.fatura(S.db, im.cartao_id, E.mesAdd(l.mes, -1), hoje()).total > 0 ? ' — a fatura de ' + E.mesBR(E.mesAdd(l.mes, -1)) + ' fica marcada como paga.' : ' (fica de fora: não é lançamento).') + '</span></div>';
     html += l.confere ? '<div class="aviso verde" id="confere"><span>Confere com o total da fatura.</span></div>'
       : '<div class="aviso vermelho" id="confere"><span>Diferença de <b>' + brl(l.diferenca) + '</b> entre a soma das linhas e o total. Confira antes de importar.</span></div>';
+    if (im.compartilhado) html += '<div class="aviso ambar" id="escolhaCartao"><span>Não reconheci o cartão pelo final' + (l.finais.length ? ' (' + esc(l.finais.join(', ')) + ')' : '') + '. Escolha abaixo de qual cartão é esta fatura.</span></div>';
     html += campo('Cartão', '<div class="chips" id="impCartao">' + cartoesCredito().map(function (k) { return '<button type="button" class="chip ' + (k.id === im.cartao_id ? 'on' : '') + '" data-a="impCartao" data-v="' + esc(k.id) + '">' + esc(k.nome) + (k.final ? ' ' + esc(k.final) : '') + '</button>'; }).join('') + '</div>');
     var n = { todas: 0, semcat: 0, pessoa: 0, ignoradas: 0 };
     l.itens.forEach(function (it, i) { var e = im.esc[i]; n.todas++; if (e.ignorar) n.ignoradas++; else { if (!e.categoria_id) n.semcat++; if (e.pessoa_id) n.pessoa++; } });
@@ -1462,7 +1486,7 @@
     ir: function (d) { ir(d.t); },
     // Leva 4 — importar fatura
     impVoltar: function () { var c = st.imp && st.imp.cartao_id; st.imp = null; st.param = c; ir(c ? 'cartao' : 'cartoes'); },
-    impCartao: function (d) { st.imp.cartao_id = d.v; render(); },
+    impCartao: function (d) { st.imp.cartao_id = d.v; st.imp.compartilhado = false; render(); },
     impFiltro: function (d) { st.imp.filtro = d.v; st.imp.aberto = -1; render(); },
     impAbre: function (d) { var i = +d.i; st.imp.aberto = st.imp.aberto === i ? -1 : i; st.imp.novaPessoa = -1; render(); },
     impModo: function (d) { var e = st.imp.esc[+d.i]; e.pessoa_modo = d.v; if (d.v === 'valor') e.pessoa_valor_txt = E.num(e.pessoa_pct) < 100 ? brl(Math.abs(st.imp.leitura.itens[+d.i].valor) * e.pessoa_pct / 100) : ''; render(); },
@@ -1918,6 +1942,7 @@
     render();
     if (S.meta.modo !== 'local' && S.configurado()) { if (S.auth.token()) S.sync().then(function () { setTimeout(autoCotacoes, 500); setTimeout(migrarAnuidades, 800); }); else S.auth.pedir(); }
     else setTimeout(migrarAnuidades, 800);
+    setTimeout(receberCompartilhado, 600);
   });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
 })();

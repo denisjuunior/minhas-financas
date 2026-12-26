@@ -67,6 +67,14 @@ try:
         pg.click('[data-a="voltarBusca"]')
         ok('a pagar' in pg.locator('#listaCartoes').inner_text().lower() and 'venceu' in pg.locator('#listaCartoes').inner_text(), 'cartões agrupados: a pagar, com status da fatura')
         pg.screenshot(path=f'{OUT}/03-cartoes.png', full_page=True)
+        # PDF compartilhado do app do banco: o service worker guarda no cache e abre com ?compartilhado=1
+        pdfb = open(PDF, 'rb').read()
+        pg.evaluate("(b) => caches.open('mf-compartilhado').then(c => c.put('./compartilhado.pdf', new Response(new Uint8Array(b), { headers: { 'Content-Type': 'application/pdf', 'X-Nome': 'fatura%20dez.pdf' } })))", list(pdfb))
+        pg.goto(f'http://localhost:{PORTA}/index.html?compartilhado=1'); pg.wait_for_selector('#resumoImp', timeout=20000)
+        ok('Mercado Pago' in pg.locator('#impCartao .chip.on').inner_text() and pg.locator('#escolhaCartao').count() == 0, 'PDF compartilhado abre a importação no cartão certo (pelo final)')
+        ok(pg.evaluate("location.search") == '', 'endereço limpo depois de receber')
+        sw = open(os.path.join(AQUI, '..', 'docs', 'sw.js')).read(); mf = open(os.path.join(AQUI, '..', 'docs', 'manifest.webmanifest')).read()
+        ok('compartilhar' in sw and "'mf-compartilhado'" in sw and '"share_target"' in mf, 'manifesto e service worker aceitam PDF compartilhado')
         b.close()
 finally:
     srv.terminate()
