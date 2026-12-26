@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var CFG = window.MF_CONFIG || {};
-  var API_MIN = '1.4.0';   // versão mínima do servidor que este app precisa
+  var API_MIN = '1.5.0';   // versão mínima do servidor que este app precisa
   var TABELAS = ['config', 'tabelas_fiscais', 'rubricas', 'aumentos', 'receitas', 'emprestimos', 'emprestimo_pagtos', 'cartoes', 'compras', 'faturas', 'contas'];
   var MARGEM_PULL_MS = 10 * 60 * 1000;
 
@@ -197,7 +197,9 @@
       Store.meta.ultimaSync = Store.agora();
       Store.status = Store.fila.length ? 'sincronizando' : 'ok';
       Store.erro = '';
-      if (Store.meta.milhasPendente && !Store.fila.length) setTimeout(Store.enviarMilhas, 50);
+      // Leva 3.3: além de quando um cartão muda aqui, confere o Milhas de hora em hora (bloqueio e validade alterados lá)
+      var ultM = Store.meta.milhas && Store.meta.milhas.em ? new Date(Store.meta.milhas.em).getTime() : 0;
+      if (!Store.fila.length && (Store.meta.milhasPendente || (Date.now() - ultM > 3600e3 && !(Store.meta.milhas && Store.meta.milhas.codigo === 'sem_milhas')))) setTimeout(Store.enviarMilhas, 50);
       return persistir();
     }).catch(function (e) {
       if (e.codigo === 'sem_login' || e.codigo === 'login_invalido') { localStorage.removeItem('mf_token'); Store.status = 'login'; Store.erro = e.message; Auth.pedir(); }
@@ -220,6 +222,7 @@
     Store.meta.milhasPendente = false;
     return api('milhas_sync').then(function (j) {
       Store.meta.milhas = { em: Store.agora(), ok: true, enviados: j.enviados || 0 };
+      if (j.atualizados) setTimeout(Store.sync, 50);   // Leva 3.3: o Milhas tinha bloqueio/validade mais novos: traz para cá
     }).catch(function (e) {
       Store.meta.milhas = { em: Store.agora(), ok: false, codigo: e.codigo || '', erro: e.message || 'Falha ao enviar ao Milhas' };
       if (e.codigo !== 'sem_milhas') Store.meta.milhasPendente = true;

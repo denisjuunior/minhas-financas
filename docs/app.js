@@ -380,6 +380,20 @@
   // ------------------------------------------------------------ CARTÕES (Leva 2)
   var STATUS_FAT = { aberta: 'aberta', fechada: 'fechada', paga: 'paga', vencida: 'vencida' };
   var BADGE_FAT = { aberta: '', fechada: 'ambar', paga: 'verde', vencida: '' };
+  function validadeTxt(ym) { return /^\d{4}-\d{2}$/.test(String(ym || '')) ? ym.slice(5, 7) + '/' + ym.slice(2, 4) : ''; }
+  function validadeMes(t) {
+    var m = /^\s*(\d{1,2})\s*\/?\s*(\d{2}|\d{4})\s*$/.exec(String(t || '')); if (!m) return '';
+    var mes = Number(m[1]), ano = m[2].length === 2 ? 2000 + Number(m[2]) : Number(m[2]);
+    return mes >= 1 && mes <= 12 && ano >= 2000 && ano <= 2099 ? ano + '-' + ('0' + mes).slice(-2) : '';
+  }
+  function situacaoCartao(c, hj) {   // Leva 3.3: etiquetas de bloqueio e validade
+    var cancel = E.valida && E.valida(c.cancelado_em) ? c.cancelado_em <= hj : !!c.cancelado_em && c.cancelado_em <= hj, t = '';
+    if (cancel) return '';
+    if (c.bloqueado === true || c.bloqueado === 'true') t += ' <span class="badge ambar">bloqueado</span>';
+    var vm = /^\d{4}-\d{2}$/.test(String(c.validade_mes || '')) ? c.validade_mes : '', ym = hj.slice(0, 7);
+    if (vm) { var lim = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) + 1, 1)).toISOString().slice(0, 7); if (vm < ym) t += ' <span class="badge verm">venceu ' + validadeTxt(vm) + '</span>'; else if (vm <= lim) t += ' <span class="badge verm">vence ' + validadeTxt(vm) + '</span>'; }
+    return t;
+  }
   function corCartao(c) { return '<span class="cor-cartao" style="background:' + esc(c.cor || '#141414') + '"></span>'; }
   function avisoMilhas() {
     var m = S.meta.milhas;
@@ -396,7 +410,7 @@
     var blocos = cs.map(function (c) {
       var l = E.limiteCartao(S.db, c.id, hj), f = E.fatura(S.db, c.id, l.aberta, hj);
       usado += l.usado; total += l.total; abertas += f.total;
-      return '<button class="cc" data-a="verCartao" data-id="' + esc(c.id) + '"><span class="cab">' + corCartao(c) + '<span class="meio"><b>' + esc(c.nome) + '</b><small>' + esc([c.banco, c.final ? 'final ' + c.final : ''].filter(Boolean).join(' · ')) + '</small></span></span>' +
+      return '<button class="cc" data-a="verCartao" data-id="' + esc(c.id) + '"><span class="cab">' + corCartao(c) + '<span class="meio"><b>' + esc(c.nome) + situacaoCartao(c, hj) + '</b><small>' + esc([c.banco, c.final ? 'final ' + c.final : '', validadeTxt(c.validade_mes) ? 'val. ' + validadeTxt(c.validade_mes) : '', (c.bloqueado === true || c.bloqueado === 'true') ? 'aguardando desbloqueio' + (c.recebido_em ? ' desde ' + E.dataBR(c.recebido_em).slice(0, 5) : '') : ''].filter(Boolean).join(' · ')) + '</small></span></span>' +
         '<span class="fat"><span class="lbl">Fatura ' + E.mesBR(f.mes) + ' · vence ' + E.dataBR(f.vencimento).slice(0, 5) + '</span><span class="v num">' + brl(f.total) + '</span></span>' +
         (l.total ? '<span class="barra"><i class="' + (l.disponivel < 0 ? 'estouro' : '') + '" style="width:' + l.pct + '%"></i></span><span class="lim"><span>Disponível <b class="num" style="color:var(--tinta);font-weight:500">' + brl(l.disponivel) + '</b> de ' + brl(l.total) + '</span><span>parcelas futuras ' + brl(l.futuras) + '</span></span>'
           : '<span class="lim"><span>Informe o limite para controlar o disponível</span></span>') + '</button>';
@@ -459,7 +473,7 @@
     var hj = hoje(), l = E.limiteCartao(S.db, c.id, hj);
     if (!st.fatMes) st.fatMes = l.aberta;
     var f = E.fatura(S.db, c.id, st.fatMes, hj);
-    var html = '<main class="tela"><div class="titulo"><button class="icone" data-a="ir" data-t="cartoes" aria-label="Voltar">' + ic('voltar', 18) + '</button>' + corCartao(c) + '<h1>' + esc(c.nome) + '</h1><button class="icone" data-a="editCartao" data-id="' + esc(c.id) + '" aria-label="Editar cartão">' + ic('editar', 18) + '</button></div>' + avisosTopo();
+    var html = '<main class="tela"><div class="titulo"><button class="icone" data-a="ir" data-t="cartoes" aria-label="Voltar">' + ic('voltar', 18) + '</button>' + corCartao(c) + '<h1>' + esc(c.nome) + '</h1>' + situacaoCartao(c, hoje()) + '<button class="icone" data-a="editCartao" data-id="' + esc(c.id) + '" aria-label="Editar cartão">' + ic('editar', 18) + '</button></div>' + avisosTopo();
     html += '<div class="mesnav"><button data-a="fatMes" data-d="-1" aria-label="Fatura anterior">' + ic('ant', 18) + '</button><b id="fatMes">Fatura ' + esc(E.mesBR(f.mes, true)) + '</b>' + (f.mes !== l.aberta ? '<button class="hoje" data-a="fatAberta">aberta</button>' : '') + '<button data-a="fatMes" data-d="1" aria-label="Próxima fatura">' + ic('seta', 18) + '</button></div>';
     html += '<section class="total"><div><div class="k">Fecha ' + E.dataBR(f.fechamento) + ' · vence ' + E.dataBR(f.vencimento) + ' <span class="badge ' + BADGE_FAT[f.status] + '" id="statusFatura">' + STATUS_FAT[f.status] + '</span></div><div class="v num" id="totalFatura">' + brl(f.total) + '</div></div>' +
       (l.total ? '<div class="mini"><div><small>Disponível</small><b class="num">' + brl(l.disponivel) + '</b></div><div><small>Parcelas futuras prendem</small><b class="num">' + brl(l.futuras) + '</b></div></div>' : '') + '</section>';
@@ -511,7 +525,11 @@
     h += campo('Limite total', inDin('limite_txt'));
     h += '<div class="lado">' + campo('Dia do fechamento', inTxt('dia_fechamento', 'Ex.: 3', 'inputmode="numeric"')) + campo('Dia do vencimento', inTxt('dia_vencimento', 'Ex.: 10', 'inputmode="numeric"')) + '</div>';
     h += campo('Cor', '<div class="cores">' + CORES.map(function (c) { return '<button type="button" class="cor ' + ((f.cor || CORES[0]) === c ? 'on' : '') + '" style="background:' + c + '" data-a="set" data-f="cor" data-v="' + c + '" aria-label="Cor ' + c + '"></button>'; }).join('') + '</div>');
+    h += campo('Validade', inTxt('_validade', 'MM/AA', 'inputmode="numeric" maxlength="5" autocomplete="cc-exp"'));
+    h += sw('bloqueado', !!f.bloqueado, 'Cartão bloqueado (novo, aguardando desbloqueio)');
+    if (f.bloqueado) h += campo('Recebido em (opcional)', inData('recebido_em'));
     h += campo('Cancelado em (opcional)', inData('cancelado_em'));
+    h += '<span style="font-size:12px;color:var(--suave);line-height:1.45">Bloqueio e validade ficam iguais no Minhas Milhas.</span>';
     h += '<button class="btn lin" data-a="salvarCartao" id="btnSalvar">Salvar</button>' + botaoExcluir('cartoes');
     return h;
   }
@@ -760,7 +778,7 @@
     mes: function (d) { st.mes = E.mesAdd(st.mes, Number(d.d)); render(); },
     mesHoje: function () { st.mes = E.mesDe(hoje()); render(); },
     irMes: function (d) { st.mes = d.m; render(); window.scrollTo(0, 0); },
-    tg: function (d) { st.f[d.f] = !st.f[d.f]; render(); },
+    tg: function (d) { st.f[d.f] = !st.f[d.f]; if (d.f === 'bloqueado' && st.f.bloqueado && !st.f.recebido_em) st.f.recebido_em = hoje(); render(); },
     set: function (d) {
       st.f[d.f] = d.v;
       if (st.folha === 'emprestimo' && d.f === 'tipo' && !st.f.id) st.f.em_folha = d.v === 'consignado';
@@ -791,13 +809,19 @@
     fatMes: function (d) { st.fatMes = E.mesAdd(st.fatMes, Number(d.d)); render(); },
     fatAberta: function () { st.fatMes = ''; render(); },
     novoCartao: function () { abrirFolha('cartao', { cor: CORES[0] }); },
-    editCartao: function (d) { var c = porId('cartoes', d.id); if (c) abrirFolha('cartao', Object.assign({}, c, { limite_txt: E.num(c.limite_total) ? brl(c.limite_total) : '', dia_fechamento: c.dia_fechamento === '' ? '' : String(c.dia_fechamento), dia_vencimento: c.dia_vencimento === '' ? '' : String(c.dia_vencimento) })); },
+    editCartao: function (d) { var c = porId('cartoes', d.id); if (c) abrirFolha('cartao', Object.assign({}, c, { _validade: validadeTxt(c.validade_mes), bloqueado: c.bloqueado === true || c.bloqueado === 'true', limite_txt: E.num(c.limite_total) ? brl(c.limite_total) : '', dia_fechamento: c.dia_fechamento === '' ? '' : String(c.dia_fechamento), dia_vencimento: c.dia_vencimento === '' ? '' : String(c.dia_vencimento) })); },
     salvarCartao: function () {
       var f = st.f, df = Math.round(E.num(f.dia_fechamento)), dv = Math.round(E.num(f.dia_vencimento));
       var atual = f.id ? porId('cartoes', f.id) : null;
       var r = Object.assign({}, atual || {}, { id: f.id || S.novoId('ca'), nome: String(f.nome || '').trim(), banco: String(f.banco || '').trim(), final: String(f.final || '').replace(/\D/g, '').slice(0, 4),
         limite_total: E.lerBRL(f.limite_txt), dia_fechamento: df, dia_vencimento: dv, cor: f.cor || CORES[0], cancelado_em: f.cancelado_em || '', membro_id: (atual && atual.membro_id) || '' });
-      delete r.limite_txt;
+      delete r.limite_txt; delete r._validade;
+      // Leva 3.3: bloqueio e validade (vão para o Minhas Milhas; status_em diz quem mudou por último)
+      var vm = validadeMes(f._validade);
+      if (String(f._validade || '').trim() && !vm) { toast('Validade inválida: use MM/AA (ex.: 08/31)'); return; }
+      r.bloqueado = !!f.bloqueado; r.recebido_em = r.bloqueado ? (f.recebido_em || '') : ''; r.validade_mes = vm;
+      if (!atual ? (r.bloqueado || vm) : (!!(atual.bloqueado === true || atual.bloqueado === 'true') !== r.bloqueado || String(atual.recebido_em || '') !== r.recebido_em || String(atual.validade_mes || '') !== vm)) r.status_em = new Date().toISOString();
+      else if (!atual) r.status_em = '';
       salvarOuAvisar('cartoes', r, [[!r.nome, 'Informe o nome'], [!(df >= 1 && df <= 31), 'Dia do fechamento de 1 a 31'], [!(dv >= 1 && dv <= 31), 'Dia do vencimento de 1 a 31']], 'Cartão salvo');
     },
     novaCompra: function (d) {
@@ -825,6 +849,7 @@
         var novos = 0;
         lista.forEach(function (c) { if (!porId('cartoes', c.id)) { var r = Object.assign({}, c); delete r.atualizado_em; r.limite_total = r.limite_total || ''; S.salvar('cartoes', r); novos++; } });
         toast(novos ? novos + ' cartão(ões) trazidos — informe limite e dias da fatura' : 'Nenhum cartão novo no Milhas');
+        S.sync();   // Leva 3.3: bloqueio e validade alterados no Milhas já foram gravados no servidor: traz para cá
       }).catch(function (e) { toast(e.message || 'Não consegui falar com o Milhas'); });
     },
 
@@ -920,6 +945,7 @@
   raiz.addEventListener('input', function (e) {
     var el = e.target;
     if (el.dataset.din) { var pos = el.value.length - el.selectionStart; el.value = E.mascara(el.value); try { var p = Math.max(0, el.value.length - pos); el.setSelectionRange(p, p); } catch (x) {} }
+    if (el.dataset.f === '_validade') { var dg = el.value.replace(/\D/g, '').slice(0, 4), v = dg.length > 2 ? dg.slice(0, 2) + '/' + dg.slice(2) : dg; if (el.value !== v) el.value = v; }   // MM/AA
     if (el.dataset.f) { st.f[el.dataset.f] = el.value; atualizarPrevia(); }
     if (el.dataset.ref) st.f.refs[el.dataset.ref] = el.value;
     if (el.dataset.ferrec) { st.fer.recebido = el.value; var df = document.getElementById('difFerias'); if (df) df.innerHTML = difFerias(E.ferias(S.db, st.mes, st.fer)); }

@@ -209,7 +209,7 @@ const MILHAS = { MILHAS_URL: 'https://script.google.com/macros/s/milhas/exec', M
 
 test('Leva 2: cartões com as mesmas colunas do Milhas + limite e dias no fim; compras e faturas', () => {
   const g = amb(); g.setup();
-  assert.deepEqual(JSON.parse(JSON.stringify(g.TABELAS.cartoes.slice(-3))), ['limite_total', 'dia_fechamento', 'dia_vencimento']);
+  assert.deepEqual(JSON.parse(JSON.stringify(g.TABELAS.cartoes.slice(-7, -4))), ['limite_total', 'dia_fechamento', 'dia_vencimento']);
   assert.equal(g.TABELAS.cartoes.indexOf('gastos'), 30);
   const t = ts();
   const r = g.post({ token: 'T-OK', acao: 'push', ops: [
@@ -250,7 +250,7 @@ test('Milhas: envia só o cadastro básico + gastos por mês de fatura, com a se
   const c = g.__milhas[0].corpo;
   assert.equal(c.acao, 'fin_sync');
   assert.equal(c.fin_token, MILHAS.MILHAS_TOKEN);
-  assert.deepEqual(JSON.parse(JSON.stringify(Object.keys(c.cartoes[0]).sort())), ['banco', 'cancelado_em', 'cor', 'final', 'gastos', 'id', 'nome']);
+  assert.deepEqual(JSON.parse(JSON.stringify(Object.keys(c.cartoes[0]).sort())), ['banco', 'bloqueado', 'cancelado_em', 'cor', 'final', 'gastos', 'id', 'nome', 'recebido_em', 'status_em', 'validade_mes']);
   assert.deepEqual(JSON.parse(JSON.stringify(c.cartoes[0].gastos)), { '2027-01': 400, '2027-02': 400, '2027-03': 400 });
   assert.equal(c.cartoes[0].anuidade, undefined);    // anuidade é do Milhas
 });
@@ -323,4 +323,33 @@ test('Leva 3.2: contas correntes e empréstimo ligado à conta', () => {
   assert.equal(d.contas[0].iof_dia, 0.0082);
   assert.equal(d.emprestimos[0].conta_id, 'k1');
   assert.match(g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'contas', registro: { id: 'k2', saldo_em: '13/12/2026', atualizado_em: ts() } }] }).mensagem, /saldo_em/);
+});
+
+test('Leva 3.3: bloqueio e validade do cartão vão para o Milhas e voltam de lá (vale quem mudou por último)', () => {
+  const antigo = new Date(Date.now() - 3600e3).toISOString(), recente = new Date(Date.now() - 1000).toISOString();
+  let resposta = null;
+  const g = amb({ props: MILHAS, milhas: (c) => resposta(c) }); g.setup();
+  assert.deepEqual(JSON.parse(JSON.stringify(g.TABELAS.cartoes.slice(-4))), ['bloqueado', 'recebido_em', 'validade_mes', 'status_em']);
+  const t = new Date(Date.now() - 60000).toISOString();
+  g.post({ token: 'T-OK', acao: 'push', ops: [
+    { tabela: 'cartoes', registro: { id: 'cc1', nome: 'Nubank', bloqueado: true, recebido_em: '2026-12-20', validade_mes: '2031-08', status_em: antigo, limite_total: 5000, dia_fechamento: 3, dia_vencimento: 10, atualizado_em: t } },
+    { tabela: 'cartoes', registro: { id: 'cc2', nome: 'XP', bloqueado: false, validade_mes: '2030-01', status_em: recente, atualizado_em: t } }] });
+  // o Milhas responde com a situação dele: cc1 desbloqueado lá depois (mais novo); cc2 mais velho lá (fica o daqui)
+  resposta = (c) => ({ ok: true, gravados: 1, situacao: [
+    { id: 'cc1', bloqueado: false, recebido_em: '', validade_mes: '2031-09', status_em: recente },
+    { id: 'cc2', bloqueado: true, recebido_em: '2026-01-01', validade_mes: '2029-01', status_em: antigo },
+    { id: 'nao_existe', bloqueado: true, status_em: recente }] });
+  const r = g.post({ token: 'T-OK', acao: 'milhas_sync' });
+  assert.equal(r.ok, true); assert.equal(r.atualizados, 1);
+  const enviado = g.__milhas[0].corpo.cartoes.find(c => c.id === 'cc1');
+  assert.equal(enviado.bloqueado, true); assert.equal(enviado.validade_mes, '2031-08'); assert.equal(enviado.status_em, antigo);
+  const cs = g.post({ token: 'T-OK', acao: 'pull' }).dados.cartoes, k = (id) => cs.find(c => c.id === id);
+  assert.equal(k('cc1').bloqueado, false); assert.equal(k('cc1').validade_mes, '2031-09'); assert.equal(k('cc1').status_em, recente); assert.equal(k('cc1').limite_total, 5000);
+  assert.equal(k('cc2').bloqueado, false); assert.equal(k('cc2').validade_mes, '2030-01');
+  // "Trazer do Minhas Milhas" também aplica a situação mais nova
+  const novissimo = new Date().toISOString();
+  resposta = (c) => ({ ok: true, cartoes: [{ id: 'cc2', nome: 'XP', bloqueado: true, recebido_em: '2026-12-26', validade_mes: '2033-03', status_em: novissimo }] });
+  assert.equal(g.post({ token: 'T-OK', acao: 'milhas_cartoes' }).atualizados, 1);
+  const x = g.post({ token: 'T-OK', acao: 'pull' }).dados.cartoes.find(c => c.id === 'cc2');
+  assert.equal(x.bloqueado, true); assert.equal(x.recebido_em, '2026-12-26'); assert.equal(x.validade_mes, '2033-03');
 });

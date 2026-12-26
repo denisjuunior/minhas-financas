@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.4.0';
+var VERSAO_API = '1.5.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -28,7 +28,8 @@ var TABELAS = {
   emprestimo_pagtos: ['id', 'emprestimo_id', 'data', 'valor', 'tipo', 'obs', 'atualizado_em', 'excluido'],
   // Leva 2 — cartões com as MESMAS colunas do Minhas Milhas (para integrar) + limite e dias da fatura no fim
   cartoes:           ['id', 'nome', 'banco', 'final', 'membro_id', 'adicionais', 'programa_id', 'pts_por_dolar', 'cobranded', 'cobrand_programa_id', 'anuidade', 'cor', 'obs', 'atualizado_em', 'excluido', 'foto', 'vip_programa', 'vip_acessos', 'vip_renova', 'vip_extras', 'vip_salas', 'link', 'anuidade_tipo', 'anuidade_desc', 'anuidade_cond', 'anuidade_ate', 'anuidade_inicio', 'cancelado_em', 'anuidade_mensal', 'anuidade_faixas', 'gastos',
-                      'limite_total', 'dia_fechamento', 'dia_vencimento'],
+                      'limite_total', 'dia_fechamento', 'dia_vencimento',
+                      'bloqueado', 'recebido_em', 'validade_mes', 'status_em'],   // Leva 3.3: situação do cartão, igual nos dois apps
   compras:           ['id', 'data', 'descricao', 'valor', 'parcelas', 'cartao_id', 'origem', 'obs', 'atualizado_em', 'excluido'],
   faturas:           ['id', 'cartao_id', 'mes', 'paga', 'pago_valor', 'pago_em', 'obs', 'atualizado_em', 'excluido'],
   // Leva 3.2 — contas correntes com cheque especial
@@ -37,11 +38,11 @@ var TABELAS = {
 };
 var NOMES_ABAS = { config: 'Config', tabelas_fiscais: 'Tabelas_Fiscais', rubricas: 'Rubricas', aumentos: 'Aumentos',
   receitas: 'Receitas_Avulsas', emprestimos: 'Emprestimos', emprestimo_pagtos: 'Emprestimo_Pagtos', cartoes: 'Cartoes', compras: 'Compras', faturas: 'Faturas', contas: 'Contas' };
-var CAMPOS_BOOL = { excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1, cobranded: 1, paga: 1 };
+var CAMPOS_BOOL = { bloqueado: 1, excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1, cobranded: 1, paga: 1 };
 var CAMPOS_NUM = { valor: 1, pct: 1, parte_pct: 1, livro_caixa: 1, parcelas: 1, parcela_valor: 1, taxa_am: 1, cet_am: 1,
   pts_por_dolar: 1, anuidade: 1, anuidade_desc: 1, anuidade_mensal: 1, vip_acessos: 1, limite_total: 1, dia_fechamento: 1, dia_vencimento: 1, pago_valor: 1, quantidade: 1,
   limite_especial: 1, juros_am: 1, dia_cobranca: 1, dias_sem_juros: 1, iof_dia: 1, iof_adicional: 1, saldo: 1 };
-var CAMPOS_DATA = { vigencia: 1, inicio: 1, fim: 1, data: 1, primeira: 1, quitado_em: 1, anuidade_ate: 1, anuidade_inicio: 1, cancelado_em: 1, pago_em: 1, saldo_em: 1, negativo_desde: 1 };
+var CAMPOS_DATA = { recebido_em: 1, vigencia: 1, inicio: 1, fim: 1, data: 1, primeira: 1, quitado_em: 1, anuidade_ate: 1, anuidade_inicio: 1, cancelado_em: 1, pago_em: 1, saldo_em: 1, negativo_desde: 1 };
 var TIPOS_VALIDOS = {
   tabelas_fiscais: { tipo: { irpf: 1, irpf_redutor: 1, prev_rpps: 1, prev_inss: 1, salarial: 1 } },
   rubricas: { tipo: { provento: 1, desconto: 1 }, forma: { fixo: 1, pct: 1, tabela: 1, quinquenio: 1, hora_extra: 1 } },
@@ -254,7 +255,27 @@ function push_(ops) {
 /* O Finanças é a fonte do cadastro básico do cartão (nome, banco, final, cor, cancelado) e do gasto mensal.
    O Milhas continua dono dos campos dele (programa, pontos, anuidade, sala VIP). A conversa é servidor → servidor,
    com uma senha própria (MILHAS_TOKEN aqui = FIN_TOKEN lá). Nada disso passa pelo celular. */
-var CAMPOS_MILHAS_ = ['id', 'nome', 'banco', 'final', 'cor', 'cancelado_em'];
+var CAMPOS_MILHAS_ = ['id', 'nome', 'banco', 'final', 'cor', 'cancelado_em', 'bloqueado', 'recebido_em', 'validade_mes', 'status_em'];
+/* Leva 3.3: a situação do cartão (bloqueado, recebido em, validade) vai e volta entre os dois apps.
+   Cada lado marca status_em quando muda; vale a mais nova. Aqui aplicamos o que veio do Milhas e for mais novo. */
+var SITUACAO_ = ['bloqueado', 'recebido_em', 'validade_mes'];
+function aplicarSituacaoMilhas_(lista) {
+  var d = pull_('').dados, porId = {}, agora = agoraISO_(), ops = [];
+  d.cartoes.forEach(function (c) { porId[c.id] = c; });
+  (lista || []).forEach(function (m) {
+    var c = m && porId[m.id]; if (!c || c.excluido) return;
+    var veio = String(m.status_em || ''), aqui = String(c.status_em || '');
+    if (!/^\d{4}-\d{2}-\d{2}T/.test(veio) || veio <= aqui) return;
+    var b = m.bloqueado === true || m.bloqueado === 'true' || m.bloqueado === 'TRUE';
+    var r = JSON.parse(JSON.stringify(c));
+    r.bloqueado = b;
+    r.recebido_em = b && /^\d{4}-\d{2}-\d{2}$/.test(String(m.recebido_em || '')) ? String(m.recebido_em) : '';
+    r.validade_mes = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m.validade_mes || '')) ? String(m.validade_mes) : '';
+    r.status_em = veio; r.atualizado_em = agora;
+    ops.push({ tabela: 'cartoes', registro: r });
+  });
+  return ops.length ? push_(ops).gravados : 0;
+}
 
 function configMilhas_() {
   var p = PropertiesService.getScriptProperties(), url = p.getProperty('MILHAS_URL'), token = p.getProperty('MILHAS_TOKEN');
@@ -270,7 +291,7 @@ function chamarMilhas_(corpo) {
   return j;
 }
 /** Cartões que já existem no Milhas (para trazer com o mesmo id, sem duplicar). */
-function milhasCartoes_() { return { cartoes: chamarMilhas_({ acao: 'fin_cartoes' }).cartoes || [] }; }
+function milhasCartoes_() { var l = chamarMilhas_({ acao: 'fin_cartoes' }).cartoes || []; return { cartoes: l, atualizados: aplicarSituacaoMilhas_(l) }; }
 /** Envia cadastro básico + gasto por mês de fatura de cada cartão. */
 function milhasSync_() {
   configMilhas_();
@@ -280,9 +301,9 @@ function milhasSync_() {
     o.gastos = MFEngine.gastosPorMes(d, c.id);
     return o;
   });
-  if (!cartoes.length) return { enviados: 0 };
+  if (!cartoes.length) return { enviados: 0, atualizados: 0 };
   var r = chamarMilhas_({ acao: 'fin_sync', cartoes: cartoes });
-  return { enviados: cartoes.length, gravados: r.gravados || 0 };
+  return { enviados: cartoes.length, gravados: r.gravados || 0, atualizados: aplicarSituacaoMilhas_(r.situacao) };
 }
 /** Rode uma vez no editor: cria a senha da integração e mostra no log para você copiar em FIN_TOKEN do Milhas. */
 function gerarTokenMilhas() {
