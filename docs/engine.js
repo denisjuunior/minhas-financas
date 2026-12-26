@@ -781,7 +781,14 @@
         if (item.vencido) ps[k.pessoa_id].vencido += v; else ps[k.pessoa_id].aVencer += v;
       });
     });
-    (db.pessoa_lanc || []).filter(vivo).forEach(function (l) {
+    // Leva 4.3: saldo anterior ao início do controle (positivo = ela te devia; negativo = você devia a ela)
+    var base = dataBase(db), vespera = base ? diaAnterior(base + '-01') : '';
+    var lancs = (db.pessoa_lanc || []).filter(vivo).slice();
+    Object.keys(ps).forEach(function (id) {
+      var si = num(ps[id].pessoa.saldo_inicial);
+      if (si) lancs.push({ id: 'saldo-inicial-' + id, pessoa_id: id, data: ps[id].pessoa.saldo_inicial_em || vespera || '2000-01-01', tipo: si > 0 ? 'emprestei' : 'recebi', valor: Math.abs(si), obs: 'Saldo anterior' + (ps[id].pessoa.saldo_inicial_obs ? ' · ' + ps[id].pessoa.saldo_inicial_obs : ''), inicial: true });
+    });
+    lancs.forEach(function (l) {
       var p = ps[l.pessoa_id]; if (!p) return;
       p.lancamentos.push(l);
       if (l.tipo === 'emprestei') { if (String(l.data) <= hoje) p.vencido += num(l.valor); else p.aVencer += num(l.valor); p.emprestado += num(l.valor); }
@@ -807,6 +814,9 @@
     var est = pts > 0 && usd > 0 ? Math.floor(base / usd * pts) : null, cred = pg && pg.pontos_creditados !== '' && pg.pontos_creditados != null ? num(pg.pontos_creditados) : null;
     return { base: base, cotacao: usd || null, pts: pts, estimados: est, creditados: cred, diferenca: est != null && cred != null ? cred - est : null };
   }
+  /** Leva 4.3: mês em que o controle começou (config "data_base", AAAA-MM). */
+  function dataBase(db) { var c = configObj(db.config || []); return /^\d{4}-\d{2}$/.test(String(c.data_base || '')) ? String(c.data_base) : ''; }
+  function diaAnterior(d) { var x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() - 1); return x.getFullYear() + '-' + pad(x.getMonth() + 1) + '-' + pad(x.getDate()); }
   /** Leva 4.1: cobrança do mês para uma pessoa — o que vence no mês (fatura que vence nele), o resíduo dos meses
       anteriores ainda não pago (positivo = ela deve; negativo = pagou a mais) e o que ela pagou no mês. */
   function cobrancaMes(db, pessoaId, mes, hoje) {
@@ -829,7 +839,9 @@
       .sort(function (a, b) { return a.vencimento < b.vencimento ? -1 : a.vencimento > b.vencimento ? 1 : String(a.cartao.nome).localeCompare(String(b.cartao.nome), 'pt-BR'); });
     anterior = r2(anterior); totalMes = r2(totalMes); recebidoMes = r2(recebidoMes);
     var meses = {}; d.itens.forEach(function (i) { meses[i.fatura] = 1; }); d.lancamentos.forEach(function (l) { meses[String(l.data).slice(0, 7)] = 1; });
-    return { pessoa: d.pessoa, mes: mes, anterior: anterior, grupos: grupos, emprestimos: emprestimos, recebidos: recebidos, totalMes: totalMes, recebidoMes: recebidoMes,
+    var prox = {}; d.itens.forEach(function (i) { if (i.fatura > mes) prox[i.fatura] = r2((prox[i.fatura] || 0) + i.valor); });
+    var proximos = Object.keys(prox).sort().slice(0, 6).map(function (m) { return { mes: m, valor: prox[m] }; });
+    return { pessoa: d.pessoa, mes: mes, anterior: anterior, grupos: grupos, proximos: proximos, emprestimos: emprestimos, recebidos: recebidos, totalMes: totalMes, recebidoMes: recebidoMes,
       aPagar: r2(anterior + totalMes - recebidoMes), futuro: r2(futuro), meses: Object.keys(meses).sort() };
   }
   /** Gasto por categoria numa fatura/mês (sem as partes de outras pessoas). */
@@ -898,6 +910,88 @@
     return { ano: ano, grupos: grupos, total: r2(grupos.reduce(function (s0, g) { return s0 + g.total; }, 0)), pendentes: grupos.reduce(function (s0, g) { return s0 + g.pendentes; }, 0) };
   }
 
+  /* ---------------- Leva 4.3: tela do mês — lançamentos de uma categoria e dicas ---------------- */
+  /** Lançamentos que formam o valor de uma categoria no mês (mesma conta de gastosPorCategoria: só a sua parte; divisões proporcionais). */
+  function itensCategoria(db, mes, catId) {
+    var out = [];
+    (db.cartoes || []).forEach(function (c) {
+      itensCartao(db, c.id).forEach(function (i) {
+        if (i.fatura !== mes || !i.compra || i.compra.tipo === 'saldo') return;
+        var k = i.compra, meu = i.valor;
+        if (k.pessoa_id && num(k.pessoa_valor)) { var p = parcelas(num(k.pessoa_valor), k.parcelas)[i.n - (num(k.parcela_ini) || 1)] || 0; meu = r2(meu - p); }
+        var rt = rateioDe(k), v = null;
+        if (rt) { var sm = rt.reduce(function (s0, p) { return s0 + num(p.valor); }, 0) || 1; rt.forEach(function (p) { if (p.categoria_id === catId) v = r2((v || 0) + meu * num(p.valor) / sm); }); }
+        else if ((k.categoria_id || '') === catId) v = meu;
+        if (v != null && Math.abs(v) > 0.004) out.push({ origem: 'cartao', id: k.id, data: k.data, descricao: k.descricao, obs: k.obs || '', cartao: c.nome, n: i.n, total: i.total, valor: v, inteiro: i.valor, dividida: !!rt, outraPessoa: meu !== i.valor });
+      });
+    });
+    (db.despesas || []).filter(vivo).forEach(function (d) { if (String(d.data).slice(0, 7) === mes && (d.categoria_id || '') === catId) out.push({ origem: 'avulsa', id: d.id, data: d.data, descricao: d.descricao, obs: d.obs || '', cartao: '', n: 1, total: 1, valor: r2(num(d.valor)), inteiro: r2(num(d.valor)) }); });
+    return out.sort(function (a, b) { return b.valor - a.valor || (a.data < b.data ? -1 : 1); });
+  }
+  /** Dicas do mês (no máximo 4, as mais importantes primeiro). nivel: alerta | atencao | dica | bom. */
+  function dicasMes(db, mes, hoje) {
+    hoje = hoje || hojeISO();
+    var v = visaoMes(db, mes), out = [], cats = categorias(db), nomeCat = function (id) { var c = cats.find(function (x) { return x.id === id; }); return c ? c.nome : 'Sem categoria'; };
+    // 1. faturas vencidas sem marcar paga
+    var vencidas = v.comprometido.faturas.filter(function (f) { return f.status === 'vencida'; });
+    if (vencidas.length) out.push({ nivel: 'alerta', peso: 100, titulo: vencidas.length + (vencidas.length > 1 ? ' faturas venceram' : ' fatura venceu') + ' sem marcar como paga', texto: vencidas.map(function (f) { return f.cartao.nome; }).join(', ') + '. Se já pagou, marque para o app não contar de novo.', acao: 'cartoes' });
+    // 2. o que outras pessoas devem neste mês
+    var receber = 0; (db.pessoas || []).filter(vivo).forEach(function (p) { var cb = cobrancaMes(db, p.id, mes, hoje); if (cb && cb.aPagar > 0) receber += cb.aPagar; });
+    receber = r2(receber);
+    if (receber > 0) out.push({ nivel: v.sobra < 0 && v.sobra + receber >= 0 ? 'dica' : 'atencao', peso: 90, titulo: brl(receber) + ' a receber de outras pessoas', texto: v.sobra < 0 ? (v.sobra + receber >= 0 ? 'Recebendo tudo, o mês fecha no azul: sobra ' + brl(v.sobra + receber) + '.' : 'Mesmo recebendo, faltam ' + brl(-(v.sobra + receber)) + '.') : 'Mande a cobrança do mês para não esquecer.', acao: 'devem' });
+    // 3. juros e rotativo
+    var juros = 0; v.comprometido.faturas.forEach(function (f) { f.itens.forEach(function (i) { if (i.compra && i.compra.tipo === 'encargo') juros += i.valor; }); });
+    juros = r2(juros);
+    if (juros >= 1) out.push({ nivel: 'atencao', peso: 80, titulo: brl(juros) + ' de juros e IOF nas faturas', texto: 'Vem de parcelamento com juros ou pagamento parcial. Pagar o total da fatura evita esse custo.' });
+    // 4. categoria que mais subiu (vs média dos 3 meses anteriores)
+    var g = gastosPorCategoria(db, mes), med = {};
+    [1, 2, 3].forEach(function (k) { var gg = gastosPorCategoria(db, mesAdd(mes, -k)); Object.keys(gg).forEach(function (c) { med[c] = (med[c] || 0) + gg[c] / 3; }); });
+    var subiu = Object.keys(g).filter(function (c) { return c && c !== 'cat-maquininha' && g[c] > 150 && med[c] > 50 && g[c] > med[c] * 1.3; }).sort(function (a, b) { return (g[b] - med[b]) - (g[a] - med[a]); })[0];
+    if (subiu) out.push({ nivel: 'atencao', peso: 70, titulo: nomeCat(subiu) + ' subiu ' + Math.round((g[subiu] / med[subiu] - 1) * 100) + '%', texto: brl(g[subiu]) + ' neste mês contra ' + brl(med[subiu]) + ' na média dos 3 meses anteriores.', categoria: subiu });
+    // 5. maquininha pesando
+    if (g['cat-maquininha'] > 0 && v.entra > 0 && g['cat-maquininha'] / v.entra > 0.2) out.push({ nivel: 'atencao', peso: 65, titulo: 'Maquininha: ' + Math.round(g['cat-maquininha'] / v.entra * 100) + '% do que entra', texto: brl(g['cat-maquininha']) + ' em parcelas de empréstimo de maquininha que são suas. Evite novos até elas terminarem.', categoria: 'cat-maquininha' });
+    // 6. parcelas que terminam: quanto libera no mês seguinte
+    var prox = mesAdd(mes, 1), libera = 0;
+    (db.cartoes || []).forEach(function (c) { itensCartao(db, c.id).forEach(function (i) { if (i.fatura === mes && i.total > 1 && i.n === i.total) libera += i.valor; }); });
+    libera = r2(libera + v.terminam.reduce(function (s0, t) { return s0 + t.valor; }, 0));
+    if (libera > 0) out.push({ nivel: 'bom', peso: 50, titulo: 'Em ' + mesBR(prox) + ' sobram ' + brl(libera) + ' a mais', texto: 'Parcelas que terminam neste mês e não voltam no próximo.' });
+    // 7. clubes e assinaturas
+    var rec = r2((g['cat-assinaturas'] || 0) + (g['cat-clubes'] || 0));
+    if (rec > 0) out.push({ nivel: 'dica', peso: 30, titulo: brl(rec) + ' em assinaturas e clubes', texto: 'Por ano, cerca de ' + brl(rec * 12) + '. Vale revisar o que você não usa.', categoria: g['cat-clubes'] > (g['cat-assinaturas'] || 0) ? 'cat-clubes' : 'cat-assinaturas' });
+    // 8. tudo certo
+    if (v.sobra > 0 && !vencidas.length && !out.some(function (d) { return d.nivel === 'alerta'; })) out.push({ nivel: 'bom', peso: 10, titulo: 'Mês no azul', texto: 'Sobram ' + brl(v.sobra) + '. Que tal guardar uma parte antes de gastar?' });
+    return { dicas: out.sort(function (a, b) { return b.peso - a.peso; }).slice(0, 4), receber: receber };
+  }
+  /** Leva 4.3: empréstimos de maquininha que vieram na fatura (categoria "Empréstimo de maquininha"), só a sua parte.
+      No mês de referência: parcela do mês, saldo que falta depois dela e quando termina. */
+  function dividasCartao(db, mes) {
+    var out = [];
+    (db.cartoes || []).forEach(function (c) {
+      var por = {};
+      itensCartao(db, c.id).forEach(function (i) {
+        var k = i.compra; if (!k) return;
+        var rt = rateioDe(k), frac = 0;
+        if (rt) { var sm = rt.reduce(function (s0, p) { return s0 + num(p.valor); }, 0) || 1; rt.forEach(function (p) { if (p.categoria_id === 'cat-maquininha') frac += num(p.valor) / sm; }); }
+        else if (k.categoria_id === 'cat-maquininha') frac = 1;
+        if (!frac) return;
+        var meu = i.valor;
+        if (k.pessoa_id && num(k.pessoa_valor)) meu = r2(meu - (parcelas(num(k.pessoa_valor), k.parcelas)[i.n - (num(k.parcela_ini) || 1)] || 0));
+        meu = r2(meu * frac); if (meu <= 0.004) return;
+        var x = por[k.id] || (por[k.id] = { id: k.id, compra: k, cartao: c, nome: k.descricao, tipo: 'maquininha', origem: 'cartao', total: i.total, parcelas: [] });
+        x.parcelas.push({ fatura: i.fatura, n: i.n, valor: meu });
+      });
+      Object.keys(por).forEach(function (id) {
+        var x = por[id], ps = x.parcelas.sort(function (a, b) { return a.fatura < b.fatura ? -1 : 1; }), ult = ps[ps.length - 1];
+        if (ult.fatura < mes) return;   // já terminou antes do mês de referência
+        var doMes = ps.filter(function (p) { return p.fatura === mes; })[0], depois = ps.filter(function (p) { return p.fatura > mes; });
+        x.noMes = doMes ? doMes.valor : 0; x.n = doMes ? doMes.n : (depois[0] ? depois[0].n - 1 : ult.n);
+        x.saldo = r2(depois.reduce(function (s0, p) { return s0 + p.valor; }, 0)); x.quitacao = ult.fatura; x.parcela = (doMes || depois[0] || ult).valor;
+        out.push(x);
+      });
+    });
+    return out;
+  }
+
   function cmpVersao(a, b) {
     var x = String(a || '0').split('.'), y = String(b || '0').split('.');
     for (var i = 0; i < 3; i++) { var d = (+x[i] || 0) - (+y[i] || 0); if (d) return d < 0 ? -1 : 1; }
@@ -921,7 +1015,7 @@
     taxaImplicita: taxaImplicita, parcelaPrice: parcelaPrice, situacaoEmprestimo: situacaoEmprestimo, TIPOS_EMP: TIPOS_EMP,
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
     CATEGORIAS_PADRAO: CATEGORIAS_PADRAO, chaveLoja: chaveLoja, categorias: categorias, sugerir: sugerir, chaveCompra: chaveCompra, compraDaImportacao: compraDaImportacao,
-    rateioValido: rateioValido, rateioDe: rateioDe, TIPOS_IR: TIPOS_IR, docOk: docOk, relatorioIR: relatorioIR, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
+    rateioValido: rateioValido, rateioDe: rateioDe, dataBase: dataBase, dividasCartao: dividasCartao, itensCategoria: itensCategoria, dicasMes: dicasMes, TIPOS_IR: TIPOS_IR, docOk: docOk, relatorioIR: relatorioIR, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
     TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, cmpVersao: cmpVersao
   };
 });

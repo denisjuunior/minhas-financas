@@ -277,3 +277,47 @@ test('IR: relatório do ano — cartão conta no vencimento da fatura, sem a par
   assert.equal(E.docOk('111.444.777-36'), '');
   assert.equal(E.gastosPorCategoria(db, '2026-03')[''], 900);                          // despesa avulsa entra nos gastos do mês
 });
+
+test('tela do mês: lançamentos de uma categoria e dicas (vencida, a receber, juros, libera)', () => {
+  const db = { cartoes: [cartao], pessoas: [{ id: 'p', nome: 'Mãe' }], rubricas: [], receitas: [{ id: 'r', data: '2026-12-05', descricao: 'Honorários', valor: 1000 }],
+    compras: [
+      { id: 'a', cartao_id: 'c1', data: '2026-11-11', descricao: 'POSTO', valor: 300, parcelas: 1, tipo: 'compra', categoria_id: 'cat-combustivel' },
+      { id: 'b', cartao_id: 'c1', data: '2026-11-12', descricao: 'LOJA', valor: 200, parcelas: 1, tipo: 'compra', rateio: JSON.stringify([{ categoria_id: 'cat-combustivel', valor: 50 }, { categoria_id: 'cat-casa', valor: 150 }]) },
+      { id: 'c', cartao_id: 'c1', data: '2026-08-12', descricao: 'TV', valor: 400, parcelas: 4, tipo: 'compra', categoria_id: 'cat-casa' },
+      { id: 'd', cartao_id: 'c1', data: '2026-11-12', descricao: 'MP*ELITE', valor: 900, parcelas: 1, tipo: 'compra', categoria_id: 'cat-maquininha', pessoa_id: 'p', pessoa_valor: 600 },
+      { id: 'e', cartao_id: 'c1', data: '2026-11-12', descricao: 'ENCARGOS', valor: 12.5, parcelas: 1, tipo: 'encargo', categoria_id: 'cat-tarifas' }] };
+  const it = E.itensCategoria(db, '2026-12', 'cat-combustivel');
+  assert.deepEqual(it.map(i => [i.descricao, i.valor, i.dividida]), [['POSTO', 300, false], ['LOJA', 50, true]]);
+  assert.equal(E.itensCategoria(db, '2026-12', 'cat-maquininha')[0].valor, 300);   // só a sua parte
+  const d = E.dicasMes(db, '2026-12', '2026-12-20');
+  const t = d.dicas.map(x => x.titulo).join(' | ');
+  assert.match(t, /fatura venceu sem marcar como paga/);
+  assert.match(t, /600,00 a receber de outras pessoas/);
+  assert.match(t, /12,50 de juros/);
+  assert.ok(d.dicas.length <= 4);
+  assert.equal(d.receber, 600);
+  const d2 = E.dicasMes(db, '2026-11', '2026-11-01');
+  assert.match(d2.dicas.map(x => x.titulo).join(' | '), /Em dez\/2026 sobram|no azul|Maquininha|sem marcar/);
+});
+
+test('data base e saldo anterior da pessoa: entra como resíduo na cobrança do primeiro mês', () => {
+  const db = { config: [{ id: 'data_base', valor: '2026-12' }], cartoes: [cartao], pessoas: [{ id: 'p', nome: 'Gracia', saldo_inicial: 250 }, { id: 'q', nome: 'Paulo', saldo_inicial: -40 }],
+    compras: [{ id: 'a', cartao_id: 'c1', data: '2026-11-11', descricao: 'LOJA', valor: 160, parcelas: 1, tipo: 'compra', pessoa_id: 'p', pessoa_valor: 160 }] };
+  assert.equal(E.dataBase(db), '2026-12');
+  const cb = E.cobrancaMes(db, 'p', '2026-12', '2026-12-20');
+  assert.equal(cb.anterior, 250); assert.equal(cb.totalMes, 160); assert.equal(cb.aPagar, 410);
+  const d = E.devedores(db, '2026-12-20');
+  assert.equal(d.find(x => x.pessoa.id === 'p').lancamentos[0].obs, 'Saldo anterior');
+  assert.equal(d.find(x => x.pessoa.id === 'p').lancamentos[0].data, '2026-11-30');
+  assert.equal(E.cobrancaMes(db, 'q', '2026-12', '2026-12-20').aPagar, -40);   // você devia 40 a ele
+});
+
+test('dívidas: maquininha que veio na fatura entra em "Eu devo" (só a sua parte), no mês de referência', () => {
+  const db = { cartoes: [cartao], pessoas: [{ id: 'p', nome: 'Mãe' }], compras: [
+    { id: 'a', cartao_id: 'c1', data: '2026-04-22', descricao: 'MP *ELITE', valor: 2024, parcelas: 4, fatura_mes: '2026-12', parcela_ini: 7, parcela_total: 10, tipo: 'compra', categoria_id: 'cat-maquininha' },
+    { id: 'b', cartao_id: 'c1', data: '2026-11-10', descricao: 'MP*MADAME', valor: 600, parcelas: 6, tipo: 'compra', categoria_id: 'cat-maquininha', pessoa_id: 'p', pessoa_valor: 300 },
+    { id: 'c', cartao_id: 'c1', data: '2026-11-10', descricao: 'LOJA', valor: 100, parcelas: 1, tipo: 'compra', categoria_id: 'cat-casa' }] };
+  const d = E.dividasCartao(db, '2026-12');
+  assert.deepEqual(d.map(x => [x.nome, x.noMes, x.n, x.total, x.saldo, x.quitacao]), [['MP *ELITE', 506, 7, 10, 1518, '2027-03'], ['MP*MADAME', 50, 1, 6, 250, '2027-05']]);
+  assert.equal(E.dividasCartao(db, '2027-04').length, 1);   // a ELITE terminou em mar/2027
+});
