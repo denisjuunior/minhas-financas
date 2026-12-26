@@ -401,7 +401,9 @@
       .sort(function (a, b) { return a.vencimento < b.vencimento ? -1 : a.vencimento > b.vencimento ? 1 : 0; });
     var totFaturas = r2(faturas.reduce(function (s, f) { return s + f.total; }, 0));
     // Leva 3.1: no mês entra só o crédito do líquido (consignados ficam na vida profissional, já descontados)
-    var entra = r2(h.liquido + totAvulsas - cl.valor);
+    var recMov = r2((db.movimentos || []).filter(function (m) { return vivo(m) && m.tipo === 'receita' && String(m.data).slice(0, 7) === mes; }).reduce(function (s0, m) { return s0 + num(m.valor); }, 0));
+    var gc = gastosContasMes(db, mes);   // Leva 5: gastos nas contas (extrato e despesas à mão)
+    var entra = r2(h.liquido + totAvulsas - cl.valor + recMov);
     var terminam = [];
     (db.emprestimos || []).forEach(function (e) {
       if (!vivo(e) || !e.primeira) return;
@@ -411,8 +413,9 @@
     return {
       mes: mes, holerite: h, avulsas: avulsas, totalAvulsas: totAvulsas, carneLeao: cl,
       entra: entra, salario: h.liquido,
-      comprometido: { emprestimos: fora, foraDaFolha: totFora, faturas: faturas, totalFaturas: totFaturas, total: r2(totFora + totFaturas) },
-      sobra: r2(entra - totFora - totFaturas), terminam: terminam
+      receitasConta: recMov,
+      comprometido: { emprestimos: fora, foraDaFolha: totFora, faturas: faturas, totalFaturas: totFaturas, contas: gc.total, itensContas: gc.itens, total: r2(totFora + totFaturas + gc.total) },
+      sobra: r2(entra - totFora - totFaturas - gc.total), terminam: terminam
     };
   }
   /** Próximos n meses (receitas avulsas só entram no mês em que foram lançadas). */
@@ -883,6 +886,7 @@
       });
     });
     (db.despesas || []).filter(vivo).forEach(function (d) { if (String(d.data).slice(0, 7) === mes) { var cat = d.categoria_id || ''; g[cat] = r2((g[cat] || 0) + num(d.valor)); } });   // Leva 4.2: pagas fora do cartão
+    (db.movimentos || []).filter(vivo).forEach(function (m) { if ((m.tipo === 'gasto' || (m.tipo === 'estorno' && m.categoria_id)) && String(m.data).slice(0, 7) === mes) { var cat = m.categoria_id || ''; g[cat] = r2((g[cat] || 0) - num(m.valor)); } });   // Leva 5: extrato
     return g;
   }
 
@@ -921,6 +925,10 @@
       });
       Object.keys(agg).forEach(function (id) { linhas.push(agg[id]); });
     });
+    (db.movimentos || []).filter(vivo).forEach(function (m) {
+      if (m.tipo !== 'gasto' || !m.ir_tipo || !TIPOS_IR[m.ir_tipo] || String(m.data).slice(0, 4) !== ano) return;
+      linhas.push({ origem: 'mov', id: m.id, data: m.data, descricao: m.fantasia || m.detalhe || m.descricao, obs: m.obs || '', tipo: m.ir_tipo, prestador: m.ir_prestador || '', doc: m.ir_doc || '', beneficiario: m.ir_beneficiario || '', anexos: '', valor: r2(-num(m.valor)), parcelas: [] });
+    });
     (db.despesas || []).filter(vivo).forEach(function (d) {
       if (!d.ir_tipo || !TIPOS_IR[d.ir_tipo] || String(d.data).slice(0, 4) !== ano) return;
       linhas.push({ origem: 'avulsa', id: d.id, data: d.data, descricao: d.descricao, obs: d.obs || '', tipo: d.ir_tipo, prestador: d.ir_prestador || '', doc: d.ir_doc || '', beneficiario: d.ir_beneficiario || '', anexos: d.ir_anexo || '', valor: r2(num(d.valor)), parcelas: [] });
@@ -952,6 +960,12 @@
       });
     });
     (db.despesas || []).filter(vivo).forEach(function (d) { if (String(d.data).slice(0, 7) === mes && ((d.categoria_id || '') === catId || (catId && raizCategoria(db, d.categoria_id) === catId))) out.push({ categoria_id: d.categoria_id || '', origem: 'avulsa', id: d.id, data: d.data, descricao: d.descricao, obs: d.obs || '', cartao: '', n: 1, total: 1, valor: r2(num(d.valor)), inteiro: r2(num(d.valor)) }); });
+    (db.movimentos || []).filter(vivo).forEach(function (m) {
+      if (!(m.tipo === 'gasto' || (m.tipo === 'estorno' && m.categoria_id)) || String(m.data).slice(0, 7) !== mes) return;
+      if (!((m.categoria_id || '') === catId || (catId && raizCategoria(db, m.categoria_id) === catId))) return;
+      var ct = (db.contas || []).find(function (x) { return x.id === m.conta_id; });
+      out.push({ categoria_id: m.categoria_id || '', fantasia: m.fantasia || '', origem: 'mov', id: m.id, data: m.data, descricao: m.descricao + (m.detalhe ? ' · ' + m.detalhe : ''), obs: m.obs || '', cartao: ct ? (ct.apelido || ct.banco) : 'conta', n: 1, total: 1, valor: r2(-num(m.valor)), inteiro: r2(-num(m.valor)) });
+    });
     return out.sort(function (a, b) { return b.valor - a.valor || (a.data < b.data ? -1 : 1); });
   }
   /** Dicas do mês (no máximo 4, as mais importantes primeiro). nivel: alerta | atencao | dica | bom. */
@@ -1044,8 +1058,76 @@
       var ct = (db.contas || []).find(function (x) { return x.id === d.conta_id; });
       out.push({ origem: 'avulsa', id: d.id, data: d.data, descricao: d.descricao, fantasia: d.fantasia || '', obs: d.obs || '', onde: ct ? (ct.apelido || ct.banco) : 'fora do cartão', valor: r2(num(d.valor)), parcelas: 1, parcela_ini: 1, parcela_total: 1, compra: d });
     });
+    (db.movimentos || []).filter(vivo).forEach(function (m) {
+      if (f.cartao_id) return; if (f.conta_id && f.conta_id !== m.conta_id) return;
+      if (f.pessoa === 'minha' && m.pessoa_id) return; if (f.pessoa === 'outras' && !m.pessoa_id) return;
+      if (f.pessoa && f.pessoa !== 'minha' && f.pessoa !== 'outras' && m.pessoa_id !== f.pessoa) return;
+      var m2 = Object.assign({}, m, { descricao: m.descricao + ' ' + (m.detalhe || ''), pessoa_id: '' });
+      if (!bate(m2)) return;
+      var ct = (db.contas || []).find(function (x) { return x.id === m.conta_id; });
+      out.push({ origem: 'mov', id: m.id, data: m.data, descricao: m.descricao + (m.detalhe ? ' · ' + m.detalhe : ''), fantasia: m.fantasia || '', obs: m.obs || '', onde: ct ? (ct.apelido || ct.banco) : 'conta', valor: r2(-num(m.valor)), parcelas: 1, parcela_ini: 1, parcela_total: 1, compra: m, tipoMov: m.tipo });
+    });
     out.sort(function (a, b) { return a.data < b.data ? 1 : a.data > b.data ? -1 : String(a.descricao).localeCompare(String(b.descricao)); });
     return { itens: out, total: r2(out.reduce(function (s0, x) { return s0 + x.valor; }, 0)) };
+  }
+
+  /* ---------------- Leva 5: movimentos de conta (extratos) ---------------- */
+  var TIPOS_MOV = { gasto: 'Gasto', fatura: 'Pagamento de fatura', transferencia: 'Entre minhas contas', pessoa: 'De/para uma pessoa (me deve)', emprestimo: 'Parcela de empréstimo', receita: 'Receita', salario: 'Salário (já contado)', estorno: 'Estorno / reembolso', ignorar: 'Não contar' };
+  function chaveMov(contaId, it, ordem) {
+    return ['m', contaId, it.data, Math.round(num(it.valor) * 100), String(it.descricao || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20), String(it.detalhe || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20), ordem || 1].join('|');
+  }
+  function semAcento(s) { return String(s || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+  /** Sugestão para um lançamento do extrato: o que é, categoria, pessoa, cartão (pagamento de fatura). */
+  function sugerirMov(db, it, titular) {
+    var detLimpo = String(it.detalhe || '').replace(/^\d{2}\/\d{2}(\s+\d{2}:\d{2})?\s+/, '');   // débito: "11/12 loja"
+    var d = semAcento(it.descricao), det = semAcento(detLimpo), tudo = d + ' ' + det, entrada = num(it.valor) > 0;
+    var contra = chaveLoja(detLimpo || it.descricao.replace(/^(PIX|TED|DOC)\s+(RECEBIDO|ENVIADO|RECEBIDA|AGENDADO|AUTOMATICO ENVIADO)\s*/i, ''));
+    var r = (db.regras || []).filter(vivo).find(function (x) { return x.loja === contra && x.mov_tipo; });
+    if (r) return { tipo: r.mov_tipo, categoria_id: r.categoria_id || '', pessoa_id: r.pessoa_id || '', fantasia: r.fantasia || '', fonte: 'aprendido', contra: contra };
+    var out = { tipo: entrada ? 'receita' : 'gasto', categoria_id: '', pessoa_id: '', fantasia: '', fonte: 'dica', contra: contra };
+    var tit = semAcento(titular || '').split(/\s+/).filter(function (w) { return w.length > 2; });
+    if (tit.length >= 2 && tit.slice(0, 2).every(function (w) { return tudo.indexOf(w) >= 0; })) { out.tipo = 'transferencia'; return out; }
+    if (/PAGAMENTO (CARTAO|DE FATURA|FATURA)|PAG(TO)? FAT/.test(d)) {
+      out.tipo = 'fatura';
+      var alvo = null;   // a fatura não paga com o mesmo valor
+      (db.cartoes || []).filter(vivo).forEach(function (c) { [-1, 0, 1].forEach(function (k) { var m = mesAdd(mesDe(it.data), k), f = fatura(db, c.id, m); if (!alvo && f.total > 0 && Math.abs(f.total + num(it.valor)) < 0.015) alvo = { cartao_id: c.id, mes: m }; }); });
+      if (alvo) { out.cartao_id = alvo.cartao_id; out.fatura_mes = alvo.mes; }
+      return out;
+    }
+    if (/JUROS|IOF|TARIFA|ENCARGO|ANUIDADE/.test(d)) { out.tipo = 'gasto'; out.categoria_id = 'cat-tarifas'; return out; }
+    if (/TED RECEBIDA|SALARIO|VENCIMENTO/.test(d) && /PREFEITURA|MUNICIPIO|RIOPRETOPREV/.test(tudo)) { out.tipo = 'salario'; return out; }
+    var pes = (db.pessoas || []).filter(vivo).find(function (p) { var n = semAcento(p.nome).split(/\s+/); return n[0].length > 2 && det.indexOf(n[0]) === 0 && (n.length < 2 || det.indexOf(n[n.length - 1].slice(0, 4)) >= 0 || n.length === 1); });
+    if (pes) { out.tipo = 'pessoa'; out.pessoa_id = pes.id; return out; }
+    if (/ESTORNO|DEVOLUC|REEMBOLSO|MELIUZ|CASHBACK/.test(tudo) && entrada) { out.tipo = 'estorno'; out.categoria_id = /MELIUZ|CASHBACK/.test(tudo) ? 'cat-cashback' : ''; return out; }
+    if (/DEP DINHEIRO/.test(d)) { out.tipo = 'transferencia'; return out; }
+    if (!entrada) { var s0 = sugerir(db, det || d); out.categoria_id = s0.categoria_id; out.fantasia = s0.fantasia || ''; }
+    return out;
+  }
+  /** Transforma a leitura do extrato em movimentos para gravar (só os novos e a partir da trava). */
+  function movimentosDaImportacao(db, contaId, leitura, escolhas, idNovo) {
+    var existentes = {}, conta = {}, novos = [], repetidos = [], antes = 0;
+    (db.movimentos || []).forEach(function (m) { if (vivo(m) && m.chave) existentes[m.chave] = m; });
+    (leitura.itens || []).forEach(function (it, i) {
+      var base = chaveMov(contaId, it, 0); conta[base] = (conta[base] || 0) + 1;
+      var ch = chaveMov(contaId, it, conta[base]);
+      if (it.antes) { antes++; return; }
+      var e = (escolhas && escolhas[i]) || {};
+      if (existentes[ch]) { repetidos.push({ i: i, mov: existentes[ch] }); return; }
+      if (e.ignorar) return;
+      var tipo = e.tipo || (num(it.valor) > 0 ? 'receita' : 'gasto');
+      novos.push({ id: idNovo ? idNovo() : 'mov-' + i, conta_id: contaId, data: it.data, descricao: it.descricao, detalhe: it.detalhe || '', valor: r2(num(it.valor)), tipo: tipo,
+        categoria_id: tipo === 'gasto' || tipo === 'receita' || tipo === 'estorno' ? e.categoria_id || '' : '', pessoa_id: tipo === 'pessoa' ? e.pessoa_id || '' : '', cartao_id: tipo === 'fatura' ? e.cartao_id || '' : '', fatura_mes: tipo === 'fatura' ? e.fatura_mes || '' : '',
+        fantasia: String(e.fantasia || '').trim(), obs: String(e.obs || '').trim(), chave: ch,
+        ir_tipo: tipo === 'gasto' ? e.ir_tipo || '' : '', ir_prestador: e.ir_tipo ? e.ir_prestador || '' : '', ir_doc: e.ir_tipo ? e.ir_doc || '' : '', ir_beneficiario: e.ir_tipo ? e.ir_beneficiario || '' : '' });
+    });
+    return { novos: novos, repetidos: repetidos, antes: antes };
+  }
+  /** Gastos nas contas no mês (movimentos "gasto" e despesas lançadas à mão): entram no comprometido do Mês. */
+  function gastosContasMes(db, mes) {
+    var t = 0, l = [];
+    (db.movimentos || []).filter(vivo).forEach(function (m) { if (m.tipo === 'gasto' && String(m.data).slice(0, 7) === mes) { t += -num(m.valor); l.push(m); } });
+    (db.despesas || []).filter(vivo).forEach(function (d) { if (String(d.data).slice(0, 7) === mes) { t += num(d.valor); l.push(d); } });
+    return { total: r2(t), itens: l };
   }
 
   function cmpVersao(a, b) {
@@ -1071,7 +1153,7 @@
     taxaImplicita: taxaImplicita, parcelaPrice: parcelaPrice, situacaoEmprestimo: situacaoEmprestimo, TIPOS_EMP: TIPOS_EMP,
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
     CATEGORIAS_PADRAO: CATEGORIAS_PADRAO, chaveLoja: chaveLoja, categorias: categorias, sugerir: sugerir, chaveCompra: chaveCompra, compraDaImportacao: compraDaImportacao,
-    rateioValido: rateioValido, rateioDe: rateioDe, dataBase: dataBase, dividasCartao: dividasCartao, partesPessoas: partesPessoas, raizCategoria: raizCategoria, buscar: buscar, itensCategoria: itensCategoria, dicasMes: dicasMes, TIPOS_IR: TIPOS_IR, docOk: docOk, relatorioIR: relatorioIR, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
+    rateioValido: rateioValido, rateioDe: rateioDe, TIPOS_MOV: TIPOS_MOV, chaveMov: chaveMov, sugerirMov: sugerirMov, movimentosDaImportacao: movimentosDaImportacao, gastosContasMes: gastosContasMes, dataBase: dataBase, dividasCartao: dividasCartao, partesPessoas: partesPessoas, raizCategoria: raizCategoria, buscar: buscar, itensCategoria: itensCategoria, dicasMes: dicasMes, TIPOS_IR: TIPOS_IR, docOk: docOk, relatorioIR: relatorioIR, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
     TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, cmpVersao: cmpVersao
   };
 });

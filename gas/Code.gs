@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.10.0';
+var VERSAO_API = '1.11.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -45,16 +45,18 @@ var TABELAS = {
                       'tipo', 'moeda', 'saldos_moedas'],   // Leva 3.5: conta digital multimoeda
   // Leva 4 — despesas e o que me devem
   categorias:        ['id', 'nome', 'cor', 'ordem', 'atualizado_em', 'excluido', 'pai_id'],   // Leva 4.4: subcategoria
-  regras:            ['id', 'loja', 'categoria_id', 'pessoa_id', 'atualizado_em', 'excluido', 'ir_tipo', 'ir_prestador', 'ir_doc', 'fantasia'],   // aprendizado: loja → categoria (e pessoa)
+  regras:            ['id', 'loja', 'categoria_id', 'pessoa_id', 'atualizado_em', 'excluido', 'ir_tipo', 'ir_prestador', 'ir_doc', 'fantasia', 'mov_tipo'],   // aprendizado: loja → categoria (e pessoa)
   pessoas:           ['id', 'nome', 'relacao', 'telefone', 'obs', 'atualizado_em', 'excluido', 'saldo_inicial', 'saldo_inicial_em', 'saldo_inicial_obs'],   // Leva 4.3: saldo antes do início do controle
   pessoa_lanc:       ['id', 'pessoa_id', 'data', 'tipo', 'valor', 'conta_id', 'obs', 'atualizado_em', 'excluido'],   // tipo: recebi | emprestei
   // Leva 4.2 — despesas pagas fora do cartão (PIX, boleto, dinheiro)
   despesas:          ['id', 'data', 'descricao', 'valor', 'categoria_id', 'conta_id', 'obs', 'atualizado_em', 'excluido', 'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'ir_anexo', 'fantasia'],
-  importacoes:       ['id', 'cartao_id', 'mes', 'banco', 'vencimento', 'total', 'soma', 'linhas', 'novas', 'repetidas', 'arquivo', 'atualizado_em', 'excluido']
+  importacoes:       ['id', 'cartao_id', 'mes', 'banco', 'vencimento', 'total', 'soma', 'linhas', 'novas', 'repetidas', 'arquivo', 'atualizado_em', 'excluido', 'conta_id'],
+  // Leva 5 — lançamentos dos extratos das contas (valor com sinal: + entrou, - saiu)
+  movimentos:        ['id', 'conta_id', 'data', 'descricao', 'detalhe', 'valor', 'tipo', 'categoria_id', 'pessoa_id', 'cartao_id', 'fatura_mes', 'fantasia', 'obs', 'chave', 'importacao_id', 'lanc_id', 'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'atualizado_em', 'excluido']
 };
 var NOMES_ABAS = { config: 'Config', tabelas_fiscais: 'Tabelas_Fiscais', rubricas: 'Rubricas', aumentos: 'Aumentos',
   receitas: 'Receitas_Avulsas', emprestimos: 'Emprestimos', emprestimo_pagtos: 'Emprestimo_Pagtos', cartoes: 'Cartoes', compras: 'Compras', faturas: 'Faturas', contas: 'Contas',
-  categorias: 'Categorias', regras: 'Regras_Categoria', pessoas: 'Pessoas', pessoa_lanc: 'Pessoas_Lancamentos', importacoes: 'Importacoes', despesas: 'Despesas' };
+  categorias: 'Categorias', regras: 'Regras_Categoria', pessoas: 'Pessoas', pessoa_lanc: 'Pessoas_Lancamentos', importacoes: 'Importacoes', despesas: 'Despesas', movimentos: 'Movimentos' };
 var CAMPOS_BOOL = { bloqueado: 1, excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1, cobranded: 1, paga: 1, sem_limite: 1 };
 var CAMPOS_NUM = { valor: 1, pct: 1, parte_pct: 1, livro_caixa: 1, parcelas: 1, parcela_valor: 1, taxa_am: 1, cet_am: 1,
   pts_por_dolar: 1, anuidade: 1, anuidade_desc: 1, anuidade_mensal: 1, vip_acessos: 1, limite_total: 1, dia_fechamento: 1, dia_vencimento: 1, pago_valor: 1, quantidade: 1,
@@ -68,7 +70,8 @@ var TIPOS_VALIDOS = {
   cartoes: { funcao: { credito: 1, debito: 1, multiplo: 1 } },
   compras: { tipo: { compra: 1, credito: 1, encargo: 1, anuidade: 1, saldo: 1 }, ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } },
   pessoa_lanc: { tipo: { recebi: 1, emprestei: 1 } },
-  despesas: { ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } }
+  despesas: { ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } },
+  movimentos: { tipo: { gasto: 1, fatura: 1, transferencia: 1, pessoa: 1, emprestimo: 1, receita: 1, salario: 1, estorno: 1, ignorar: 1 }, ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } }
 };
 var LIMITE_CELULA_ = 48000;   // o Sheets aceita no máximo 50.000 caracteres por célula
 
@@ -238,6 +241,7 @@ function validar_(tabela, r) {
   if (tabela === 'compras' && !(Number(r.valor) > 0 || (r.tipo === 'credito' && Number(r.valor) < 0))) throw erro_('registro_invalido', 'Compra sem valor.');   // Leva 4: estorno/crédito é negativo
   if (tabela === 'compras' && r.fatura_mes && !/^\d{4}-\d{2}$/.test(String(r.fatura_mes))) throw erro_('registro_invalido', 'Mês da fatura inválido na compra.');
   if (tabela === 'pessoa_lanc' && !(Number(r.valor) > 0)) throw erro_('registro_invalido', 'Lançamento sem valor.');
+  if (tabela === 'movimentos' && !(Math.abs(Number(r.valor)) > 0)) throw erro_('registro_invalido', 'Movimento sem valor.');
   if (tabela === 'despesas' && !(Number(r.valor) > 0)) throw erro_('registro_invalido', 'Despesa sem valor.');
   if ((tabela === 'compras' || tabela === 'despesas') && r.ir_anexo && typeof r.ir_anexo === 'object') r.ir_anexo = JSON.stringify(r.ir_anexo);
   if (tabela === 'cartoes' && r.gastos && typeof r.gastos === 'object') r.gastos = JSON.stringify(r.gastos);

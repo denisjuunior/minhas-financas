@@ -181,6 +181,74 @@
       pagamentos: pagamentos, pagoAnterior: r2(pagamentos.reduce(function (s, p) { return s + p.valor; }, 0)) };
   }
 
+
+  /* ---------------- Leva 5: extratos de conta corrente ---------------- */
+  var RE_RS = /-?R\$\s?\d{1,3}(?:\.\d{3})*,\d{2}/g;
+  function rs(s) { var neg = /^-/.test(s), v = Number(String(s).replace(/[^\d,]/g, '').replace(',', '.')); return neg ? -v : v; }
+  function dmy(s) { var m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(s); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; }
+  /** Santander, extrato do app: título acima da linha da data, detalhe abaixo; valores "R$ 1,00" / "-R$ 1,00". */
+  function extratoSantanderApp(ls) {
+    var tudo = ls.map(function (l) { return l.texto; }).join('\n');
+    var per = /Per.{0,3}odo:\s*(\d{2}\/\d{2}\/\d{4})\s*a\s*(\d{2}\/\d{2}\/\d{4})/.exec(tudo), conta = /Conta:\s*([\d.\-]+)/.exec(tudo), ag = /Ag.{0,4}ncia:\s*(\d+)/.exec(tudo);
+    var saldoIni = null, saldoFim = null;
+    ls.forEach(function (l, i) { if (/Saldo inicial/i.test(l.texto) && ls[i + 1]) { var v = ls[i + 1].texto.match(RE_RS); if (v && v.length >= 4) { saldoIni = rs(v[0]); saldoFim = rs(v[3]); } } });
+    var itens = [];
+    ls.forEach(function (l, i) {
+      var p0 = l.its[0]; if (!p0 || !/^\d{2}\/\d{2}\/\d{4}$/.test(p0.s) || p0.x > 60) return;
+      var vals = l.its.filter(function (it) { return /R\$/.test(it.s) && RE_RS.test(it.s.replace(/\s+/g, ' ')); }); RE_RS.lastIndex = 0;
+      var mv = l.its.filter(function (it) { return it.x > 380 && it.x < 470 && /R\$/.test(it.s); })[0], sd = l.its.filter(function (it) { return it.x >= 470 && /R\$/.test(it.s); })[0];
+      if (!mv) return;
+      var inline = l.its.filter(function (it) { return it.x > 100 && it.x < 380; }).map(function (it) { return it.s; }).join(' ');
+      var titulo = '', detalhe = [];
+      for (var j = i - 1; j >= 0 && ls[j].pagina === l.pagina && l.y - ls[j].y <= 14; j--) { if (ls[j].its[0] && ls[j].its[0].x > 100) titulo = ls[j].texto; }
+      for (var k = i + 1, ult = l.y; k < ls.length && ls[k].pagina === l.pagina && ls[k].y - ult <= 12 && ls[k].its[0] && ls[k].its[0].x > 100 && !ls.slice(k + 1, k + 2).some(function (n) { return n.pagina === l.pagina && n.its[0] && /^\d{2}\/\d{2}\/\d{4}$/.test(n.its[0].s) && n.y - ls[k].y <= 12; }); k++) { detalhe.push(ls[k].texto); ult = ls[k].y; }
+      itens.push({ data: dmy(p0.s), descricao: (titulo || inline || 'Movimento').trim(), detalhe: detalhe.join(' · ').trim(), valor: rs(mv.s.replace(/\s+/g, ' ')), saldo: sd ? rs(sd.s.replace(/\s+/g, ' ')) : null });
+    });
+    itens.reverse();   // o app lista do mais novo para o mais antigo
+    return { banco: 'santander', bancoNome: 'Santander', modelo: 'app', agencia: ag ? ag[1] : '', conta: conta ? conta[1] : '', de: per ? dmy(per[1]) : '', ate: per ? dmy(per[2]) : '', saldoInicial: saldoIni, saldoFinal: saldoFim, itens: itens };
+  }
+  /** Santander, extrato consolidado (mensal): data só na primeira linha do dia; valor com "-" no fim; detalhe na linha de baixo. */
+  function extratoSantanderConsolidado(ls) {
+    var tudo = ls.map(function (l) { return l.texto; }).join('\n');
+    var mesAno = /(janeiro|fevereiro|mar.o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\/(\d{4})/i.exec(tudo);
+    var MESES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+    var ano = mesAno ? Number(mesAno[2]) : new Date().getFullYear(), mesN = mesAno ? MESES.indexOf(mesAno[1].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')) + 1 : 0;
+    var conta = /Conta Corrente\s*\n?\s*(\d{4})\s+([\d.\-]+)/.exec(tudo);
+    var din2 = function (s) { var m = /^(\d{1,3}(?:\.\d{3})*,\d{2})(-)?$/.exec(String(s).trim()); return m ? (m[2] ? -1 : 1) * Number(m[1].replace(/\./g, '').replace(',', '.')) : null; };
+    var dataDe = function (ddmm) { var d = Number(ddmm.slice(0, 2)), m = Number(ddmm.slice(3, 5)), a = ano - (mesN && m > mesN ? 1 : 0); return a + '-' + ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2); };
+    var dentro = false, acabou = false, dia = '', itens = [], ult = null, saldoIni = null, saldoFim = null, de = '', ate = '';
+    ls.forEach(function (l) {
+      if (acabou) return;
+      var t = l.texto;
+      if (/^Movimenta..o$/i.test(t.trim()) && !dentro) { dentro = true; return; }
+      if (!dentro) return;
+      var ms = /SALDO EM (\d{2}\/\d{2})\s+([\d.,]+-?)/.exec(t);
+      if (ms) { if (saldoIni == null) { saldoIni = din2(ms[2]); de = dataDe(ms[1]); } else { saldoFim = din2(ms[2]); ate = dataDe(ms[1]); acabou = true; } return; }
+      var its = l.its, p0 = its[0]; if (!p0) return;
+      var temData = /^\d{2}\/\d{2}$/.test(p0.s) && p0.x < 50;
+      var desc = its.filter(function (it) { return it.x >= 60 && it.x < 290; }).map(function (it) { return it.s; }).join(' ').trim();
+      var mov = its.filter(function (it) { return it.x >= 400 && it.x < 480 && din2(it.s) != null; })[0], sd = its.filter(function (it) { return it.x >= 490 && din2(it.s) != null; })[0];
+      if (temData) dia = p0.s;
+      if (mov && desc) { ult = { data: dataDe(dia), descricao: desc, detalhe: '', valor: din2(mov.s), saldo: sd ? din2(sd.s) : null }; itens.push(ult); return; }
+      if (!mov && desc && ult && !temData && /^Data\b/.test(t) === false) ult.detalhe = (ult.detalhe ? ult.detalhe + ' · ' : '') + desc;
+    });
+    return { banco: 'santander', bancoNome: 'Santander', modelo: 'consolidado', agencia: conta ? conta[1] : '', conta: conta ? conta[2] : '', de: de, ate: ate, saldoInicial: saldoIni, saldoFinal: saldoFim, itens: itens };
+  }
+  /** Lê um extrato de conta em PDF. desde (AAAA-MM-DD): só devolve como "novos" os lançamentos a partir dessa data (trava do início do controle). */
+  function lerExtrato(paginas, desde) {
+    var ls = linhas(paginas), tudo = ls.map(function (l) { return l.texto; }).join('\n'), r = null;
+    if (/EXTRATO CONSOLIDADO INTELIGENTE/i.test(tudo)) r = extratoSantanderConsolidado(ls);
+    else if (/EXTRATO DE CONTA/i.test(tudo) && /DETALHE DOS MOVIMENTOS/i.test(tudo)) r = extratoSantanderApp(ls);
+    if (!r) return { erro: 'Não reconheci este extrato. Hoje leio o Santander (extrato do app e consolidado).' };
+    var soma = r2(r.itens.reduce(function (s0, it) { return s0 + it.valor; }, 0));
+    r.soma = soma; r.entradas = r2(r.itens.reduce(function (s0, it) { return s0 + (it.valor > 0 ? it.valor : 0); }, 0)); r.saidas = r2(r.itens.reduce(function (s0, it) { return s0 + (it.valor < 0 ? -it.valor : 0); }, 0));
+    r.confere = r.saldoInicial != null && r.saldoFinal != null && Math.abs(r.saldoInicial + soma - r.saldoFinal) < 0.015;
+    r.diferenca = r.saldoInicial != null && r.saldoFinal != null ? r2(r.saldoFinal - r.saldoInicial - soma) : null;
+    r.desde = desde || '';
+    r.itens.forEach(function (it) { it.descricao = it.descricao.replace(/\s+/g, ' ').toLocaleUpperCase('pt-BR'); it.detalhe = String(it.detalhe || '').replace(/\s+/g, ' ').trim(); it.antes = !!(desde && it.data < desde); });
+    return r;
+  }
+
   /** Chave para não importar duas vezes a mesma linha. */
   function chave(cartaoId, mes, it) {
     return [cartaoId, mes, it.data || '', String(it.descricao || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24), it.n + '/' + it.de, Math.round(it.valor * 100)].join('|');
@@ -192,5 +260,5 @@
       .replace(/\d+/g, ' ').replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 2).join(' ');
   }
 
-  return { ler: ler, linhas: linhas, chave: chave, loja: loja, parcelaDe: parcelaDe, BANCOS: BANCOS.map(function (b) { return b.nome; }) };
+  return { ler: ler, lerExtrato: lerExtrato, linhas: linhas, chave: chave, loja: loja, parcelaDe: parcelaDe, BANCOS: BANCOS.map(function (b) { return b.nome; }) };
 }));
