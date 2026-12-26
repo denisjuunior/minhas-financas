@@ -497,8 +497,8 @@
       usado += porFatura[m];
       if (m > aberta) futuras += porFatura[m];
     });
-    var total = num(c.limite_total);
-    return { total: total, usado: r2(usado), disponivel: r2(total - usado), futuras: r2(futuras), aberta: aberta, pct: total > 0 ? Math.min(100, Math.round(usado / total * 100)) : 0 };
+    var semLimite = bool(c.sem_limite), total = semLimite ? 0 : num(c.limite_total);   // Leva 3.6: sem limite pré-definido
+    return { semLimite: semLimite, total: total, usado: r2(usado), disponivel: r2(total - usado), futuras: r2(futuras), aberta: aberta, pct: total > 0 ? Math.min(100, Math.round(usado / total * 100)) : 0 };
   }
   /** Gasto em compras por mês de fatura {"AAAA-MM": valor} — é o que vai para o campo "gastos" do Minhas Milhas. */
   function gastosPorMes(db, cartaoId) {

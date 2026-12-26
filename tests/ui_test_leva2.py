@@ -45,6 +45,7 @@ try:
         ok(pg.locator('text=Cadastre um cartão primeiro').count() == 1, 'compra sem cartão pede cadastro')
 
         # 1) cartão: fecha dia 3, vence dia 10, limite 10.000
+        if pg.locator('#abasBancos').count(): pg.click('#abasBancos [data-v="cartoes"]')
         pg.click('text=+ Cartão')
         pg.fill('#f_nome', 'Nubank'); pg.fill('#f_banco', 'Nu'); pg.fill('#f_final', '1234')
         valor('#f_limite_txt', '1000000')
@@ -52,7 +53,7 @@ try:
         pg.click('.folha .cor >> nth=2')
         pg.screenshot(path=f'{OUT}/02-cartao-novo.png')
         salvar()
-        ok('Nubank' in pg.locator('#listaCartoes').inner_text(), 'cartão cadastrado')
+        pg.click('#abasBancos [data-v="cartoes"]'); ok('Nubank' in pg.locator('#listaCartoes').inner_text(), 'cartão cadastrado')
 
         # 2) compra parcelada 3x de 400 hoje
         pg.click('.nav .mais'); pg.click('.folha [data-a="novaCompra"]')
@@ -123,7 +124,7 @@ try:
         pg.screenshot(path=f'{OUT}/06-mes.png', full_page=True)
 
         # 8) editar compra e excluir
-        pg.click('.nav [data-t="cartoes"]'); pg.click('#listaCartoes .cc'); pg.click('[data-a="fatAberta"]') if pg.locator('[data-a="fatAberta"]').count() else None
+        pg.click('.nav [data-t="cartoes"]'); pg.click('#abasBancos [data-v="cartoes"]'); pg.click('#listaCartoes .cc'); pg.click('[data-a="fatAberta"]') if pg.locator('[data-a="fatAberta"]').count() else None
         pg.evaluate("MFApp.st.fatMes=''; MFApp.render()")
         n0 = pg.locator('#itensFatura .linha').count()
         pg.click('#itensFatura .linha:has-text("Farmácia")')
@@ -145,7 +146,7 @@ try:
 
         # 11) computador
         pg.set_viewport_size({'width': 1280, 'height': 860})
-        pg.click('.nav [data-t="cartoes"]'); pg.click('#listaCartoes .cc')
+        pg.click('.nav [data-t="cartoes"]'); pg.click('#abasBancos [data-v="cartoes"]'); pg.click('#listaCartoes .cc')
         pg.screenshot(path=f'{OUT}/07-desktop-fatura.png', full_page=True)
         ok(pg.locator('.nav [data-t="vida"]').is_visible(), 'no computador, Vida profissional no menu lateral')
         b.close()

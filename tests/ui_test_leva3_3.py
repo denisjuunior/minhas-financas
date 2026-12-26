@@ -26,7 +26,7 @@ try:
         def salvar(): pg.click('#btnSalvar'); pg.wait_for_timeout(250)
         def valor(sel, dig): pg.click(sel); pg.keyboard.type(dig)
 
-        pg.click('.nav [data-t="cartoes"]'); pg.click('[data-a="novoCartao"]')
+        pg.click('.nav [data-t="cartoes"]'); pg.click('#abasBancos [data-v="cartoes"]'); pg.click('[data-a="novoCartao"]')
         pg.fill('#f_nome', 'XP Visa Infinite'); pg.fill('#f_banco', 'XP'); pg.fill('#f_final', '4321')
         valor('#f_limite_txt', '1000000'); pg.fill('#f_dia_fechamento', '3'); pg.fill('#f_dia_vencimento', '10')
         pg.click('#f__validade'); pg.keyboard.type('0831')
@@ -52,7 +52,7 @@ try:
         c = pg.evaluate("MFStore.db.cartoes.filter(function(c){return c.nome==='XP Visa Infinite'})[0]")
         ok(c['bloqueado'] is False and c['validade_mes'] == '2032-09' and c['recebido_em'] == '', 'desbloqueado e validade nova')
         # Leva 3.4: função — débito não pede limite nem dias e não aparece nas compras
-        pg.click('.nav [data-t="cartoes"]'); pg.click('[data-a="novoCartao"]'); pg.fill('#f_nome', 'Débito Itaú')
+        pg.click('.nav [data-t="cartoes"]'); pg.click('#abasBancos [data-v="cartoes"]'); pg.click('[data-a="novoCartao"]'); pg.fill('#f_nome', 'Débito Itaú')
         ok(pg.locator('.folha [data-a="set"][data-f="funcao"].on').inner_text() == 'Crédito', 'cartão novo começa como Crédito')
         pg.click('.folha [data-a="set"][data-f="funcao"][data-v="debito"]'); pg.wait_for_timeout(100)
         ok(pg.locator('#f_limite_txt').count() == 0 and pg.locator('#f_dia_fechamento').count() == 0, 'débito: sem limite e sem dias da fatura')

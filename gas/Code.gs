@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.7.0';
+var VERSAO_API = '1.7.1';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -30,7 +30,7 @@ var TABELAS = {
   cartoes:           ['id', 'nome', 'banco', 'final', 'membro_id', 'adicionais', 'programa_id', 'pts_por_dolar', 'cobranded', 'cobrand_programa_id', 'anuidade', 'cor', 'obs', 'atualizado_em', 'excluido', 'foto', 'vip_programa', 'vip_acessos', 'vip_renova', 'vip_extras', 'vip_salas', 'link', 'anuidade_tipo', 'anuidade_desc', 'anuidade_cond', 'anuidade_ate', 'anuidade_inicio', 'cancelado_em', 'anuidade_mensal', 'anuidade_faixas', 'gastos',
                       'limite_total', 'dia_fechamento', 'dia_vencimento',
                       'bloqueado', 'recebido_em', 'validade_mes', 'status_em', 'funcao',
-                      'conta_id'],   // Leva 3.5: cartão ligado a uma conta (ex.: cartão Wise → conta Wise)   // Leva 3.3 (+ funcao na 3.4): situação do cartão, igual nos dois apps
+                      'conta_id', 'sem_limite'],   // Leva 3.6: sem_limite = sem limite pré-definido (ex.: Amex Platinum) · Leva 3.5: cartão ligado a uma conta (ex.: cartão Wise → conta Wise)   // Leva 3.3 (+ funcao na 3.4): situação do cartão, igual nos dois apps
   compras:           ['id', 'data', 'descricao', 'valor', 'parcelas', 'cartao_id', 'origem', 'obs', 'atualizado_em', 'excluido',
                       'moeda', 'valor_moeda', 'cotacao', 'iof_pct'],   // Leva 3.5: compra em moeda estrangeira (valor = em reais)
   faturas:           ['id', 'cartao_id', 'mes', 'paga', 'pago_valor', 'pago_em', 'obs', 'atualizado_em', 'excluido'],
@@ -41,7 +41,7 @@ var TABELAS = {
 };
 var NOMES_ABAS = { config: 'Config', tabelas_fiscais: 'Tabelas_Fiscais', rubricas: 'Rubricas', aumentos: 'Aumentos',
   receitas: 'Receitas_Avulsas', emprestimos: 'Emprestimos', emprestimo_pagtos: 'Emprestimo_Pagtos', cartoes: 'Cartoes', compras: 'Compras', faturas: 'Faturas', contas: 'Contas' };
-var CAMPOS_BOOL = { bloqueado: 1, excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1, cobranded: 1, paga: 1 };
+var CAMPOS_BOOL = { bloqueado: 1, excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1, cobranded: 1, paga: 1, sem_limite: 1 };
 var CAMPOS_NUM = { valor: 1, pct: 1, parte_pct: 1, livro_caixa: 1, parcelas: 1, parcela_valor: 1, taxa_am: 1, cet_am: 1,
   pts_por_dolar: 1, anuidade: 1, anuidade_desc: 1, anuidade_mensal: 1, vip_acessos: 1, limite_total: 1, dia_fechamento: 1, dia_vencimento: 1, pago_valor: 1, quantidade: 1,
   limite_especial: 1, valor_moeda: 1, cotacao: 1, iof_pct: 1, juros_am: 1, dia_cobranca: 1, dias_sem_juros: 1, iof_dia: 1, iof_adicional: 1, saldo: 1 };
@@ -333,21 +333,69 @@ function subpasta_(nome) {
   var pai = pastaPai_(), it = pai.getFoldersByName(nome);
   return it.hasNext() ? it.next() : pai.createFolder(nome);
 }
-/** Leva 3.5: cotações em reais (AwesomeAPI, cotação de compra). Cache de 1 hora. Devolve { cotacoes: { USD: { valor, em, fonte } } }. */
+/** Leva 3.5/3.6: cotações em reais. Tenta 3 fontes gratuitas, nesta ordem: AwesomeAPI → Frankfurter (BCE) → ExchangeRate-API.
+    Cache de 1 hora. Devolve { cotacoes: { USD: { valor, em, fonte } }, falhas: [...] }. */
+var FONTES_COTACAO_ = [
+  { nome: 'AwesomeAPI', url: function (l) { return 'https://economia.awesomeapi.com.br/json/last/' + l.map(function (m) { return m + '-BRL'; }).join(','); },
+    ler: function (j, l) { var o = {}; l.forEach(function (m) { var x = j[m + 'BRL']; if (x && Number(x.bid) > 0) o[m] = { valor: Number(x.bid), em: String(x.create_date || '').slice(0, 10) }; }); return o; } },
+  { nome: 'Frankfurter (BCE)', url: function (l) { return 'https://api.frankfurter.app/latest?from=BRL&to=' + l.join(','); },
+    ler: function (j, l) { var o = {}; l.forEach(function (m) { var r = j.rates && Number(j.rates[m]); if (r > 0) o[m] = { valor: 1 / r, em: String(j.date || '') }; }); return o; } },
+  { nome: 'ExchangeRate-API', url: function () { return 'https://open.er-api.com/v6/latest/BRL'; },
+    ler: function (j, l) { var o = {}, em = j.time_last_update_unix ? Utilities.formatDate(new Date(j.time_last_update_unix * 1000), 'America/Sao_Paulo', 'yyyy-MM-dd') : ''; l.forEach(function (m) { var r = j.rates && Number(j.rates[m]); if (r > 0) o[m] = { valor: 1 / r, em: em }; }); return o; } }
+];
+function buscarCotacoes_(lista) {
+  var out = {}, falhas = [], faltam = lista.slice();
+  for (var i = 0; i < FONTES_COTACAO_.length && faltam.length; i++) {
+    var f = FONTES_COTACAO_[i];
+    try {
+      var resp = UrlFetchApp.fetch(f.url(faltam), { muteHttpExceptions: true });
+      if (resp.getResponseCode() !== 200) { falhas.push(f.nome + ' (HTTP ' + resp.getResponseCode() + ')'); continue; }
+      var achou = f.ler(JSON.parse(resp.getContentText()), faltam);
+      Object.keys(achou).forEach(function (m) { out[m] = { valor: Math.round(achou[m].valor * 10000) / 10000, em: achou[m].em || Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd'), fonte: f.nome }; });
+      faltam = faltam.filter(function (m) { return !out[m]; });
+    } catch (e) { falhas.push(f.nome + ' (' + (e && e.message || e) + ')'); }
+  }
+  return { cotacoes: out, faltam: faltam, falhas: falhas };
+}
 function cotacoes_(moedas) {
   var lista = (moedas || []).map(function (m) { return String(m).toUpperCase(); }).filter(function (m) { return /^[A-Z]{3}$/.test(m) && m !== 'BRL'; }).slice(0, 20);
   if (!lista.length) return { cotacoes: {} };
   var cache = CacheService.getScriptCache(), chave = 'cot_' + lista.slice().sort().join('_'), guardado = cache.get(chave);
   if (guardado) return { cotacoes: JSON.parse(guardado) };
-  var resp = UrlFetchApp.fetch('https://economia.awesomeapi.com.br/json/last/' + lista.map(function (m) { return m + '-BRL'; }).join(','), { muteHttpExceptions: true });
-  if (resp.getResponseCode() !== 200) throw erro_('cotacao', 'Não consegui buscar as cotações agora (HTTP ' + resp.getResponseCode() + '). Informe à mão em Mais › Cotações.');
-  var j = JSON.parse(resp.getContentText()), out = {};
-  lista.forEach(function (m) {
-    var x = j[m + 'BRL'];
-    if (x && Number(x.bid) > 0) out[m] = { valor: Math.round(Number(x.bid) * 10000) / 10000, em: String(x.create_date || '').slice(0, 10), fonte: 'AwesomeAPI' };
+  var r = buscarCotacoes_(lista);
+  if (!Object.keys(r.cotacoes).length) throw erro_('cotacao', 'Não consegui buscar as cotações agora (' + r.falhas.join('; ') + '). Informe à mão em Mais › Cotações.');
+  cache.put(chave, JSON.stringify(r.cotacoes), 3600);
+  return { cotacoes: r.cotacoes, faltam: r.faltam };
+}
+/** Moedas em uso na planilha: saldos das contas, compras e as cotações já guardadas. */
+function moedasEmUso_(d) {
+  var m = {};
+  d.contas.forEach(function (c) {
+    if (c.excluido) return;
+    if (c.moeda && c.moeda !== 'BRL') m[c.moeda] = 1;
+    try { (JSON.parse(c.saldos_moedas || '[]') || []).forEach(function (x) { if (x && x.moeda && x.moeda !== 'BRL') m[x.moeda] = 1; }); } catch (e) {}
   });
-  cache.put(chave, JSON.stringify(out), 3600);
-  return { cotacoes: out };
+  d.compras.forEach(function (k) { if (!k.excluido && k.moeda && k.moeda !== 'BRL') m[k.moeda] = 1; });
+  d.config.forEach(function (c) { if (c.id === 'cotacoes') { try { Object.keys(JSON.parse(c.valor || '{}')).forEach(function (k) { m[k] = 1; }); } catch (e) {} } });
+  return Object.keys(m).filter(function (x) { return /^[A-Z]{3}$/.test(x); }).sort();
+}
+/** Roda sozinho a cada 6 horas (gatilho criado pelo setup): atualiza as cotações na planilha; o app recebe na próxima sincronização. */
+function atualizarCotacoesAgora() {
+  var d = pull_('').dados, lista = moedasEmUso_(d);
+  if (!lista.length) return { atualizadas: 0 };
+  var r = buscarCotacoes_(lista);
+  if (!Object.keys(r.cotacoes).length) { Logger.log('Cotações: nenhuma fonte respondeu — ' + r.falhas.join('; ')); return { atualizadas: 0, falhas: r.falhas }; }
+  var atual = {}; d.config.forEach(function (c) { if (c.id === 'cotacoes') { try { atual = JSON.parse(c.valor || '{}') || {}; } catch (e) {} } });
+  Object.keys(r.cotacoes).forEach(function (m) { atual[m] = r.cotacoes[m]; });
+  push_([{ tabela: 'config', registro: { id: 'cotacoes', valor: JSON.stringify(atual), atualizado_em: agoraISO_() } }]);
+  Logger.log('Cotações atualizadas: ' + Object.keys(r.cotacoes).map(function (m) { return m + ' ' + r.cotacoes[m].valor + ' (' + r.cotacoes[m].fonte + ')'; }).join(', '));
+  return { atualizadas: Object.keys(r.cotacoes).length };
+}
+/** Garante um (só um) gatilho de 6 em 6 horas para as cotações. */
+function gatilhoCotacoes_() {
+  var tem = ScriptApp.getProjectTriggers().filter(function (t) { return t.getHandlerFunction() === 'atualizarCotacoesAgora'; });
+  tem.slice(1).forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  if (!tem.length) ScriptApp.newTrigger('atualizarCotacoesAgora').timeBased().everyHours(6).create();
 }
 
 /** Leva 3: anexo (portaria, holerite…) numa subpasta da pasta pai. Devolve { id, url, nome }. */
@@ -396,6 +444,7 @@ function setup() {
   if (padrao && ss.getSheets().length > 1) ss.deleteSheet(padrao);
 
   semear_();
+  try { gatilhoCotacoes_(); Logger.log('Cotações: atualização automática a cada 6 horas ligada.'); } catch (e) { Logger.log('Atenção: não criei o gatilho das cotações (' + (e.message || e) + ').'); }
   try { Logger.log('Planilha na pasta do Drive: ' + planilhaNaPasta_(ss.getId())); } catch (e) { Logger.log('Atenção: ' + (e.mensagem || e)); }
   Logger.log('Planilha pronta: ' + ss.getUrl());
   if (!props.getProperty('CLIENT_ID')) Logger.log('Falta a propriedade CLIENT_ID (veja o LEIA-ME).');

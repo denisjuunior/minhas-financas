@@ -36,3 +36,10 @@ test('compra no exterior: valor na moeda × cotação + IOF (3,5% padrão)', () 
   assert.equal(E.cotacao(cfg({}), 'BRL'), 1);
   assert.equal(E.emReais(cfg({}), 10, 'JPY'), null);
 });
+
+test('Leva 3.6: cartão sem limite pré-definido não tem disponível nem barra', () => {
+  const db = { cartoes: [{ id: 'a', nome: 'Amex', dia_fechamento: 20, dia_vencimento: 5, sem_limite: true, limite_total: 5000 }],
+    compras: [{ id: 'k', cartao_id: 'a', data: '2026-12-10', valor: 800, parcelas: 1 }], faturas: [] };
+  const l = E.limiteCartao(db, 'a', '2026-12-12');
+  assert.equal(l.semLimite, true); assert.equal(l.total, 0); assert.equal(l.usado, 800); assert.equal(l.pct, 0);
+});

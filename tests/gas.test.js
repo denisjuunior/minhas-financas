@@ -32,7 +32,7 @@ function criarAmbiente(opts = {}) {
     Utilities: { base64EncodeWebSafe: b => Buffer.from(b).toString('base64url'), computeDigest: (_, s) => require('crypto').createHash('sha256').update(s).digest(),
       DigestAlgorithm: { SHA_256: 'sha256' }, getUuid: () => require('crypto').randomUUID(), base64Decode: b => Buffer.from(b, 'base64'), newBlob: (bytes, mime, nome) => ({ bytes, mime, nome }), formatDate: (d, tz, f) => f.includes('HH') ? d.toISOString() : d.toISOString().slice(0, 10) },
     UrlFetchApp: { fetch: (url, o) => {
-      if (/awesomeapi/.test(url)) { (ctx.__cot = ctx.__cot || []).push(url); const r = opts.cot ? opts.cot(url) : { USDBRL: { bid: '5.4321', create_date: '2026-12-26 10:00:00' }, EURBRL: { bid: '6.10', create_date: '2026-12-26 10:00:00' } };
+      if (/awesomeapi|frankfurter|er-api/.test(url)) { (ctx.__cot = ctx.__cot || []).push(url); const r = opts.cot ? opts.cot(url) : { USDBRL: { bid: '5.4321', create_date: '2026-12-26 10:00:00' }, EURBRL: { bid: '6.10', create_date: '2026-12-26 10:00:00' }, GBPBRL: { bid: '7.2', create_date: '2026-12-26' } };
         return { getResponseCode: () => r.__codigo || 200, getContentText: () => JSON.stringify(r) }; }
       if (/milhas/.test(url)) { const corpo = JSON.parse(o.payload); (ctx.__milhas = ctx.__milhas || []).push({ url, corpo, o }); const r = opts.milhas ? opts.milhas(corpo) : { ok: true };
         return { getResponseCode: () => r.__codigo || 200, getContentText: () => r.__texto != null ? r.__texto : JSON.stringify(r) }; }
@@ -53,6 +53,8 @@ function criarAmbiente(opts = {}) {
       };
     })(),
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    ScriptApp: { getProjectTriggers: () => (ctx.__gatilhos || []).map(h => ({ getHandlerFunction: () => h })), deleteTrigger: () => {},
+      newTrigger: h => ({ timeBased: () => ({ everyHours: n => ({ create: () => { ctx.__gatilhos = (ctx.__gatilhos || []).concat([h]); ctx.__horas = n; } }) }) }) },
     ContentService: { createTextOutput: s => ({ s, setMimeType() { return this; } }), MimeType: { JSON: 'json' } },
     Logger: { log(m) { if (process.env.DBG) console.log('LOG', m); } }
   };
@@ -394,5 +396,30 @@ test('Leva 3.5: cotações pelo servidor (AwesomeAPI) com cache', () => {
   g.post({ token: 'T-OK', acao: 'cotacoes', moedas: ['EUR', 'USD'] });
   assert.equal(g.__cot.length, 1);    // veio do cache
   const h = amb({ cot: () => ({ __codigo: 429 }) }); h.setup();
-  assert.match(h.post({ token: 'T-OK', acao: 'cotacoes', moedas: ['USD'] }).mensagem, /Informe à mão/);
+  const erro = h.post({ token: 'T-OK', acao: 'cotacoes', moedas: ['USD'] }).mensagem;
+  assert.match(erro, /Informe à mão/);
+  assert.match(erro, /AwesomeAPI \(HTTP 429\).*Frankfurter.*ExchangeRate/);   // tentou as 3 fontes
+});
+
+test('Leva 3.6: se a AwesomeAPI falhar, busca no Frankfurter (BCE) e completa no ExchangeRate-API', () => {
+  const g = amb({ cot: (url) => /awesomeapi/.test(url) ? { __codigo: 429 } : /frankfurter/.test(url) ? { date: '2026-12-24', rates: { USD: 0.2, EUR: 0.16 } } : { time_last_update_unix: 1798300000, rates: { GBP: 0.125 } } });
+  g.setup();
+  const r = g.post({ token: 'T-OK', acao: 'cotacoes', moedas: ['USD', 'EUR', 'GBP'] });
+  assert.equal(r.cotacoes.USD.valor, 5);
+  assert.equal(r.cotacoes.USD.fonte, 'Frankfurter (BCE)');
+  assert.equal(r.cotacoes.EUR.valor, 6.25);
+  assert.equal(r.cotacoes.GBP.valor, 8);
+  assert.equal(r.cotacoes.GBP.fonte, 'ExchangeRate-API');
+});
+
+test('Leva 3.6: setup liga o gatilho de 6 em 6 horas (sem duplicar) e ele grava as cotações das moedas em uso', () => {
+  const g = amb(); g.setup(); g.setup();
+  assert.deepEqual(g.__gatilhos, ['atualizarCotacoesAgora']);
+  assert.equal(g.__horas, 6);
+  g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'contas', registro: { id: 'w', banco: 'Wise', tipo: 'virtual', moeda: 'BRL', saldo: 0, saldos_moedas: JSON.stringify([{ moeda: 'USD', valor: 1 }, { moeda: 'GBP', valor: 1 }, { moeda: 'EUR', valor: 1 }]), atualizado_em: ts() } }] });
+  assert.equal(g.atualizarCotacoesAgora().atualizadas, 3);
+  const c = JSON.parse(g.post({ token: 'T-OK', acao: 'pull' }).dados.config.find(x => x.id === 'cotacoes').valor);
+  assert.equal(c.USD.valor, 5.4321);
+  assert.equal(c.GBP.valor, 7.2);
+  assert.equal(c.EUR.fonte, 'AwesomeAPI');
 });

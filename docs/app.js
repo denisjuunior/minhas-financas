@@ -347,7 +347,8 @@
     var ms = moedasEmUso(), cots = E.cotacoes(S.db);
     html += '<div class="cinza" style="display:flex;flex-direction:column;gap:10px" id="cotacoes"><span class="lbl">Cotações (R$ por moeda)</span>' +
       (ms.length ? '<div class="refs">' + ms.map(function (m) { var c = cots[m]; return '<label>' + m + (c && c.em ? ' · ' + E.dataBR(c.em).slice(0, 5) + (c.fonte === 'manual' ? ' (manual)' : '') : '') + '<input data-cot="' + m + '" value="' + esc(c ? fmtNum(c.valor) : '') + '" inputmode="decimal" placeholder="0,0000"></label>'; }).join('') + '</div>' : '<span style="font-size:13px;color:var(--suave)">Aparecem aqui quando houver saldo ou compra em moeda estrangeira.</span>') +
-      '<div class="acoes">' + (ms.length && S.meta.modo !== 'local' ? '<button class="btn sec peq" data-a="atualizarCotacoes">Atualizar pela internet</button>' : '') + '</div></div>';
+      (ms.length && S.meta.modo !== 'local' ? '<span style="font-size:12px;color:' + (S.meta.cotErro ? 'var(--neg)' : 'var(--suave)') + '" id="statusCotacoes">' + (S.meta.cotErro ? esc(S.meta.cotErro) : 'Atualiza sozinho a cada 6 horas' + (ms.some(function (m) { return cots[m] && cots[m].fonte && cots[m].fonte !== 'manual'; }) ? ' · fonte: ' + esc(ms.map(function (m) { return cots[m] && cots[m].fonte; }).filter(function (x, i, a) { return x && x !== 'manual' && a.indexOf(x) === i; }).join(', ')) : '')) + '</span>' : '') +
+      '<div class="acoes">' + (ms.length && S.meta.modo !== 'local' ? '<button class="btn sec peq" data-a="atualizarCotacoes">Atualizar agora</button>' : '') + '</div></div>';
     html += '<div class="cinza" style="display:flex;flex-direction:column;gap:10px"><span class="lbl">Backup</span><div class="acoes"><button class="btn sec peq" data-a="exportar">Baixar backup</button>' +
       '<label class="enviar" style="border-style:solid">Importar arquivo<input type="file" id="importar" accept="application/json,.json" data-importar="1"></label></div></div>';
     // sincronização
@@ -413,11 +414,21 @@
   function atualizarCotacoes(silencioso) {
     var ms = moedasEmUso();
     if (!ms.length) { if (!silencioso) toast('Nenhuma moeda estrangeira em uso'); return Promise.resolve(); }
+    S.meta.cotTentativa = Date.now();
     return S.cotacoes(ms).then(function (novas) {
       var atual = E.cotacoes(S.db); Object.keys(novas).forEach(function (k) { atual[k] = novas[k]; });
+      S.meta.cotacoesEm = Date.now(); S.meta.cotErro = '';
       S.salvar('config', { id: 'cotacoes', valor: JSON.stringify(atual) });
       if (!silencioso) toast('Cotações atualizadas');
-    }).catch(function (e) { if (!silencioso) toast(e.message || 'Não atualizou as cotações'); });
+    }).catch(function (e) { S.meta.cotErro = e.message || 'Não atualizou as cotações'; if (!silencioso) toast(S.meta.cotErro); render(); });
+  }
+  /* Leva 3.6: sozinho — ao abrir o app e o Bancos, se a última atualização tem mais de 6 h (falhou? tenta de novo em 30 min).
+     O servidor também atualiza a cada 6 h por conta própria (gatilho), mesmo com o app fechado. */
+  function autoCotacoes() {
+    if (S.meta.modo === 'local' || !S.configurado() || !S.auth.token() || !moedasEmUso().length) return;
+    var ultima = 0; Object.values(E.cotacoes(S.db)).forEach(function (c) { if (c && c.fonte !== 'manual' && c.em) ultima = Math.max(ultima, new Date(c.em + 'T12:00:00').getTime()); });
+    var ok = Math.max(S.meta.cotacoesEm || 0, ultima), tentou = S.meta.cotTentativa || 0;
+    if (Date.now() - ok > 6 * 3600 * 1000 && Date.now() - tentou > 30 * 60 * 1000) atualizarCotacoes(true);
   }
   function corCartao(c) { return '<span class="cor-cartao" style="background:' + esc(c.cor || '#141414') + '"></span>'; }
   function avisoMilhas() {
@@ -428,38 +439,47 @@
   }
   function telaCartoes() {
     var hj = hoje(), cs = E.cartoesAtivos(S.db, E.mesDe(hj));
-    if (S.meta.modo !== 'local' && S.configurado() && moedasEmUso().length && Date.now() - (S.meta.cotacoesEm || 0) > 6 * 3600 * 1000) { S.meta.cotacoesEm = Date.now(); setTimeout(function () { atualizarCotacoes(true); }, 300); }
+    setTimeout(autoCotacoes, 300);
+    var aba = st.abaBancos || 'contas', nContas = vivos('contas').length;
     var html = '<main class="tela">' + cabecalho('Bancos');
-    html += secaoContas(hj);
-    html += '<div class="secao c-azul"><span class="lbl">Cartões</span></div>';
+    html += '<div class="chips abas" id="abasBancos">' + [['contas', 'Contas' + (nContas ? ' (' + nContas + ')' : '')], ['cartoes', 'Cartões' + (cs.length ? ' (' + cs.length + ')' : '')]].map(function (x) {
+      return '<button class="chip ' + (aba === x[0] ? 'on' : '') + '" data-a="abaBancos" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
+    if (aba === 'contas') return html + secaoContas(hj) + '</main>';
     var usado = 0, total = 0, abertas = 0;
     var blocos = cs.map(function (c) {
       var info = '<span class="meio"><b>' + esc(c.nome) + situacaoCartao(c, hj) + '</b><small>' + esc([c.banco, { debito: 'débito', multiplo: 'múltiplo' }[c.funcao] || '', c.final ? 'final ' + c.final : '', validadeTxt(c.validade_mes) ? 'val. ' + validadeTxt(c.validade_mes) : '', (c.bloqueado === true || c.bloqueado === 'true') ? 'aguardando desbloqueio' + (c.recebido_em ? ' desde ' + E.dataBR(c.recebido_em).slice(0, 5) : '') : ''].filter(Boolean).join(' · ')) + '</small></span>';
       if (c.funcao === 'debito') return '<button class="cc" data-a="editCartao" data-id="' + esc(c.id) + '"><span class="cab">' + corCartao(c) + info + '</span><span class="lim"><span>Cartão de débito: sai direto da conta, sem fatura</span></span></button>';   // Leva 3.4
       var l = E.limiteCartao(S.db, c.id, hj), f = E.fatura(S.db, c.id, l.aberta, hj);
-      usado += l.usado; total += l.total; abertas += f.total;
+      if (!l.semLimite) { usado += l.usado; total += l.total; } abertas += f.total;
       return '<button class="cc" data-a="verCartao" data-id="' + esc(c.id) + '"><span class="cab">' + corCartao(c) + info + '</span>' +
         '<span class="fat"><span class="lbl">Fatura ' + E.mesBR(f.mes) + ' · vence ' + E.dataBR(f.vencimento).slice(0, 5) + '</span><span class="v num">' + brl(f.total) + '</span></span>' +
-        (l.total ? '<span class="barra"><i class="' + (l.disponivel < 0 ? 'estouro' : '') + '" style="width:' + l.pct + '%"></i></span><span class="lim"><span>Disponível <b class="num" style="color:var(--tinta);font-weight:500">' + brl(l.disponivel) + '</b> de ' + brl(l.total) + '</span><span>parcelas futuras ' + brl(l.futuras) + '</span></span>'
+        (l.semLimite ? '<span class="lim"><span>Sem limite pré-definido</span><span>parcelas futuras ' + brl(l.futuras) + '</span></span>' : l.total ? '<span class="barra"><i class="' + (l.disponivel < 0 ? 'estouro' : '') + '" style="width:' + l.pct + '%"></i></span><span class="lim"><span>Disponível <b class="num" style="color:var(--tinta);font-weight:500">' + brl(l.disponivel) + '</b> de ' + brl(l.total) + '</span><span>parcelas futuras ' + brl(l.futuras) + '</span></span>'
           : '<span class="lim"><span>Informe o limite para controlar o disponível</span></span>') + '</button>';
     });
+    var cred = [], deb = [];
+    cs.forEach(function (c, i) { (c.funcao === 'debito' ? deb : cred).push(blocos[i]); });
     if (cs.length) html += '<section class="total"><div><div class="k">Faturas abertas</div><div class="v num" id="totalAbertas">' + brl(abertas) + '</div></div>' +
       '<div class="mini"><div><small>Limite usado</small><b class="num">' + brl(usado) + '</b></div><div><small>Disponível</small><b class="num">' + brl(total - usado) + '</b></div></div></section>';
-    html += '<div class="acoes"><button class="btn sec peq" data-a="novoCartao">+ Cartão</button>' + (cs.length ? '<button class="btn sec peq" data-a="novaCompra">+ Compra</button>' : '') +
-      (S.meta.modo !== 'local' && S.configurado() ? '<button class="btn sec peq" data-a="trazerMilhas">Trazer do Minhas Milhas</button>' : '') + '</div>';
     html += avisoMilhas();
     if (!cs.length) html += '<div class="vazio">Nenhum cartão. Cadastre aqui ou traga os que já estão no Minhas Milhas.</div>';
-    html += '<div style="display:flex;flex-direction:column;gap:10px" id="listaCartoes">' + blocos.join('') + '</div>';
+    html += '<div id="listaCartoes" style="display:flex;flex-direction:column;gap:10px">' +
+      (cred.length ? (deb.length ? '<div class="secao c-azul"><span class="lbl">Crédito</span></div>' : '') + cred.join('') : '') +
+      (deb.length ? '<div class="secao"><span class="lbl">Débito</span></div>' + deb.join('') : '') + '</div>';
+    html += '<div class="acoes"><button class="btn sec peq" data-a="novoCartao">+ Cartão</button>' + (cs.length ? '<button class="btn sec peq" data-a="novaCompra">+ Compra</button>' : '') +
+      (S.meta.modo !== 'local' && S.configurado() ? '<button class="btn sec peq" data-a="trazerMilhas">Trazer do Minhas Milhas</button>' : '') + '</div>';
     return html + '</main>';
   }
   function secaoContas(hj) {
     var cs = vivos('contas').sort(function (a, b) { return String(a.apelido || a.banco).localeCompare(String(b.apelido || b.banco), 'pt-BR'); });
-    var html = '<div class="secao"><span class="lbl">Contas</span><button class="btn sec peq" data-a="novaConta">+ Conta</button></div>';
-    if (!cs.length) return html + '<div class="vazio" style="padding:10px">Cadastre suas contas correntes e digitais (inclusive multimoeda, como a Wise).</div>';
+    var botao = '<div class="acoes"><button class="btn sec peq" data-a="novaConta">+ Conta</button></div>';
+    if (!cs.length) return '<div class="vazio" style="padding:10px">Cadastre suas contas correntes e digitais (inclusive multimoeda, como a Wise).</div>' + botao;
     var tot = E.totalContas(S.db), multi = Object.keys(tot.porMoeda).some(function (m) { return m !== 'BRL'; });
-    if (multi) html += '<div class="cinza" id="totalContas" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span><span class="lbl">Total nas contas</span><br><b class="num" style="font-size:18px;font-weight:500">≈ ' + brl(tot.reais) + '</b></span>' +
-      (tot.semCotacao.length ? '<button class="btn sec peq" data-a="ir" data-t="mais">Sem cotação: ' + tot.semCotacao.join(', ') + '</button>' : '<button class="btn sec peq" data-a="atualizarCotacoes">Atualizar cotações</button>') + '</div>';
-    return html + '<div style="display:flex;flex-direction:column;gap:10px" id="listaContas">' + cs.map(function (c) {
+    var limTot = 0, limDisp = 0; cs.forEach(function (c) { var s = E.situacaoConta(S.db, c, hj); if (s.limite) { limTot += s.limite; limDisp += s.disponivel; } });
+    var html = '<div id="totalContas" style="display:flex;flex-direction:column;gap:8px"><section class="total"><div><div class="k">Total nas contas</div><div class="v num">' + (multi ? '≈ ' : '') + brl(tot.reais) + '</div></div>' +
+      (limTot ? '<div class="mini"><div><small>Limite especial</small><b class="num">' + brl(limTot) + '</b></div><div><small>Disponível</small><b class="num">' + brl(limDisp) + '</b></div></div>' : '') + '</section>' +
+      (tot.semCotacao.length ? '<button class="aviso" data-a="ir" data-t="mais" style="width:100%;text-align:left">Sem cotação: ' + tot.semCotacao.join(', ') + ' — informe em Mais › Cotações</button>' : '') + '</div>';
+    var correntes = cs.filter(function (c) { return c.tipo !== 'virtual'; }), digitais = cs.filter(function (c) { return c.tipo === 'virtual'; });
+    var item = function (c) {
       var s = E.situacaoConta(S.db, c, hj), mp = s.moedas[0].moeda, outras = s.moedas.slice(1);
       return '<button class="cc" data-a="editConta" data-id="' + esc(c.id) + '"><span class="cab">' + corCartao(c) + '<span class="meio"><b>' + esc(c.apelido || c.banco) + '</b><small>' +
         esc([c.apelido ? c.banco : '', c.tipo === 'virtual' ? 'conta digital' + (outras.length ? ' multimoeda' : '') : '', c.agencia ? 'ag. ' + c.agencia : '', c.numero ? 'c/c ' + c.numero : ''].filter(Boolean).join(' · ')) + '</small></span><span class="num" style="font-weight:500;' + (s.saldo < 0 ? 'color:var(--neg)' : '') + '">' + E.fmtMoeda(s.saldo, mp) + '</span></span>' +
@@ -468,7 +488,11 @@
         (s.limite ? '<span class="barra"><i class="' + (s.usado > s.limite ? 'estouro' : '') + '" style="width:' + s.pctUso + '%"></i></span><span class="lim"><span>Limite especial ' + brl(s.limite) + ' · disponível <b class="num" style="color:var(--tinta);font-weight:500">' + brl(s.disponivel) + '</b></span><span>' + (E.num(c.juros_am) ? E.pct(c.juros_am) + '% a.m.' : '') + '</span></span>' : '') +
         (s.custo ? '<span class="aviso vermelho" style="padding:8px 10px"><span>No vermelho: <b>' + brl(s.custo.total) + '</b> de juros + IOF até ' + E.dataBR(s.proximaCobranca) + (s.custo.diasSemJuros ? ' (' + s.custo.diasSemJuros + ' dias sem juros)' : '') + '</span></span>' : '') +
         (s.emprestimos.length ? '<span class="lim"><span>' + s.emprestimos.length + ' empréstimo(s) neste banco</span></span>' : '') + '</button>';
-    }).join('') + '</div>';
+    };
+    html += '<div style="display:flex;flex-direction:column;gap:10px" id="listaContas">' +
+      (correntes.length ? (digitais.length ? '<div class="secao c-azul"><span class="lbl">Contas correntes</span></div>' : '') + correntes.map(item).join('') : '') +
+      (digitais.length ? '<div class="secao"><span class="lbl">Digitais e multimoeda</span></div>' + digitais.map(item).join('') : '') + '</div>';
+    return html + botao;
   }
   function folhaConta() {
     var f = st.f, h = cabFolha(f.id ? 'Editar conta' : 'Nova conta');
@@ -590,7 +614,8 @@
     var fn = f.funcao || (f.id ? '' : 'credito');   // Leva 3.4: crédito, débito ou múltiplo
     h += campo('Função', seg('funcao', fn, [['credito', 'Crédito'], ['debito', 'Débito'], ['multiplo', 'Múltiplo']]));
     if (fn !== 'debito') {
-      h += campo('Limite total', inDin('limite_txt'));
+      h += campo('Limite', seg('sem_limite', f.sem_limite ? 'sim' : 'nao', [['nao', 'Tem limite'], ['sim', 'Sem limite pré-definido']]));
+      if (!f.sem_limite) h += campo('Limite total', inDin('limite_txt'));
       h += '<div class="lado">' + campo('Dia do fechamento', inTxt('dia_fechamento', 'Ex.: 3', 'inputmode="numeric"')) + campo('Dia do vencimento', inTxt('dia_vencimento', 'Ex.: 10', 'inputmode="numeric"')) + '</div>';
     }
     var contasL = vivos('contas');
@@ -852,7 +877,7 @@
     irMes: function (d) { st.mes = d.m; render(); window.scrollTo(0, 0); },
     tg: function (d) { st.f[d.f] = !st.f[d.f]; if (d.f === 'bloqueado' && st.f.bloqueado && !st.f.recebido_em) st.f.recebido_em = hoje(); render(); },
     set: function (d) {
-      st.f[d.f] = d.f === 'negativo' ? d.v === 'sim' : d.v;
+      st.f[d.f] = (d.f === 'negativo' || d.f === 'sem_limite') ? d.v === 'sim' : d.v;
       if (st.folha === 'emprestimo' && d.f === 'tipo' && !st.f.id) st.f.em_folha = d.v === 'consignado';
       if (st.folha === 'emprestimo' && d.f === 'tipo' && d.v === 'consignado') st.f.cartao_id = '';
       if (st.folha === 'emprestimo' && d.f === 'conta_id' && d.v && !String(st.f.credor || '').trim()) { var kc = porId('contas', d.v); if (kc) st.f.credor = kc.banco; }
@@ -868,7 +893,7 @@
     addSaldoMoeda: function () { var l = st.f.saldos = st.f.saldos || [], usadas = l.map(function (x) { return x.moeda; }); var m = ['USD', 'EUR', 'GBP', 'CNY'].filter(function (k) { return usadas.indexOf(k) < 0; })[0] || 'USD'; l.push({ moeda: m, valor_txt: '' }); render(); },
     tirarSaldoMoeda: function (d) { st.f.saldos.splice(Number(d.i), 1); render(); },
     atualizarCotacoes: function () { atualizarCotacoes(false); },
-    novaConta: function () { abrirFolha('conta', { tipo: 'corrente', moeda: 'BRL', saldos: [], cor: CORES[3], saldo_em: hoje(), iof_dia_txt: '0,0082', iof_ad_txt: '0,38', dias_sem_juros: '0', sim_dias: '30' }); },
+    novaConta: function () { st.abaBancos = 'contas'; abrirFolha('conta', { tipo: 'corrente', moeda: 'BRL', saldos: [], cor: CORES[3], saldo_em: hoje(), iof_dia_txt: '0,0082', iof_ad_txt: '0,38', dias_sem_juros: '0', sim_dias: '30' }); },
     editConta: function (d) {
       var c = porId('contas', d.id); if (!c) return;
       abrirFolha('conta', Object.assign({}, c, { tipo: c.tipo === 'virtual' ? 'virtual' : 'corrente', moeda: E.moedaOk(c.moeda) ? c.moeda : 'BRL',
@@ -881,16 +906,16 @@
     },
     fer: function (d) { var o = st.fer; if (d.v === undefined) o[d.f] = !o[d.f]; else o[d.f] = Number(d.v); if (o.gozados + o.vendidos > 30) o.vendidos = 30 - o.gozados; render(); },
     // cartões
-    verCartao: function (d) { st.param = d.id; st.fatMes = d.m || ''; ir('cartao'); },
+    verCartao: function (d) { st.abaBancos = 'cartoes'; st.param = d.id; st.fatMes = d.m || ''; ir('cartao'); },
     fatMes: function (d) { st.fatMes = E.mesAdd(st.fatMes, Number(d.d)); render(); },
     fatAberta: function () { st.fatMes = ''; render(); },
-    novoCartao: function () { abrirFolha('cartao', { cor: CORES[0] }); },
-    editCartao: function (d) { var c = porId('cartoes', d.id); if (c) abrirFolha('cartao', Object.assign({}, c, { _validade: validadeTxt(c.validade_mes), bloqueado: c.bloqueado === true || c.bloqueado === 'true', limite_txt: E.num(c.limite_total) ? brl(c.limite_total) : '', dia_fechamento: c.dia_fechamento === '' ? '' : String(c.dia_fechamento), dia_vencimento: c.dia_vencimento === '' ? '' : String(c.dia_vencimento) })); },
+    novoCartao: function () { st.abaBancos = 'cartoes'; abrirFolha('cartao', { cor: CORES[0] }); },
+    editCartao: function (d) { st.abaBancos = 'cartoes'; var c = porId('cartoes', d.id); if (c) abrirFolha('cartao', Object.assign({}, c, { _validade: validadeTxt(c.validade_mes), sem_limite: c.sem_limite === true || c.sem_limite === 'true', bloqueado: c.bloqueado === true || c.bloqueado === 'true', limite_txt: E.num(c.limite_total) ? brl(c.limite_total) : '', dia_fechamento: c.dia_fechamento === '' ? '' : String(c.dia_fechamento), dia_vencimento: c.dia_vencimento === '' ? '' : String(c.dia_vencimento) })); },
     salvarCartao: function () {
       var f = st.f, df = Math.round(E.num(f.dia_fechamento)), dv = Math.round(E.num(f.dia_vencimento));
       var atual = f.id ? porId('cartoes', f.id) : null;
       var r = Object.assign({}, atual || {}, { id: f.id || S.novoId('ca'), nome: String(f.nome || '').trim(), banco: String(f.banco || '').trim(), final: String(f.final || '').replace(/\D/g, '').slice(0, 4),
-        limite_total: E.lerBRL(f.limite_txt), dia_fechamento: df, dia_vencimento: dv, cor: f.cor || CORES[0], cancelado_em: f.cancelado_em || '', membro_id: (atual && atual.membro_id) || '', conta_id: f.conta_id || '' });
+        sem_limite: !!f.sem_limite && f.funcao !== 'debito', limite_total: f.sem_limite ? 0 : E.lerBRL(f.limite_txt), dia_fechamento: df, dia_vencimento: dv, cor: f.cor || CORES[0], cancelado_em: f.cancelado_em || '', membro_id: (atual && atual.membro_id) || '', conta_id: f.conta_id || '' });
       delete r.limite_txt; delete r._validade;
       // Leva 3.3: bloqueio e validade (vão para o Minhas Milhas; status_em diz quem mudou por último)
       var vm = validadeMes(f._validade);
@@ -983,6 +1008,7 @@
     editAumento: function (d) { var a = porId('aumentos', d.id); if (a) abrirFolha('aumento', Object.assign({}, a, { pct_txt: fmtNum(a.pct) })); },
     salvarAumento: function () { var a = regAumento(); salvarOuAvisar('aumentos', a, [[!a.pct, 'Informe o %'], [!E.valida(a.data), 'Informe a data']], 'Reajuste de ' + E.pct(a.pct) + '% salvo'); },
     aba: function (d) { st.aba = d.v; render(); },
+    abaBancos: function (d) { st.abaBancos = d.v; render(); },
     irVida: function (d) { st.aba = d.v || st.aba || 'cadastro'; ir('vida'); },
 
     novaReceita: function () { abrirFolha('receita', { data: st.mes === E.mesDe(hoje()) ? hoje() : hojeMes(), parte_txt: '100', carne_leao: false }); },
@@ -1110,7 +1136,7 @@
     return S.auth.iniciar();
   }).then(function () {
     render();
-    if (S.meta.modo !== 'local' && S.configurado()) { if (S.auth.token()) S.sync(); else S.auth.pedir(); }
+    if (S.meta.modo !== 'local' && S.configurado()) { if (S.auth.token()) S.sync().then(function () { setTimeout(autoCotacoes, 500); }); else S.auth.pedir(); }
   });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
 })();

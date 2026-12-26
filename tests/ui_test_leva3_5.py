@@ -48,9 +48,11 @@ try:
         pg.screenshot(path=f'{OUT}/02-bancos-moedas.png', full_page=True)
 
         # cartão múltiplo ligado à conta Wise
+        if pg.locator('#abasBancos').count(): pg.click('#abasBancos [data-v="cartoes"]')
         pg.click('text=+ Cartão'); pg.fill('#f_nome', 'Wise'); pg.click('.folha [data-f="funcao"][data-v="multiplo"]')
         valor('#f_limite_txt', '100000'); pg.fill('#f_dia_fechamento', '3'); pg.fill('#f_dia_vencimento', '10')
         pg.click('#contaCartao .chip:has-text("Wise")'); salvar()
+        pg.click('#abasBancos [data-v="contas"]')
         ok('Cartão ligado: Wise' in pg.locator('#listaContas').inner_text(), 'conta mostra o cartão ligado')
 
         # compra em dólar: US$ 50 × 5,50 + IOF 3,5% = R$ 284,63
@@ -69,8 +71,25 @@ try:
         ok(pg.locator('#moedaCompra .chip.on').inner_text().endswith('CNY'), 'outra moeda pelo seletor (yuan)')
         pg.click('.folha [data-a="fechar"]')
         # fatura mostra o valor em dólar
-        pg.click('.nav [data-t="cartoes"]'); pg.click('#listaCartoes .cc')
+        pg.click('.nav [data-t="cartoes"]'); pg.click('#abasBancos [data-v="cartoes"]'); pg.click('#listaCartoes .cc')
         ok('US$ 50,00' in pg.locator('#itensFatura').inner_text(), 'fatura mostra a compra em dólar')
+        # Leva 3.6: Bancos separado em abas
+        pg.click('.nav [data-t="cartoes"]'); pg.click('#abasBancos [data-v="contas"]')
+        ok(pg.locator('#listaContas').count() == 1 and pg.locator('#listaCartoes').count() == 0, 'aba Contas mostra só contas')
+        ok('Wise' in pg.locator('#listaContas').inner_text(), 'conta na aba Contas')
+        pg.screenshot(path=f'{OUT}/09-aba-contas.png', full_page=True)
+        pg.click('#abasBancos [data-v="cartoes"]')
+        ok(pg.locator('#listaCartoes').count() == 1 and pg.locator('#listaContas').count() == 0, 'aba Cartões mostra só cartões')
+        pg.screenshot(path=f'{OUT}/10-aba-cartoes.png', full_page=True)
+        # cartão sem limite pré-definido (Amex Platinum)
+        pg.click('[data-a="novoCartao"]'); pg.fill('#f_nome', 'Amex Platinum')
+        pg.click('.folha [data-f="sem_limite"][data-v="sim"]')
+        ok(pg.locator('#f_limite_txt').count() == 0, 'sem limite: esconde o campo de limite')
+        pg.fill('#f_dia_fechamento', '20'); pg.fill('#f_dia_vencimento', '5'); salvar()
+        a = pg.evaluate("MFStore.db.cartoes.filter(function(c){return c.nome==='Amex Platinum'})[0]")
+        ok(a and a['sem_limite'] is True and not a['limite_total'], f'gravado sem limite ({a and a.get("sem_limite")})')
+        ok('Sem limite pré-definido' in pg.locator('#listaCartoes').inner_text(), 'lista mostra "Sem limite pré-definido"')
+        pg.screenshot(path=f'{OUT}/11-amex-sem-limite.png', full_page=True)
         b.close()
 finally:
     srv.terminate()
