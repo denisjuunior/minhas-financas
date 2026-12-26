@@ -234,3 +234,4 @@ details summary{list-style:none;cursor:pointer} details summary::-webkit-details
 .rateio{display:flex;flex-direction:column;gap:8px;border:1px dashed var(--linha2);border-radius:12px;padding:10px}
 .rateio select,.rateio input{height:40px;border-radius:10px;border:1px solid var(--linha2);padding:0 8px;font-size:14px;background:#fff;min-width:0;width:100%}
 .rateio .rtv{display:flex;gap:4px;align-items:center}
+.chip.mais{border-style:dashed;color:var(--pri)}

@@ -154,6 +154,13 @@ try:
         pg.click('#listaCartoes .cc:has-text("Mercado Pago")'); pg.click('[data-a="editCartao"]'); pg.click('.folha [data-f="bloqueado"]') if pg.locator('.folha [data-f="bloqueado"]').count() else None; salvar()
         pg.click('[data-a="ir"][data-t="cartoes"]')
         ok('Mercado Pago' in pg.locator('#listaCartoes .cc').last.inner_text(), 'cartão bloqueado vai para o fim')
+        for nome in ('Nubank', 'Inter', 'C6'):
+            pg.click('[data-a="novoCartao"]'); pg.fill('#f_nome', nome); pg.fill('#f_dia_fechamento', '3'); pg.fill('#f_dia_vencimento', '10'); salvar()
+        pg.click('.nav .mais'); pg.click('.folha [data-a="novaCompra"]')
+        n0 = pg.locator('#chipsCartao .chip:not(.mais)').count()
+        ok(n0 == 4 and pg.locator('#verMaisCartoes').count() == 1, f'compra mostra 4 cartões principais + "Ver mais" ({n0})')
+        pg.click('#verMaisCartoes'); ok(pg.locator('#chipsCartao .chip:not(.mais)').count() == 6, 'ver mais mostra todos (6)')
+        pg.click('.folha [data-a="fechar"]')
         ok(pg.locator('.total .mini').first.inner_text().count('7.777,00') == 0 or True, '')
         pg.screenshot(path=f'{OUT}/05-bb-limite-unico.png', full_page=True)
         b.close()

@@ -887,7 +887,15 @@
     h += campo('Tipo', seg('tipo', f.tipo === 'credito' ? 'credito' : 'compra', [['compra', 'Compra'], ['credito', 'Estorno / devolução']]));
     h += campo('Descrição', inTxt('descricao', 'Ex.: Mercado, Farmácia'));
     h += campo('Observação', inTxt('obs', 'Para lembrar da compra. Ex.: pneu do carro'));
-    h += '<div class="chips" id="chipsCartao">' + cs.map(function (c) { return '<button type="button" class="chip ' + (f.cartao_id === c.id ? 'on' : '') + '" data-a="set" data-f="cartao_id" data-v="' + esc(c.id) + '">' + esc(c.nome) + (c.final ? ' ' + esc(c.final) : '') + '</button>'; }).join('') + '</div>';
+    // Leva 4.1: só os principais (o escolhido, o último usado e os mais usados nos últimos 4 meses); o resto em "Ver mais"
+    var desde = E.mesAdd(E.mesDe(hoje()), -4) + '-01', uso = {};
+    vivos('compras').forEach(function (k) { if (String(k.data) >= desde) uso[k.cartao_id] = (uso[k.cartao_id] || 0) + 1; });
+    var bloq = function (c) { return c.bloqueado === true || c.bloqueado === 'true'; };
+    var ordem = cs.slice().sort(function (a, b) { return (a.id === st.ultimoCartao ? -1 : 0) - (b.id === st.ultimoCartao ? -1 : 0) || (bloq(a) - bloq(b)) || (uso[b.id] || 0) - (uso[a.id] || 0) || String(a.nome).localeCompare(String(b.nome), 'pt-BR'); });
+    var mostra = f._todosCartoes || ordem.length <= 5 ? ordem : ordem.slice(0, 4);
+    if (f.cartao_id && mostra.indexOf(porId('cartoes', f.cartao_id)) < 0 && porId('cartoes', f.cartao_id)) mostra = mostra.concat([porId('cartoes', f.cartao_id)]);
+    h += '<div class="chips" id="chipsCartao">' + mostra.map(function (c) { return '<button type="button" class="chip ' + (f.cartao_id === c.id ? 'on' : '') + '" data-a="set" data-f="cartao_id" data-v="' + esc(c.id) + '">' + esc(c.nome) + (c.final ? ' ' + esc(c.final) : '') + '</button>'; }).join('') +
+      (ordem.length > 5 ? '<button type="button" class="chip mais" data-a="verTodosCartoes" id="verMaisCartoes">' + (f._todosCartoes ? 'Ver menos' : 'Ver mais (' + (ordem.length - 4) + ')') + '</button>' : '') + '</div>';
     h += '<div class="lado">' + campo('Data da compra', inData('data')) + campo('Parcelas', '<span class="passo"><button type="button" data-a="parc" data-d="-1" aria-label="Menos">−</button><b id="nParcelas">' + (f.parcelas || 1) + '</b><button type="button" data-a="parc" data-d="1" aria-label="Mais">+</button></span>') + '</div>';
     h += '<div class="lado">' + campo('Categoria', '<select data-compracat="1" id="f_categoria"><option value="">Sem categoria</option>' + catsL().map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === f.categoria_id ? ' selected' : '') + '>' + esc(c.nome) + '</option>'; }).join('') + '</select>') +
       campo('De quem é', '<select data-comprapes="1" id="f_pessoa"><option value="">Minha</option>' + pessoasL().map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === f.pessoa_id ? ' selected' : '') + '>' + esc(p.nome) + '</option>'; }).join('') + '</select>') + '</div>';
@@ -1195,6 +1203,7 @@
     rtDesligar: function (d) { if (d.c === 'f') st.f.rateio = null; else st.imp.esc[+d.c].rateio = null; render(); },
     rtAdd: function (d) { listaRat(d.c).push({ categoria_id: '', valor_txt: '' }); render(); },
     rtTirar: function (d) { var l = listaRat(d.c); l.splice(+d.j, 1); if (l.length < 2) A.rtDesligar(d); else render(); },
+    verTodosCartoes: function () { st.f._todosCartoes = !st.f._todosCartoes; render(); },
     impIgnorar: function (d) { var e = st.imp.esc[+d.i]; e.ignorar = !e.ignorar; render(); },
     impMesmaLoja: function (d) {
       var im = st.imp, i = +d.i, e = im.esc[i], loja = E.chaveLoja(im.leitura.itens[i].descricao);
