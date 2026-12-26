@@ -14,3 +14,5 @@ Servidor 1.8.1 (colunas novas no fim de Faturas e Cartoes). **Rodar o setup.** A
 **Devolução parcial (adendo):** na compra há o tipo *Estorno / devolução*. Estorno marcado para uma pessoa (importado da fatura ou lançado à mão) abate da dívida dela; se o crédito for maior que o mês, a cobrança mostra "Crédito a favor dela" e ele vai abatendo nas parcelas seguintes.
 
 **Clubes de pontos (adendo):** categoria nova *Clubes de pontos e milhas* (Clube Livelo, Clube Azul/TudoAzul, Smiles, LATAM Pass, ALL Accor, Esfera) — sugerida sozinha na importação. A tela **Mês** ganhou **Gastos por categoria** (faturas que vencem no mês, sem a parte de outras pessoas). Rodar o setup cria a categoria.
+
+**Parte da pessoa em R$ e compra dividida (adendo):** na importação, a parte da pessoa agora se digita em **R$** (ex.: 160,00 de 202,91) ou em %. Em qualquer linha (e na compra) há **Dividir em categorias** (ex.: presentes + vestuário), com aviso do quanto falta; nos gastos por categoria cada parte vai para a sua. Servidor 1.8.2 (coluna `rateio` no fim de Compras) — rodar o setup. App ?v=16.

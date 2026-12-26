@@ -741,14 +741,26 @@
       var ch = chaveCompra(cartaoId, it, conta[base]);
       if (existentes[ch]) { repetidas.push({ i: i, compra: existentes[ch] }); return; }
       var n = Math.max(1, num(it.n) || 1), de = Math.max(n, num(it.de) || 1), rest = it.tipo === 'compra' ? de - n + 1 : 1;
-      var total = r2(num(it.valor) * rest), pct = e.pessoa_id ? (e.pessoa_pct == null || e.pessoa_pct === '' ? 100 : num(e.pessoa_pct)) : 0;
+      var total = r2(num(it.valor) * rest), rat = rateioValido(e.rateio, Math.abs(num(it.valor)), rest), pct = e.pessoa_id ? (e.pessoa_pct == null || e.pessoa_pct === '' ? 100 : num(e.pessoa_pct)) : 0;
       novas.push({ id: idNovo ? idNovo() : 'imp-' + i, data: it.data, descricao: it.descricao, valor: total, parcelas: rest, cartao_id: cartaoId, origem: 'importacao',
         fatura_mes: leitura.mes, parcela_ini: rest > 1 || de > 1 ? n : 1, parcela_total: rest > 1 || de > 1 ? de : 1, tipo: it.tipo || 'compra',
-        categoria_id: e.categoria_id || '', pessoa_id: e.pessoa_id || '', pessoa_valor: pct ? r2(total * pct / 100) : '', chave: ch, final: it.final || '', obs: String(e.obs || '').trim(),
+        categoria_id: rat ? rat[0].categoria_id : (e.categoria_id || ''), rateio: rat ? JSON.stringify(rat) : '', pessoa_id: e.pessoa_id || '', pessoa_valor: pct ? r2(total * pct / 100) : '', chave: ch, final: it.final || '', obs: String(e.obs || '').trim(),
         moeda: it.moeda || '', valor_moeda: it.valor_moeda ? r2(it.valor_moeda * rest) : '', cotacao: it.cotacao || '' });
     });
     return { novas: novas, repetidas: repetidas };
   }
+  /** Leva 4.1: uma compra dividida em categorias. partes = [{ categoria_id, valor }] com valores da linha (uma parcela);
+      devolve as partes no total do registro (× parcelas), a maior primeiro, somando exatamente; null se não for divisão. */
+  function rateioValido(partes, base, vezes) {
+    var ps = (partes || []).filter(function (p) { return p && p.categoria_id && num(p.valor) > 0; });
+    if (ps.length < 2) return null;
+    vezes = vezes || 1;
+    var out = ps.map(function (p) { return { categoria_id: p.categoria_id, valor: r2(num(p.valor) * vezes) }; });
+    var soma = out.reduce(function (s0, p) { return s0 + p.valor; }, 0), alvo = r2(num(base) * vezes);
+    if (alvo > 0 && Math.abs(soma - alvo) > 0.009) out[out.length - 1].valor = r2(out[out.length - 1].valor + alvo - soma);   // o que sobrar fica na última parte
+    return out.sort(function (a, b) { return b.valor - a.valor; });
+  }
+  function rateioDe(k) { if (!k || !k.rateio) return null; try { var r = typeof k.rateio === 'string' ? JSON.parse(k.rateio) : k.rateio; return r && r.length > 1 ? r : null; } catch (e) { return null; } }
   /** Quanto cada pessoa te deve: a parte dela em cada parcela (vence junto com a fatura), mais o que você emprestou, menos o que ela pagou. */
   function devedores(db, hoje) {
     hoje = hoje || hojeISO();
@@ -823,6 +835,8 @@
         if (i.fatura !== mes || !i.compra) return;
         var k = i.compra, meu = i.valor;
         if (k.pessoa_id && num(k.pessoa_valor)) { var p = parcelas(num(k.pessoa_valor), k.parcelas)[i.n - (num(k.parcela_ini) || 1)] || 0; meu = r2(meu - p); }
+        var rt = rateioDe(k);
+        if (rt) { var sm = rt.reduce(function (s0, p) { return s0 + num(p.valor); }, 0) || 1; rt.forEach(function (p) { g[p.categoria_id] = r2((g[p.categoria_id] || 0) + meu * num(p.valor) / sm); }); return; }
         var cat = k.categoria_id || ''; g[cat] = r2((g[cat] || 0) + meu);
       });
     });
@@ -852,7 +866,7 @@
     taxaImplicita: taxaImplicita, parcelaPrice: parcelaPrice, situacaoEmprestimo: situacaoEmprestimo, TIPOS_EMP: TIPOS_EMP,
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
     CATEGORIAS_PADRAO: CATEGORIAS_PADRAO, chaveLoja: chaveLoja, categorias: categorias, sugerir: sugerir, chaveCompra: chaveCompra, compraDaImportacao: compraDaImportacao,
-    devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
+    rateioValido: rateioValido, rateioDe: rateioDe, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
     TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, cmpVersao: cmpVersao
   };
 });

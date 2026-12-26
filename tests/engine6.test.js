@@ -237,3 +237,14 @@ test('devolução parcial de compra feita para outra pessoa: o estorno marcado p
   assert.equal(E.cobrancaMes(db, 'p', '2027-04', '2026-12-31').aPagar, 0);
   assert.equal(E.cobrancaMes(db, 'p', '2027-05', '2026-12-31').aPagar, 100);    // depois de usar o crédito, volta a pagar
 });
+
+test('compra dividida em categorias: presentes + vestuário; nos gastos cada parte vai para a sua categoria', () => {
+  const l = { mes: '2026-12', itens: [{ data: '2026-11-21', descricao: 'LOJA', valor: 202.91, n: 1, de: 2, tipo: 'compra' }] };
+  const r = E.compraDaImportacao({ compras: [] }, 'c1', l, [{ rateio: [{ categoria_id: 'cat-presentes', valor: 120 }, { categoria_id: 'cat-vestuario', valor: 80 }] }]);
+  const k = r.novas[0], rt = JSON.parse(k.rateio);
+  assert.equal(k.categoria_id, 'cat-presentes');
+  assert.deepEqual(rt, [{ categoria_id: 'cat-presentes', valor: 240 }, { categoria_id: 'cat-vestuario', valor: 165.82 }]);   // 2 parcelas; a sobra (2,91 × 2) vai para a última
+  const g = E.gastosPorCategoria({ cartoes: [cartao], compras: [Object.assign({ cartao_id: 'c1' }, k)] }, '2026-12');
+  assert.equal(g['cat-presentes'], E.r2(202.91 * 240 / 405.82)); assert.equal(E.r2(g['cat-presentes'] + g['cat-vestuario']), 202.91);
+  assert.equal(E.rateioValido([{ categoria_id: 'a', valor: 10 }], 10), null);
+});

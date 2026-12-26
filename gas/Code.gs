@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.8.1';
+var VERSAO_API = '1.8.2';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -33,7 +33,8 @@ var TABELAS = {
                       'conta_id', 'sem_limite', 'limite_compartilhado', 'cotacao_pontos'],   // Leva 4: limite_compartilhado (Banco do Brasil: limite único)   // Leva 3.6: sem_limite = sem limite pré-definido (ex.: Amex Platinum) · Leva 3.5: cartão ligado a uma conta (ex.: cartão Wise → conta Wise)   // Leva 3.3 (+ funcao na 3.4): situação do cartão, igual nos dois apps
   compras:           ['id', 'data', 'descricao', 'valor', 'parcelas', 'cartao_id', 'origem', 'obs', 'atualizado_em', 'excluido',
                       'moeda', 'valor_moeda', 'cotacao', 'iof_pct',   // Leva 3.5: compra em moeda estrangeira (valor = em reais)
-                      'fatura_mes', 'parcela_ini', 'parcela_total', 'tipo', 'categoria_id', 'pessoa_id', 'pessoa_valor', 'chave', 'final', 'importacao_id'],   // Leva 4: importação de faturas, categoria e parte de outra pessoa
+                      'fatura_mes', 'parcela_ini', 'parcela_total', 'tipo', 'categoria_id', 'pessoa_id', 'pessoa_valor', 'chave', 'final', 'importacao_id',
+                      'rateio'],   // Leva 4.1: compra dividida em categorias (JSON)   // Leva 4: importação de faturas, categoria e parte de outra pessoa
   faturas:           ['id', 'cartao_id', 'mes', 'paga', 'pago_valor', 'pago_em', 'obs', 'atualizado_em', 'excluido',
                       'vencimento', 'fechamento', 'pontos_creditados'],   // Leva 4.1 (+ pontos creditados pelo programa): datas reais (lidas do PDF), quando o dia do cartão mudou
   // Leva 3.2 — contas correntes com cheque especial
@@ -234,6 +235,7 @@ function validar_(tabela, r) {
   if (tabela === 'pessoa_lanc' && !(Number(r.valor) > 0)) throw erro_('registro_invalido', 'Lançamento sem valor.');
   if (tabela === 'cartoes' && r.gastos && typeof r.gastos === 'object') r.gastos = JSON.stringify(r.gastos);
   if ((tabela === 'contas' || tabela === 'compras') && r.moeda && !/^[A-Z]{3}$/.test(String(r.moeda))) throw erro_('registro_invalido', 'Moeda inválida: ' + r.moeda + '.');
+  if (tabela === 'compras' && r.rateio && typeof r.rateio === 'object') r.rateio = JSON.stringify(r.rateio);
   if (tabela === 'contas' && r.saldos_moedas && typeof r.saldos_moedas === 'object') r.saldos_moedas = JSON.stringify(r.saldos_moedas);
   if (tabela === 'rubricas' && r.bases && typeof r.bases === 'object') r.bases = JSON.stringify(r.bases);
   if (tabela === 'rubricas' && r.anexos && typeof r.anexos === 'object') r.anexos = JSON.stringify(r.anexos);

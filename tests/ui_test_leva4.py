@@ -56,6 +56,25 @@ try:
         # reembolso: muda a categoria (aprende)
         pg.click('.linha.imp:has-text("Reembolso")'); pg.select_option('#editorImp [data-impcat]', 'cat-outros')
         pg.click('.linha.imp:has-text("AUTO POSTO")'); pg.fill('#editorImp [data-impobs]', 'pneu do carro')
+        # parte da pessoa em reais (padrão): 160,00 de 199,25
+        pg.select_option('#editorImp [data-imppes]', label='Mãe')
+        ok(pg.locator('#editorImp [data-impval]').count() == 1, 'parte da pessoa vem em R$ (pode trocar para %)')
+        pg.click('#editorImp [data-impval]'); pg.keyboard.type('16000')
+        pg.click('.linha.imp:has-text("AUTO POSTO")'); pg.click('.linha.imp:has-text("AUTO POSTO")')
+        ok('160,00' in pg.locator('.linha.imp:has-text("AUTO POSTO")').inner_text(), 'etiqueta mostra R$ 160,00 da Mãe')
+        r = pg.evaluate("MFEngine.compraDaImportacao({compras: []}, 'x', MFApp.st.imp.leitura, MFApp.st.imp.esc).novas.filter(function(k){return /POSTO/.test(k.descricao)})[0].pessoa_valor")
+        ok(r == 160, f'gravaria 160,00 para a Mãe ({r})')
+        pg.click('#editorImp [data-a="impModo"][data-v="pct"]')
+        ok(abs(float(pg.input_value('#editorImp [data-imppct]').replace(',', '.')) - 80.30) < 0.01, 'em %: 80,30%')
+        pg.select_option('#editorImp [data-imppes]', '')   # volta a ser minha
+        # dividir em categorias: ChatGPT 41,39 = 30,00 assinaturas + o resto trabalho
+        pg.click('.linha.imp:has-text("OPENAI")'); pg.click('#editorImp [data-a="rtLigar"]')
+        pg.click('[data-rtval$=":0"]'); pg.keyboard.type('3000'); pg.select_option('[data-rtcat$=":1"]', 'cat-trabalho')
+        ok('Falta dividir 11,39' in pg.locator('.rtfalta').inner_text(), 'mostra quanto falta dividir')
+        pg.click('[data-rtval$=":1"]'); pg.keyboard.type('1139')
+        ok('Confere' in pg.locator('.rtfalta').inner_text(), 'divisão confere com o valor da linha')
+        pg.click('.linha.imp:has-text("OPENAI")')
+        ok('Trabalho' in pg.locator('.linha.imp:has-text("OPENAI")').inner_text() and 'Assinaturas' in pg.locator('.linha.imp:has-text("OPENAI")').inner_text(), 'linha mostra as duas categorias')
         ok('587,51' in pg.locator('#pagoAnterior').inner_text(), 'mostra o pagamento da fatura anterior (fica de fora)')
         pg.click('[data-a="impFiltro"][data-v="pessoa"]'); ok(pg.locator('#listaImp .linha.imp').count() == 1, 'filtro "De outra pessoa"')
         pg.click('[data-a="impFiltro"][data-v="todas"]')
@@ -65,6 +84,8 @@ try:
         k = pg.evaluate("MFStore.db.compras.filter(function(k){return k.descricao==='MP*ELITE'})[0]")
         ok(k['valor'] == 412 and k['parcelas'] == 4 and k['parcela_ini'] == 2 and k['fatura_mes'] == '2026-12' and k['pessoa_valor'] == 412, f'parcelas 2 a 5 (4 x 103) a partir de dez/2026 ({k})')
         ok(pg.evaluate("MFStore.db.regras.length") == 1, 'aprendeu a categoria corrigida')
+        rt = pg.evaluate("JSON.parse(MFStore.db.compras.filter(function(k){return /OPENAI/.test(k.descricao)})[0].rateio)")
+        ok(rt == [{'categoria_id': 'cat-assinaturas', 'valor': 30}, {'categoria_id': 'cat-trabalho', 'valor': 11.39}], f'compra dividida gravada ({rt})')
         ok(pg.evaluate("MFStore.db.importacoes.length") == 1, 'importação registrada')
         txt = pg.locator('#itensFatura').inner_text()
         ok('MP*ELITE' in txt and '2/5' in txt and 'Mãe' in txt, 'fatura mostra a parcela 2/5 com a etiqueta da Mãe')
@@ -120,6 +141,7 @@ try:
         pg.click('.nav [data-t="mes"]')
         gc = pg.locator('#gastosCategoria').inner_text() if pg.locator('#gastosCategoria').count() else ''
         ok('Combustível' in gc and '199,25' in gc and 'maquininha' not in gc, 'Mês mostra gastos por categoria (sem a parte da Mãe)')
+        ok('Trabalho' in gc and '11,39' in gc, 'a parte dividida aparece na sua categoria')
         pg.screenshot(path=f'{OUT}/04c-gastos-categoria.png', full_page=True)
         # limite único do Banco do Brasil
         pg.click('.nav [data-t="cartoes"]'); pg.click('#abasBancos [data-v="cartoes"]')

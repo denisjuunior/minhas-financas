@@ -580,7 +580,7 @@
       (pt.diferenca != null ? '<span class="etq ' + (Math.abs(pt.diferenca) <= Math.max(5, pt.estimados * 0.01) ? 'verde">Confere' : 'areia">' + (pt.diferenca > 0 ? '+' : '') + pt.diferenca.toLocaleString('pt-BR')) + '</span>' : '') + '</div>';
     html += '<div class="lista" id="itensFatura">' + (f.itens.length ? f.itens.map(function (i) {
       var k = i.compra || {}, sub = E.dataBR(i.data) + (k.moeda ? ' · ' + E.fmtMoeda(k.valor_moeda, k.moeda) : '') + (i.total > 1 ? ' · ' + i.n + '/' + i.total : '') + (i.tipo === 'emprestimo' ? ' · empréstimo' : '') + (k.final && k.final !== c.final ? ' · final ' + esc(k.final) : '');
-      var tags = etqCat(k.categoria_id) + etqPessoa(k.pessoa_id);
+      var rk = E.rateioDe(k), tags = (rk ? rk.map(function (p) { return etqCat(p.categoria_id); }).join('') : etqCat(k.categoria_id)) + etqPessoa(k.pessoa_id);
       if (k.obs) sub = '<i>' + esc(k.obs) + '</i> · ' + sub;
       return linha(esc(i.descricao || 'Compra'), sub + (tags ? '</span><span class="etiquetas">' + tags : ''), brl(i.valor), 'data-a="' + (i.tipo === 'compra' ? 'editCompra' : 'editEmprestimo') + '" data-id="' + esc(i.id) + '"', i.valor < 0 ? 'pos' : '');
     }).join('') : '<div class="vazio">Nada nesta fatura.</div>') + '</div>';
@@ -613,6 +613,20 @@
     var f = st.f, divide = f.limite_compartilhado === true || f.limite_compartilhado === 'true' || ((f.limite_compartilhado === '' || f.limite_compartilhado == null) && E.bancoDivideLimite(f.banco));
     return campo('Limite do banco', seg('limite_compartilhado', divide ? 'sim' : 'nao', [['nao', 'Só deste cartão'], ['sim', 'Divide com os outros cartões do banco']]), E.bancoDivideLimite(f.banco) ? 'No Banco do Brasil o limite é único para todos os cartões' : '');
   }
+  /* Leva 4.1: dividir uma compra em categorias (ex.: presentes + vestuário) */
+  function listaRat(ctx) { return ctx === 'f' ? st.f.rateio : (st.imp.esc[+ctx] || {}).rateio; }
+  function htmlRateio(ctx, base) {
+    var l = listaRat(ctx);
+    if (!l) return '<button type="button" class="btn sec peq" data-a="rtLigar" data-c="' + ctx + '" style="align-self:flex-start">Dividir em categorias</button>';
+    var soma = l.reduce(function (s0, p) { return s0 + (E.lerBRL(p.valor_txt) || 0); }, 0), falta = E.r2(base - soma);
+    return '<div class="rateio" id="rateio-' + ctx + '"><span class="lbl">Dividir em categorias</span>' + l.map(function (p, j) {
+      return '<div class="lado rt"><select data-rtcat="' + ctx + ':' + j + '"><option value="">Categoria…</option>' + catsL().map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === p.categoria_id ? ' selected' : '') + '>' + esc(c.nome) + '</option>'; }).join('') + '</select>' +
+        '<span class="rtv"><input class="din" data-rtval="' + ctx + ':' + j + '" data-din="1" inputmode="numeric" autocomplete="off" placeholder="0,00" value="' + esc(p.valor_txt || '') + '"><button type="button" class="x" data-a="rtTirar" data-c="' + ctx + '" data-j="' + j + '" aria-label="Tirar">×</button></span></div>';
+    }).join('') + '<div class="acoes"><button type="button" class="btn sec peq" data-a="rtAdd" data-c="' + ctx + '">+ Categoria</button><button type="button" class="btn sec peq" data-a="rtDesligar" data-c="' + ctx + '">Não dividir</button></div>' +
+      '<small class="rtfalta" id="rtfalta-' + ctx + '" style="color:' + (Math.abs(falta) < 0.01 ? 'var(--pos)' : 'var(--suave)') + '">' + (Math.abs(falta) < 0.01 ? 'Confere com ' + brl(base) : falta > 0 ? 'Falta dividir ' + brl(falta) + ' (vai para a última)' : 'Passou ' + brl(-falta)) + '</small></div>';
+  }
+  function baseRat(ctx) { return ctx === 'f' ? Math.abs(E.lerBRL(st.f.valor_txt) || 0) : Math.abs(st.imp.leitura.itens[+ctx].valor); }
+  function partesRat(l) { return (l || []).map(function (p) { return { categoria_id: p.categoria_id, valor: E.lerBRL(p.valor_txt) }; }); }
   function catsL() { return E.categorias(S.db); }
   function catPorId(id) { return catsL().find(function (c) { return c.id === id; }); }
   function pessoasL() { return vivos('pessoas').sort(function (a, b) { return String(a.nome).localeCompare(String(b.nome), 'pt-BR'); }); }
@@ -672,16 +686,23 @@
       html += '<div class="lista">' + idx.map(function (i) {
         var it = l.itens[i], e = im.esc[i];
         var subl = [e.obs ? '“' + e.obs + '”' : '', it.data ? E.dataBR(it.data).slice(0, 5) : '', it.de > 1 ? it.n + '/' + it.de : '', it.moeda ? E.fmtMoeda(it.valor_moeda, it.moeda) : '', { credito: 'crédito', encargo: 'encargo', anuidade: 'anuidade', saldo: 'saldo anterior' }[it.tipo] || ''].filter(Boolean).join(' · ');
-        var tags = (e.ignorar ? '<span class="etq">ignorada</span>' : etqCat(e.categoria_id) + etqPessoa(e.pessoa_id) + (e.pessoa_id && E.num(e.pessoa_pct) !== 100 ? '<span class="etq lilas">' + E.pct(e.pessoa_pct) + '%</span>' : '')) + (rep[i] ? '<span class="etq areia">já está no app</span>' : '');
+        var rtOk = e.rateio && E.rateioValido(partesRat(e.rateio), Math.abs(it.valor), 1);
+        var tags = (e.ignorar ? '<span class="etq">ignorada</span>' : (rtOk ? rtOk.map(function (p) { return etqCat(p.categoria_id); }).join('') : etqCat(e.categoria_id)) + etqPessoa(e.pessoa_id) + (e.pessoa_id && E.num(e.pessoa_pct) !== 100 ? '<span class="etq lilas">' + ((e.pessoa_modo || 'valor') === 'valor' ? brl(Math.abs(it.valor) * e.pessoa_pct / 100) : E.pct(e.pessoa_pct) + '%') + '</span>' : '')) + (rep[i] ? '<span class="etq areia">já está no app</span>' : '');
         var h = '<button class="linha imp' + (e.ignorar ? ' apagada' : '') + '" data-a="impAbre" data-i="' + i + '"><span class="meio"><span class="n">' + esc(it.descricao) + '</span><span class="s">' + esc(subl) + '</span>' + (tags ? '<span class="etiquetas">' + tags + '</span>' : '') + '</span><span class="v num' + (it.valor < 0 ? ' pos' : '') + '">' + brl(it.valor) + '</span></button>';
         if (im.aberto === i) {
           var loja = E.chaveLoja(it.descricao), iguais = l.itens.filter(function (x, j) { return j !== i && E.chaveLoja(x.descricao) === loja; }).length;
           h += '<div class="cinza editorImp" id="editorImp" style="display:flex;flex-direction:column;gap:10px">' +
-            '<div class="lado">' + campo('Categoria', '<select data-impcat="' + i + '"><option value="">Sem categoria</option>' + catsL().map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === e.categoria_id ? ' selected' : '') + '>' + esc(c.nome) + '</option>'; }).join('') + '</select>') +
+            (e.rateio ? htmlRateio(String(i), Math.abs(it.valor)) : '') +
+            '<div class="lado">' + (e.rateio ? '<span></span>' : campo('Categoria', '<select data-impcat="' + i + '"><option value="">Sem categoria</option>' + catsL().map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === e.categoria_id ? ' selected' : '') + '>' + esc(c.nome) + '</option>'; }).join('') + '</select>')) +
             campo('De quem é', '<select data-imppes="' + i + '">' + opPes(e.pessoa_id) + '</select>') + '</div>' +
             (im.novaPessoa === i ? '<div class="lado"><input id="novaPessoaImp" data-impnova="1" placeholder="Nome da pessoa" autocomplete="off" value="' + esc(im.nomeNova || '') + '"><button class="btn peq" data-a="impCriaPessoa" data-i="' + i + '">Criar</button></div>' : '') +
             campo('Observação', '<input data-impobs="' + i + '" placeholder="Para lembrar. Ex.: pneu do carro" autocomplete="off" value="' + esc(e.obs || '') + '">') +
-            (e.pessoa_id ? campo('Parte da pessoa (%)', '<input data-imppct="' + i + '" inputmode="decimal" value="' + esc(fmtNum(e.pessoa_pct)) + '">', 'Use 100% se a compra toda for dela') : '') +
+            (e.pessoa_id ? campo('Parte da pessoa', '<div class="lado parte"><div class="seg">' + [['valor', 'R$'], ['pct', '%']].map(function (o) { return '<button type="button" class="' + ((e.pessoa_modo || 'valor') === o[0] ? 'on' : '') + '" data-a="impModo" data-i="' + i + '" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>' +
+              ((e.pessoa_modo || 'valor') === 'valor'
+                ? '<input class="din" data-impval="' + i + '" data-din="1" inputmode="numeric" autocomplete="off" placeholder="' + brl(Math.abs(it.valor)) + '" value="' + esc(e.pessoa_valor_txt || '') + '">'
+                : '<input data-imppct="' + i + '" inputmode="decimal" value="' + esc(fmtNum(e.pessoa_pct)) + '">') + '</div>',
+              (e.pessoa_modo || 'valor') === 'valor' ? 'Em branco = a linha toda (' + brl(Math.abs(it.valor)) + ')' + (it.de > 1 ? ' · valor de cada parcela' : '') : 'Use 100% se a compra toda for dela') : '') +
+            (e.rateio ? '' : htmlRateio(String(i), Math.abs(it.valor))) +
             '<div class="acoes">' + (iguais ? '<button class="btn sec peq" data-a="impMesmaLoja" data-i="' + i + '">Fazer igual nas outras ' + iguais + ' de ' + esc(loja || it.descricao) + '</button>' : '') +
             '<button class="btn sec peq" data-a="impIgnorar" data-i="' + i + '">' + (e.ignorar ? 'Voltar a importar' : 'Não importar esta linha') + '</button></div></div>';
         }
@@ -871,6 +892,7 @@
     h += '<div class="lado">' + campo('Categoria', '<select data-compracat="1" id="f_categoria"><option value="">Sem categoria</option>' + catsL().map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === f.categoria_id ? ' selected' : '') + '>' + esc(c.nome) + '</option>'; }).join('') + '</select>') +
       campo('De quem é', '<select data-comprapes="1" id="f_pessoa"><option value="">Minha</option>' + pessoasL().map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === f.pessoa_id ? ' selected' : '') + '>' + esc(p.nome) + '</option>'; }).join('') + '</select>') + '</div>';
     if (f.pessoa_id) h += campo('Parte da pessoa (total da compra)', inDin('pessoa_txt'), 'Em branco = a compra toda');
+    h += htmlRateio('f', Math.abs(E.lerBRL(f.valor_txt) || 0));
     h += '<div class="calc" id="prev">' + prevCompra() + '</div>';
     h += '<button class="btn lin" data-a="salvarCompra" id="btnSalvar">Salvar</button>' + botaoExcluir('compras');
     return h;
@@ -879,7 +901,8 @@
     var f = st.f, moeda = f.moeda || 'BRL', r = { id: f.id, data: f.data || '', descricao: String(f.descricao || '').trim(), parcelas: Math.max(1, Math.round(E.num(f.parcelas) || 1)), cartao_id: f.cartao_id || '', origem: f.origem || 'manual', obs: f.obs || '' };
     if (moeda === 'BRL') { r.valor = E.lerBRL(f.valor_txt); r.moeda = ''; r.valor_moeda = ''; r.cotacao = ''; r.iof_pct = ''; if (f.tipo === 'credito') r.valor = -Math.abs(r.valor); }
     else { r.moeda = moeda; r.valor_moeda = E.lerBRL(f.valor_moeda_txt); r.cotacao = E.num(numBR(f.cotacao_txt)); r.iof_pct = f.iof_txt === '' || f.iof_txt == null ? E.IOF_CARTAO_EXTERIOR : E.num(numBR(f.iof_txt)); r.valor = E.valorCompraEmReais(r.valor_moeda, r.cotacao, r.iof_pct); }
-    r.categoria_id = f.categoria_id || ''; r.pessoa_id = f.pessoa_id || '';   // Leva 4
+    var rt = f.rateio ? E.rateioValido(partesRat(f.rateio), Math.abs(r.valor), 1) : null;
+    r.rateio = rt ? JSON.stringify(rt) : ''; r.categoria_id = rt ? rt[0].categoria_id : (f.categoria_id || ''); r.pessoa_id = f.pessoa_id || '';   // Leva 4
     r.pessoa_valor = r.pessoa_id ? (E.lerBRL(f.pessoa_txt) || Math.abs(r.valor)) * (r.valor < 0 ? -1 : 1) : '';   // estorno: a parte da pessoa também volta (abate da dívida dela)
     r.tipo = f.tipo === 'credito' ? 'credito' : (f.tipo || 'compra');
     return r;
@@ -1164,10 +1187,18 @@
     impCartao: function (d) { st.imp.cartao_id = d.v; render(); },
     impFiltro: function (d) { st.imp.filtro = d.v; st.imp.aberto = -1; render(); },
     impAbre: function (d) { var i = +d.i; st.imp.aberto = st.imp.aberto === i ? -1 : i; st.imp.novaPessoa = -1; render(); },
+    impModo: function (d) { var e = st.imp.esc[+d.i]; e.pessoa_modo = d.v; if (d.v === 'valor') e.pessoa_valor_txt = E.num(e.pessoa_pct) < 100 ? brl(Math.abs(st.imp.leitura.itens[+d.i].valor) * e.pessoa_pct / 100) : ''; render(); },
+    rtLigar: function (d) {
+      var cat = d.c === 'f' ? st.f.categoria_id : st.imp.esc[+d.c].categoria_id, l = [{ categoria_id: cat || '', valor_txt: '' }, { categoria_id: '', valor_txt: '' }];
+      if (d.c === 'f') st.f.rateio = l; else st.imp.esc[+d.c].rateio = l; render();
+    },
+    rtDesligar: function (d) { if (d.c === 'f') st.f.rateio = null; else st.imp.esc[+d.c].rateio = null; render(); },
+    rtAdd: function (d) { listaRat(d.c).push({ categoria_id: '', valor_txt: '' }); render(); },
+    rtTirar: function (d) { var l = listaRat(d.c); l.splice(+d.j, 1); if (l.length < 2) A.rtDesligar(d); else render(); },
     impIgnorar: function (d) { var e = st.imp.esc[+d.i]; e.ignorar = !e.ignorar; render(); },
     impMesmaLoja: function (d) {
       var im = st.imp, i = +d.i, e = im.esc[i], loja = E.chaveLoja(im.leitura.itens[i].descricao);
-      im.leitura.itens.forEach(function (it, j) { if (j !== i && E.chaveLoja(it.descricao) === loja) { var x = im.esc[j]; x.categoria_id = e.categoria_id; x.pessoa_id = e.pessoa_id; x.pessoa_pct = e.pessoa_pct; x.ignorar = e.ignorar; } });
+      im.leitura.itens.forEach(function (it, j) { if (j !== i && E.chaveLoja(it.descricao) === loja) { var x = im.esc[j]; x.categoria_id = e.categoria_id; x.pessoa_id = e.pessoa_id; x.pessoa_pct = e.pessoa_pct; x.pessoa_modo = e.pessoa_modo; x.pessoa_valor_txt = e.pessoa_modo === 'pct' ? '' : (E.num(e.pessoa_pct) < 100 ? brl(Math.abs(it.valor) * e.pessoa_pct / 100) : ''); x.ignorar = e.ignorar; } });
       toast('Feito nas outras de ' + loja); render();
     },
     impCriaPessoa: function (d) {
@@ -1177,7 +1208,8 @@
     },
     impSalvar: function () {
       var im = st.imp, l = im.leitura, impId = S.novoId('im');
-      var r = E.compraDaImportacao(S.db, im.cartao_id, l, im.esc, function () { return S.novoId('co'); });
+      var escolhas = im.esc.map(function (e) { return Object.assign({}, e, { rateio: e.rateio ? partesRat(e.rateio) : null }); });
+      var r = E.compraDaImportacao(S.db, im.cartao_id, l, escolhas, function () { return S.novoId('co'); });
       // Leva 4.1: guarda a data real de vencimento desta fatura e marca a anterior como paga (o pagamento aparece nesta)
       var pgAt = E.pagamentoFatura(S.db, im.cartao_id, l.mes);
       S.salvar('faturas', { id: (pgAt && pgAt.id) || (im.cartao_id + '|' + l.mes), cartao_id: im.cartao_id, mes: l.mes, vencimento: l.vencimento, paga: pgAt ? E.bool(pgAt.paga) : false });
@@ -1305,7 +1337,7 @@
     },
     editCompra: function (d) { var k = porId('compras', d.id); if (k) abrirFolha('compra', Object.assign({}, k, { valor_txt: brl(k.valor), parcelas: E.num(k.parcelas) || 1, moeda: E.moedaOk(k.moeda) ? k.moeda : 'BRL',
       valor_moeda_txt: E.num(k.valor_moeda) ? brl(k.valor_moeda) : '', cotacao_txt: fmtNum(k.cotacao), iof_txt: k.iof_pct === '' || k.iof_pct == null ? '' : fmtNum(k.iof_pct),
-      valor_txt_: '', pessoa_txt: E.num(k.pessoa_valor) && Math.abs(E.num(k.pessoa_valor) - Math.abs(E.num(k.valor))) > 0.005 ? brl(k.pessoa_valor) : '', _cat0: k.categoria_id || '' })); if (k) st.f.valor_txt = brl(Math.abs(E.num(k.valor))); },
+      valor_txt_: '', pessoa_txt: E.num(k.pessoa_valor) && Math.abs(E.num(k.pessoa_valor) - Math.abs(E.num(k.valor))) > 0.005 ? brl(k.pessoa_valor) : '', _cat0: k.categoria_id || '' })); if (k) { st.f.valor_txt = brl(Math.abs(E.num(k.valor))); var rk = E.rateioDe(k); st.f.rateio = rk ? rk.map(function (p) { return { categoria_id: p.categoria_id, valor_txt: brl(p.valor) }; }) : null; render(); } },
     moedaCompra: function (d) { st.f.moeda = d.v; if (d.v !== 'BRL') { var c = E.cotacao(S.db, d.v); if (c && !st.f.cotacao_txt) st.f.cotacao_txt = fmtNum(c); if (st.f.iof_txt == null || st.f.iof_txt === '') st.f.iof_txt = fmtNum(E.IOF_CARTAO_EXTERIOR); } render(); },
     parc: function (d) { st.f.parcelas = Math.min(48, Math.max(1, (E.num(st.f.parcelas) || 1) + Number(d.d))); var b = document.getElementById('nParcelas'); if (b) b.textContent = st.f.parcelas; atualizarPrevia(); },
     salvarCompra: function () {
@@ -1446,6 +1478,15 @@
     if (el.dataset.ferrec) { st.fer.recebido = el.value; var df = document.getElementById('difFerias'); if (df) df.innerHTML = difFerias(E.ferias(S.db, st.mes, st.fer)); }
     if (el.dataset.impnova) st.imp.nomeNova = el.value;
     if (el.dataset.impobs != null) st.imp.esc[+el.dataset.impobs].obs = el.value;
+    if (el.dataset.rtval) {
+      var rv = el.dataset.rtval.split(':'), lr = listaRat(rv[0]); lr[+rv[1]].valor_txt = el.value;
+      var bs = baseRat(rv[0]), sm = lr.reduce(function (s0, p) { return s0 + (E.lerBRL(p.valor_txt) || 0); }, 0), fl = E.r2(bs - sm), tf = document.getElementById('rtfalta-' + rv[0]);
+      if (tf) { tf.textContent = Math.abs(fl) < 0.01 ? 'Confere com ' + brl(bs) : fl > 0 ? 'Falta dividir ' + brl(fl) + ' (vai para a última)' : 'Passou ' + brl(-fl); tf.style.color = Math.abs(fl) < 0.01 ? 'var(--pos)' : 'var(--suave)'; }
+    }
+    if (el.dataset.impval != null) {
+      var ix = +el.dataset.impval, ev = st.imp.esc[ix], base = Math.abs(st.imp.leitura.itens[ix].valor), vv = E.lerBRL(el.value);
+      ev.pessoa_valor_txt = el.value; ev.pessoa_pct = !vv || !base ? 100 : Math.min(100, vv / base * 100);
+    }
     if (el.dataset.imppct != null) { var pv = numBR(el.value); st.imp.esc[+el.dataset.imppct].pessoa_pct = pv === '' ? 100 : Math.min(100, Math.max(0, pv)); }
     if (el.dataset.fx) { var k = el.dataset.fx.split(':'); var v = numBR(el.value); st.f.faixas[+k[0]][k[1]] = v === '' ? (k[1] === 'ate' ? '' : 0) : v; }
   });
@@ -1454,6 +1495,7 @@
     var el = e.target;
     if (el.dataset.outramoeda && el.value) { A.moedaCompra({ v: el.value }); return; }
     if (el.dataset.pdf && el.files && el.files[0]) { importarPdf(el.dataset.pdf, el.files[0]); el.value = ''; return; }
+    if (el.dataset.rtcat) { var rc = el.dataset.rtcat.split(':'); listaRat(rc[0])[+rc[1]].categoria_id = el.value; if (rc[0] !== 'f') render(); return; }
     if (el.dataset.impcat != null) { st.imp.esc[+el.dataset.impcat].categoria_id = el.value; render(); return; }
     if (el.dataset.imppes != null) {
       var ie = st.imp.esc[+el.dataset.imppes];
