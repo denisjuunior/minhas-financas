@@ -68,7 +68,7 @@ test('categorias: sugestão por dica, por tipo e aprendida com a correção', ()
   const db = { regras: [{ id: 'r', loja: E.chaveLoja('L G LUCIANO 22'), categoria_id: 'cat-beleza', pessoa_id: '' }] };
   assert.equal(E.sugerir(db, 'L G LUCIANO').categoria_id, 'cat-beleza');
   assert.equal(E.chaveLoja('MP*CHIQUINHOSORV'), 'CHIQUINHOSORV');
-  assert.equal(E.categorias({}).length, 22); assert.equal(E.sugerir({}, 'CAIXA LOTERIAS S A').categoria_id, 'cat-apostas');
+  assert.equal(E.categorias({}).length, 23); assert.equal(E.sugerir({}, 'LIVELO S.A.*CLUBE LI').categoria_id, 'cat-clubes'); assert.equal(E.sugerir({}, 'AZUL FIDELIDADE CLUBE').categoria_id, 'cat-clubes'); assert.equal(E.sugerir({}, 'CAIXA LOTERIAS S A').categoria_id, 'cat-apostas');
 });
 
 /* ---- leitor de PDF com páginas sintéticas (as faturas reais ficam só no computador) ---- */

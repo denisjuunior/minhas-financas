@@ -153,6 +153,15 @@
     html += '</div>';
     if (v.terminam.length) html += '<div class="aviso verde"><span class="tag" style="background:var(--verde)">fim</span><span>Última parcela neste mês: ' + v.terminam.map(function (t) { return esc(t.nome) + ' (' + brl(t.valor) + ')'; }).join(', ') + '.</span></div>';
 
+    // Leva 4.1: gastos por categoria nas faturas que vencem neste mês (sem a parte de outras pessoas)
+    var gc = E.gastosPorCategoria(S.db, st.mes), cats = Object.keys(gc).filter(function (k) { return gc[k] > 0.004; }).sort(function (a, b) { return gc[b] - gc[a]; });
+    if (cats.length) {
+      var maxc = gc[cats[0]], totc = cats.reduce(function (s0, k) { return s0 + gc[k]; }, 0);
+      html += '<div class="secao"><span class="lbl">Gastos por categoria · ' + brl(totc) + '</span></div><div class="lista proj" id="gastosCategoria">' + cats.map(function (k) {
+        var c = catPorId(k) || { nome: 'Sem categoria', cor: '#B5B3AC' }, w = Math.max(2, Math.round(gc[k] / maxc * 100));
+        return '<div class="linha"><span class="mes" style="width:auto;min-width:92px;max-width:42%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(c.nome) + '</span><span class="trilho"><i style="width:' + w + '%;background:' + c.cor + '"></i></span><span class="v num">' + brl(gc[k]) + '</span></div>';
+      }).join('') + '</div>';
+    }
     // projeção
     var p = E.projecao(S.db, st.mes, 12), max = Math.max.apply(null, p.map(function (x) { return Math.abs(x.sobra); }).concat([1]));
     html += '<div class="secao c-azul"><span class="lbl">Próximos 12 meses · sobra</span></div><div class="lista proj" id="projecao">' + p.map(function (x) {

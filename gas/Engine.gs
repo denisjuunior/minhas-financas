@@ -682,7 +682,7 @@
   var CATEGORIAS_PADRAO = [
     ['alimentacao', 'Alimentação', '#C8803A'], ['mercado', 'Mercado', '#5E8C3A'], ['restaurante', 'Restaurante e delivery', '#B5523B'], ['transporte', 'Transporte', '#3C6E9E'],
     ['combustivel', 'Combustível', '#4F5D75'], ['saude', 'Saúde', '#2E8B7A'], ['farmacia', 'Farmácia', '#3A9E8F'], ['casa', 'Casa', '#8A6D3B'], ['contas', 'Contas e serviços', '#6B6B9E'],
-    ['assinaturas', 'Assinaturas', '#7A5C99'], ['educacao', 'Educação', '#2F7EA8'], ['lazer', 'Lazer', '#C2577E'], ['viagem', 'Viagem', '#1F8A9E'], ['vestuario', 'Vestuário', '#A0522D'],
+    ['assinaturas', 'Assinaturas', '#7A5C99'], ['educacao', 'Educação', '#2F7EA8'], ['lazer', 'Lazer', '#C2577E'], ['viagem', 'Viagem', '#1F8A9E'], ['clubes', 'Clubes de pontos e milhas', '#2A6F8F'], ['vestuario', 'Vestuário', '#A0522D'],
     ['presentes', 'Presentes', '#C76B98'], ['pets', 'Pets', '#8B7D3A'], ['trabalho', 'Trabalho/escritório', '#556B2F'], ['beleza', 'Beleza e cuidados', '#B0609A'],
     ['apostas', 'Apostas e loterias', '#6E5A2E'], ['maquininha', 'Empréstimo de maquininha', '#9E4F3A'], ['tarifas', 'Tarifas e juros', '#9E3A3A'], ['outros', 'Outros', '#7D7D7D']
   ].map(function (x, i) { return { id: 'cat-' + x[0], nome: x[1], cor: x[2], ordem: i + 1 }; });
@@ -690,13 +690,14 @@
   var DICAS_CATEGORIA = [
     [/\b(MP ?\*? ?ELITE|MP ?\*? ?MADAME)\b/, 'maquininha'],
     [/LOTERI|APOSTA|\bBET|MEGA ?SENA|LOTOFACIL|QUINA\b/, 'apostas'],
+    [/CLUBE ?LI|LIVELO|CLUBE AZUL|AZUL FIDELIDADE|CLUBE SMILES|SMILES|LATAM ?PASS|ALL PLUS|ACCOR\* ?ALL|ESFERA|TUDOAZUL/, 'clubes'],
     [/AUTO ?POSTO|POSTO |COMBUST|SHELL|IPIRANGA|PETROBRAS|\bBR MANIA/, 'combustivel'],
     [/PAO DE ACUCAR|SUPERMERC|MERCADO(?!LIVRE| ?PAGO)|ATACAD|ASSAI|CARREFOUR|DIA BRASIL|SAVEGNAGO|TAUSTE|MUFFATO|HORTIFRUTI|SACOLAO/, 'mercado'],
     [/IFOOD|IFD |RESTAUR|LANCHON|OUTBACK|GRILL|ESFIHA|PIZZ|BURGER|BAR\b|ESPETO|SORVET|GELAT|CHIQUINHO|PADARIA|PAES|CONFEIT|BACIO|CAFE|BEER|CHOPP|FRANGO/, 'restaurante'],
     [/DROGA|FARMA|DROGASIL|PAGUE MENOS|RAIA/, 'farmacia'],
     [/HOTEL|NOVOTEL|MERCURE|IBIS|PULLMAN|ACCOR|AIRBNB|BOOKING|LINHAS A|AZUL |GOL |LATAM|TRIPCOM|HERTZ|LOCALIZA|MOVIDA|DECOLAR/, 'viagem'],
     [/99APP|UBER|ESTACION|SEM PARAR|CONECTCAR|VELOE|PEDAGIO|SWIFT/, 'transporte'],
-    [/SPOTIFY|NETFLIX|CHATGPT|OPENAI|MICROSOFT|GOOGLE|APPLE\.COM|AMAZON PRIME|DISNEY|YOUTUBE|MELIMAIS|CLUBE ?LI|LIVELO|SMILES|ALL PLUS|DERMACLUB/, 'assinaturas'],
+    [/SPOTIFY|NETFLIX|CHATGPT|OPENAI|MICROSOFT|GOOGLE|APPLE\.COM|AMAZON PRIME|DISNEY|YOUTUBE|MELIMAIS|DERMACLUB/, 'assinaturas'],
     [/CINE|CINEPOLIS|TEATRO|EVENTIM|TICKET|INGRESSO|MUSEU|SHOW/, 'lazer'],
     [/CLARO|VIVO|\bTIM\b|OI |NET PGT|CPFL|SABESP|ENERGIA|SEGURO|BRADESCO AUTO|SERASA/, 'contas'],
     [/LEROY|TINTAS|CASAS BAHIA|MAGALU|UTILAR|MADEIR|CONSTRU|ELETRO/, 'casa'],

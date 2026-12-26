@@ -12,3 +12,5 @@
 Servidor 1.8.1 (colunas novas no fim de Faturas e Cartoes). **Rodar o setup.** App ?v=13.
 
 **Devolução parcial (adendo):** na compra há o tipo *Estorno / devolução*. Estorno marcado para uma pessoa (importado da fatura ou lançado à mão) abate da dívida dela; se o crédito for maior que o mês, a cobrança mostra "Crédito a favor dela" e ele vai abatendo nas parcelas seguintes.
+
+**Clubes de pontos (adendo):** categoria nova *Clubes de pontos e milhas* (Clube Livelo, Clube Azul/TudoAzul, Smiles, LATAM Pass, ALL Accor, Esfera) — sugerida sozinha na importação. A tela **Mês** ganhou **Gastos por categoria** (faturas que vencem no mês, sem a parte de outras pessoas). Rodar o setup cria a categoria.
