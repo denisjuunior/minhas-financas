@@ -743,7 +743,7 @@
     cb.emprestimos.forEach(function (l) { h += '<div class="lin"><span>Emprestei <small>' + E.dataBR(l.data) + (l.obs ? ' · ' + esc(l.obs) : '') + '</small></span><b class="num">' + brl(l.valor) + '</b></div>'; });
     cb.recebidos.forEach(function (l) { h += '<div class="lin pos"><span>Pagamento recebido <small>' + E.dataBR(l.data) + '</small></span><b class="num">-' + brl(l.valor) + '</b></div>'; });
     if (!cb.grupos.length && !cb.emprestimos.length && !cb.recebidos.length && !cb.anterior) h += '<div class="vazio" style="padding:8px">Nada neste mês.</div>';
-    h += '<div class="lin tot"><span>Total a pagar</span><b class="num" id="cobTotal">' + brl(cb.aPagar) + '</b></div>' + (cb.futuro ? '<small style="font-size:12px;color:var(--suave)">Nos próximos meses: ' + brl(cb.futuro) + '</small>' : '') + '</div>';
+    h += '<div class="lin tot"><span>' + (cb.aPagar < 0 ? 'Crédito a favor dela (abate nos próximos meses)' : 'Total a pagar') + '</span><b class="num" id="cobTotal">' + brl(Math.abs(cb.aPagar)) + '</b></div>' + (cb.futuro ? '<small style="font-size:12px;color:var(--suave)">Nos próximos meses: ' + brl(cb.futuro) + '</small>' : '') + '</div>';
     h += '<div class="acoes"><button class="btn peq" data-a="pdfCobranca" id="btnPdfCob">PDF para enviar</button><button class="btn sec peq" data-a="copiarResumo">Texto para WhatsApp</button></div>';
     return h;
   }
@@ -757,7 +757,7 @@
     });
     cb.emprestimos.forEach(function (x) { l.push('• Emprestei em ' + E.dataBR(x.data) + ': ' + brl(x.valor)); });
     cb.recebidos.forEach(function (x) { l.push('• Você me pagou em ' + E.dataBR(x.data) + ': -' + brl(x.valor)); });
-    l.push('', '*Total a pagar: ' + brl(cb.aPagar) + '*');
+    l.push('', cb.aPagar < 0 ? '*Crédito a seu favor: ' + brl(-cb.aPagar) + '* (abate nos próximos meses)' : '*Total a pagar: ' + brl(cb.aPagar) + '*');
     if (cb.futuro) l.push('(nos próximos meses: ' + brl(cb.futuro) + ')');
     return l.join('\n');
   }
@@ -780,7 +780,7 @@
       var yy = y + 8; doc.setFontSize(10.5);
       linhasRes.forEach(function (r) { doc.setTextColor.apply(doc, CINZA); doc.text(r[0], M + 5, yy); doc.setTextColor(20); dir('R$ ' + r[1], W - M - 5, yy); yy += 6; });
       doc.setDrawColor(190, 210, 200); doc.line(M + 5, yy - 2, W - M - 5, yy - 2);
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor.apply(doc, VERDE); doc.text('Total a pagar', M + 5, yy + 5); dir('R$ ' + brl(cb.aPagar), W - M - 5, yy + 5);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor.apply(doc, VERDE); doc.text(cb.aPagar < 0 ? 'Crédito a seu favor' : 'Total a pagar', M + 5, yy + 5); dir('R$ ' + brl(Math.abs(cb.aPagar)), W - M - 5, yy + 5);
       doc.setFont('helvetica', 'normal'); doc.setTextColor(20); y += hBox + 9;
       var cab = function () { doc.setFontSize(8.5); doc.setTextColor.apply(doc, CINZA); doc.text('DATA', M, y); doc.text('DESCRIÇÃO', M + 24, y); doc.text('PARCELA', 140, y); dir('VALOR', W - M, y); doc.setTextColor(20); y += 2; doc.setDrawColor(220); doc.line(M, y, W - M, y); y += 5; };
       var linhaItem = function (data, desc, parc, valor) {
@@ -854,6 +854,7 @@
       h += '<input class="din grande" id="f_valor_moeda_txt" data-f="valor_moeda_txt" data-din="1" inputmode="numeric" autocomplete="off" placeholder="' + esc(E.MOEDAS[moeda] ? E.MOEDAS[moeda].simbolo : moeda) + ' 0,00" value="' + esc(f.valor_moeda_txt || '') + '" style="height:58px;font-size:30px;font-weight:500;border:none;border-bottom:1px solid var(--tinta);outline:none;padding:0;width:100%">';
       h += '<div class="lado">' + campo('Cotação (R$ por ' + moeda + ')', inTxt('cotacao_txt', '0,0000', 'inputmode="decimal"')) + campo('IOF %', inTxt('iof_txt', '3,5', 'inputmode="decimal"')) + '</div>';
     }
+    h += campo('Tipo', seg('tipo', f.tipo === 'credito' ? 'credito' : 'compra', [['compra', 'Compra'], ['credito', 'Estorno / devolução']]));
     h += campo('Descrição', inTxt('descricao', 'Ex.: Mercado, Farmácia'));
     h += campo('Observação', inTxt('obs', 'Para lembrar da compra. Ex.: pneu do carro'));
     h += '<div class="chips" id="chipsCartao">' + cs.map(function (c) { return '<button type="button" class="chip ' + (f.cartao_id === c.id ? 'on' : '') + '" data-a="set" data-f="cartao_id" data-v="' + esc(c.id) + '">' + esc(c.nome) + (c.final ? ' ' + esc(c.final) : '') + '</button>'; }).join('') + '</div>';
@@ -870,7 +871,8 @@
     if (moeda === 'BRL') { r.valor = E.lerBRL(f.valor_txt); r.moeda = ''; r.valor_moeda = ''; r.cotacao = ''; r.iof_pct = ''; if (f.tipo === 'credito') r.valor = -Math.abs(r.valor); }
     else { r.moeda = moeda; r.valor_moeda = E.lerBRL(f.valor_moeda_txt); r.cotacao = E.num(numBR(f.cotacao_txt)); r.iof_pct = f.iof_txt === '' || f.iof_txt == null ? E.IOF_CARTAO_EXTERIOR : E.num(numBR(f.iof_txt)); r.valor = E.valorCompraEmReais(r.valor_moeda, r.cotacao, r.iof_pct); }
     r.categoria_id = f.categoria_id || ''; r.pessoa_id = f.pessoa_id || '';   // Leva 4
-    r.pessoa_valor = r.pessoa_id ? (E.lerBRL(f.pessoa_txt) || Math.abs(r.valor)) : '';
+    r.pessoa_valor = r.pessoa_id ? (E.lerBRL(f.pessoa_txt) || Math.abs(r.valor)) * (r.valor < 0 ? -1 : 1) : '';   // estorno: a parte da pessoa também volta (abate da dívida dela)
+    r.tipo = f.tipo === 'credito' ? 'credito' : (f.tipo || 'compra');
     return r;
   }
   function prevCompra() {

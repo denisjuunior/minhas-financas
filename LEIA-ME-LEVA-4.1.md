@@ -10,3 +10,5 @@
 - Fatura vencida sem marcar como paga aparece como "venceu · não paga".
 
 Servidor 1.8.1 (colunas novas no fim de Faturas e Cartoes). **Rodar o setup.** App ?v=13.
+
+**Devolução parcial (adendo):** na compra há o tipo *Estorno / devolução*. Estorno marcado para uma pessoa (importado da fatura ou lançado à mão) abate da dívida dela; se o crédito for maior que o mês, a cobrança mostra "Crédito a favor dela" e ele vai abatendo nas parcelas seguintes.

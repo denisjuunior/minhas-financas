@@ -73,6 +73,15 @@ try:
         ok(pg.evaluate("MFStore.db.faturas.filter(function(f){return f.mes==='2026-12'})[0].vencimento") == '2026-12-04', 'guardou a data real de vencimento da fatura')
         pg.click('#itensFatura .linha:has-text("MP*ELITE")'); pg.fill('#f_obs', 'empréstimo para a mãe'); salvar()
         ok('empréstimo para a mãe' in pg.locator('#itensFatura').inner_text(), 'observação editada na compra')
+        # devolução parcial: estorno lançado à mão para a Mãe abate da dívida dela
+        pg.click('[data-a="novaCompra"]'); pg.click('.folha [data-f="tipo"][data-v="credito"]'); valor('#f_valor_txt', '5000'); pg.fill('#f_descricao', 'ESTORNO MP*ELITE')
+        pg.fill('#f_data', '2026-11-20') if False else None
+        pg.evaluate("MFApp.st.f.data = '2026-11-20'"); pg.select_option('#f_pessoa', label='Mãe'); salvar()
+        e = pg.evaluate("MFStore.db.compras.filter(function(k){return k.descricao==='ESTORNO MP*ELITE'})[0]")
+        ok(e and e['valor'] == -50 and e['pessoa_valor'] == -50 and e['tipo'] == 'credito', f'estorno manual gravado negativo para a Mãe ({e and {k: e.get(k) for k in ("valor", "pessoa_valor", "tipo")}})')
+        mae = pg.evaluate("MFEngine.devedores(MFStore.db, MFEngine.hojeISO())[0].total")
+        ok(mae == 362, f'dívida da Mãe: 412 - 50 = 362 ({mae})')
+        pg.evaluate("MFStore.excluir('compras', MFStore.db.compras.filter(function(k){return k.descricao==='ESTORNO MP*ELITE'})[0].id); MFApp.render()")
         # pontos estimados: 2 pts por dólar, dólar dos pontos 5,00 → (103 + 199,25 + 41,39 - 3) ÷ 5 × 2 = 136
         pg.click('[data-a="editCartao"]'); pg.fill('#f_pts_txt', '2'); pg.fill('#f_cot_pts_txt', '5'); salvar()
         ok('136' in pg.locator('#pontosFatura').inner_text(), 'pontos estimados da fatura: 136')

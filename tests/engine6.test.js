@@ -223,3 +223,17 @@ test('pontos estimados da fatura: compras ÷ dólar × pontos por dólar; encarg
   assert.equal(E.pontosFatura(db, 'u', '2026-12', '2026-12-26').estimados, Math.floor(2640 / 6.2669 * 2.2));
   assert.equal(E.pontosFatura({ cartoes: [{ id: 'x' }], compras: [] }, 'x', '2026-12').estimados, null);
 });
+
+test('devolução parcial de compra feita para outra pessoa: o estorno marcado para ela abate da dívida', () => {
+  const db = { cartoes: [cartao], pessoas: [{ id: 'p', nome: 'Ana' }],
+    compras: [
+      { id: 'k', cartao_id: 'c1', data: '2026-11-10', descricao: 'LOJA X', valor: 1000, parcelas: 10, tipo: 'compra', pessoa_id: 'p', pessoa_valor: 1000 },
+      { id: 'e', cartao_id: 'c1', data: '2026-11-20', descricao: 'ESTORNO LOJA X', valor: -500, parcelas: 1, tipo: 'credito', pessoa_id: 'p', pessoa_valor: -500 }] };
+  const d = E.devedores(db, '2026-12-31').find(x => x.pessoa.id === 'p');
+  assert.equal(d.total, 500);                 // 1.000 da compra - 500 devolvidos
+  const dez = E.cobrancaMes(db, 'p', '2026-12', '2026-12-31');
+  assert.equal(dez.totalMes, -400);           // parcela 1/10 (100) - estorno (500): crédito de 400 para ela
+  assert.equal(E.cobrancaMes(db, 'p', '2027-01', '2026-12-31').aPagar, -300);   // vai abatendo nas parcelas seguintes
+  assert.equal(E.cobrancaMes(db, 'p', '2027-04', '2026-12-31').aPagar, 0);
+  assert.equal(E.cobrancaMes(db, 'p', '2027-05', '2026-12-31').aPagar, 100);    // depois de usar o crédito, volta a pagar
+});
