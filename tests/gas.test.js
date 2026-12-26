@@ -427,7 +427,7 @@ test('Leva 3.6: setup liga o gatilho de 6 em 6 horas (sem duplicar) e ele grava 
 test('Leva 4: setup semeia as categorias padrão uma vez; compra importada (crédito negativo, mês da fatura, pessoa) é aceita', () => {
   const g = amb(); g.setup(); g.setup();
   const cats = g.post({ token: 'T-OK', acao: 'pull' }).dados.categorias;
-  assert.equal(cats.length, 26);
+  assert.equal(cats.length, 28);
   assert.ok(cats.find(c => c.id === 'cat-maquininha' && c.nome === 'Empréstimo de maquininha'));
   const r = g.post({ token: 'T-OK', acao: 'push', ops: [
     { tabela: 'pessoas', registro: { id: 'p1', nome: 'Mãe', atualizado_em: ts() } },

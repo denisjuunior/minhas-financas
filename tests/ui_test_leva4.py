@@ -55,7 +55,7 @@ try:
         ok('Mãe' in pg.locator('.linha.imp:has-text("MP*ELITE")').inner_text(), 'linha marcada como da Mãe')
         # reembolso: muda a categoria (aprende)
         pg.click('.linha.imp:has-text("Reembolso")'); pg.select_option('#editorImp [data-impcat]', 'cat-outros')
-        pg.click('.linha.imp:has-text("AUTO POSTO")'); pg.fill('#editorImp [data-impobs]', 'pneu do carro')
+        pg.click('.linha.imp:has-text("AUTO POSTO")'); pg.click('#editorImp .maisopc summary'); pg.fill('#editorImp [data-impobs]', 'pneu do carro')
         # parte da pessoa em reais (padrão): 160,00 de 199,25
         pg.select_option('#editorImp [data-imppes]', label='Mãe')
         ok(pg.locator('#editorImp [data-impval]').count() == 1, 'parte da pessoa vem em R$ (pode trocar para %)')
@@ -68,7 +68,7 @@ try:
         ok(abs(float(pg.input_value('#editorImp [data-imppct]').replace(',', '.')) - 80.30) < 0.01, 'em %: 80,30%')
         pg.select_option('#editorImp [data-imppes]', '')   # volta a ser minha
         # dividir em categorias: ChatGPT 41,39 = 30,00 assinaturas + o resto trabalho
-        pg.click('.linha.imp:has-text("OPENAI")'); pg.click('#editorImp [data-a="rtLigar"]')
+        pg.click('.linha.imp:has-text("OPENAI")'); pg.click('#editorImp .maisopc summary'); pg.click('#editorImp [data-a="rtLigar"]')
         pg.click('[data-rtval$=":0"]'); pg.keyboard.type('3000'); pg.select_option('[data-rtcat$=":1"]', 'cat-trabalho')
         ok('Falta dividir 11,39' in pg.locator('.rtfalta').inner_text(), 'mostra quanto falta dividir')
         pg.click('[data-rtval$=":1"]'); pg.keyboard.type('1139')
@@ -112,7 +112,10 @@ try:
         pg.screenshot(path=f'{OUT}/03-fatura-importada.png', full_page=True)
         # importar de novo: nada novo
         pg.set_input_files('[data-pdf]', PDF); pg.wait_for_selector('#resumoImp', timeout=20000)
-        ok('Nada novo' in pg.locator('#btnImportar').inner_text() and pg.locator('text=já está no app').count() == 4, 'mesma fatura de novo: nada a importar')
+        ok('Nada novo' in pg.locator('#btnImportar').inner_text() and pg.locator('text=já no app · confere').count() == 4, 'mesma fatura de novo: nada a importar, as 4 conferem')
+        txtRep = pg.locator('.linha.imp:has-text("MP*ELITE")').inner_text()
+        ok('Mãe' in txtRep, 'repetida mostra a pessoa que já está no app')
+        pg.click('.linha.imp:has-text("MP*ELITE")'); ok('confere' in pg.locator('#editorImp').inner_text(), 'repetida: editor mostra que confere')
         pg.click('[data-a="impVoltar"]')
         # o que me devem
         pg.click('.nav [data-t="dividas"]'); pg.click('#abasDividas [data-v="devem"]')
@@ -144,7 +147,7 @@ try:
         pg.click('.folha [data-a="fechar"]')
         # categorias
         pg.click('.nav [data-t="mais"]'); pg.click('text=Categorias de despesa')
-        ok(pg.locator('#listaCategorias .linha').count() == 26 and '1 loja aprendida' in pg.locator('#listaCategorias').inner_text(), 'tela de categorias (26) com a loja aprendida')
+        ok(pg.locator('#listaCategorias .linha').count() == 28 and '1 loja aprendida' in pg.locator('#listaCategorias').inner_text(), 'tela de categorias (28) com a loja aprendida')
         pg.click('.nav [data-t="mes"]')
         gc = pg.locator('#gastosCategoria').inner_text() if pg.locator('#gastosCategoria').count() else ''
         ok('Combustível' in gc and '199,25' in gc and 'maquininha' not in gc, 'Mês mostra gastos por categoria (sem a parte da Mãe)')

@@ -68,7 +68,7 @@ test('categorias: sugestão por dica, por tipo e aprendida com a correção', ()
   const db = { regras: [{ id: 'r', loja: E.chaveLoja('L G LUCIANO 22'), categoria_id: 'cat-beleza', pessoa_id: '' }] };
   assert.equal(E.sugerir(db, 'L G LUCIANO').categoria_id, 'cat-beleza');
   assert.equal(E.chaveLoja('MP*CHIQUINHOSORV'), 'CHIQUINHOSORV');
-  assert.equal(E.categorias({}).length, 26); assert.equal(E.sugerir({}, 'SUA ROTINA VA', 'credito').categoria_id, 'cat-cashback'); assert.equal(E.sugerir({}, 'ANUIDADE DIFERENCIADA', 'anuidade').categoria_id, 'cat-anuidades'); assert.equal(E.sugerir({}, 'CASHBACK ANUIDADE GASTOS TIT', 'credito').categoria_id, 'cat-anuidades'); assert.equal(E.sugerir({}, '0 BLUEFIT ANDALO').categoria_id, 'cat-academia'); assert.equal(E.sugerir({}, 'CLINICA SAO LUCAS').categoria_id, 'cat-saude'); assert.equal(E.sugerir({}, 'LIVELO S.A.*CLUBE LI').categoria_id, 'cat-clubes'); assert.equal(E.sugerir({}, 'AZUL FIDELIDADE CLUBE').categoria_id, 'cat-clubes'); assert.equal(E.sugerir({}, 'CAIXA LOTERIAS S A').categoria_id, 'cat-apostas');
+  assert.equal(E.categorias({}).length, 28); assert.equal(E.sugerir({}, 'SUA ROTINA VA', 'credito').categoria_id, 'cat-cashback'); assert.equal(E.sugerir({}, 'ANUIDADE DIFERENCIADA', 'anuidade').categoria_id, 'cat-anuidades'); assert.equal(E.sugerir({}, 'CASHBACK ANUIDADE GASTOS TIT', 'credito').categoria_id, 'cat-anuidades'); assert.equal(E.sugerir({}, '0 BLUEFIT ANDALO').categoria_id, 'cat-academia'); assert.equal(E.sugerir({}, 'CLINICA SAO LUCAS').categoria_id, 'cat-saude'); assert.equal(E.sugerir({}, 'LIVELO S.A.*CLUBE LI').categoria_id, 'cat-clubes'); assert.equal(E.sugerir({}, 'AZUL FIDELIDADE CLUBE').categoria_id, 'cat-clubes'); assert.equal(E.sugerir({}, 'CAIXA LOTERIAS S A').categoria_id, 'cat-apostas');
 });
 
 /* ---- leitor de PDF com páginas sintéticas (as faturas reais ficam só no computador) ---- */
@@ -320,4 +320,39 @@ test('dívidas: maquininha que veio na fatura entra em "Eu devo" (só a sua part
   const d = E.dividasCartao(db, '2026-12');
   assert.deepEqual(d.map(x => [x.nome, x.noMes, x.n, x.total, x.saldo, x.quitacao]), [['MP *ELITE', 506, 7, 10, 1518, '2027-03'], ['MP*MADAME', 50, 1, 6, 250, '2027-05']]);
   assert.equal(E.dividasCartao(db, '2027-04').length, 1);   // a ELITE terminou em mar/2027
+});
+
+test('Leva 4.4: compra dividida entre várias pessoas; parcela seguinte mantém a divisão; repetida confere o valor', () => {
+  const l = { mes: '2026-12', itens: [{ data: '2026-11-20', descricao: 'RESTAURANTE', valor: 300, n: 1, de: 3, tipo: 'compra' }] };
+  const r = E.compraDaImportacao({ compras: [] }, 'c1', l, [{ pessoa_id: 'p', pessoa_pct: 100 / 3, extras: [{ pessoa_id: 'q', valor: 100 }], fantasia: 'Coco Bambu' }]);
+  const k = r.novas[0];
+  assert.equal(k.pessoa_valor, 600); assert.deepEqual(JSON.parse(k.divisao), [{ pessoa_id: 'p', valor: 300 }, { pessoa_id: 'q', valor: 300 }]);
+  assert.equal(k.fantasia, 'Coco Bambu');
+  const db = { cartoes: [cartao], pessoas: [{ id: 'p', nome: 'Ana' }, { id: 'q', nome: 'Bia' }], compras: [Object.assign({ cartao_id: 'c1' }, k)] };
+  const d = E.devedores(db, '2027-03-31');
+  assert.deepEqual(d.map(x => [x.pessoa.nome, x.total]), [['Ana', 300], ['Bia', 300]]);
+  assert.equal(E.gastosPorCategoria(db, '2026-12')[''], 100);   // a minha parte de cada parcela
+  // fatura de jan: a parcela 2/3 já está prevista, com a mesma divisão; confere o valor
+  const jan = { mes: '2027-01', itens: [Object.assign({}, l.itens[0], { n: 2 })] };
+  const rj = E.compraDaImportacao(db, 'c1', jan);
+  assert.equal(rj.novas.length, 0); assert.equal(rj.repetidas[0].confere, true); assert.equal(rj.repetidas[0].noApp, 300);
+  const jan2 = { mes: '2027-01', itens: [Object.assign({}, l.itens[0], { n: 2, valor: 300 })] };
+  jan2.itens[0].valor = 300; assert.equal(E.compraDaImportacao(db, 'c1', jan2).repetidas[0].confere, true);
+});
+
+test('Leva 4.4: subcategorias (Transporte › Pedágio/tag), ConectCar sugerida, busca por período/texto/pessoa', () => {
+  const cs = E.categorias({});
+  const i = cs.findIndex(c => c.id === 'cat-transporte');
+  assert.equal(cs[i + 1].id, 'cat-transporte-tag'); assert.equal(cs[i + 1].nomeCompleto, 'Transporte › Pedágio, tag e estacionamento');
+  assert.equal(E.sugerir({}, 'CONECTC*DENILSONJU').categoria_id, 'cat-transporte-tag');
+  assert.equal(E.sugerir({}, '99APP *99APP').categoria_id, 'cat-transporte-app');
+  const db = { categorias: E.CATEGORIAS_PADRAO, cartoes: [cartao], pessoas: [{ id: 'p', nome: 'Ana' }],
+    compras: [{ id: 'a', cartao_id: 'c1', data: '2026-12-05', descricao: 'CONECTC*X', valor: 50, parcelas: 1, categoria_id: 'cat-transporte-tag', fantasia: 'ConectCar' },
+              { id: 'b', cartao_id: 'c1', data: '2026-11-05', descricao: 'LOJA', valor: 80, parcelas: 1, categoria_id: 'cat-casa', pessoa_id: 'p', pessoa_valor: 80 }],
+    despesas: [{ id: 'd', data: '2026-12-10', descricao: 'Pedágio PIX', valor: 12, categoria_id: 'cat-transporte-tag' }] };
+  assert.equal(E.buscar(db, { de: '2026-12-01', ate: '2026-12-31' }).total, 62);
+  assert.equal(E.buscar(db, { categoria_id: 'cat-transporte' }).itens.length, 2);   // a mãe inclui as subcategorias
+  assert.equal(E.buscar(db, { texto: 'conectcar' }).itens[0].id, 'a');               // acha pelo nome fantasia
+  assert.equal(E.buscar(db, { pessoa: 'outras' }).itens[0].id, 'b');
+  assert.equal(E.itensCategoria(db, '2027-01', 'cat-transporte').length, 1);
 });

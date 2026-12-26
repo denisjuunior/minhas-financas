@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.9.1';
+var VERSAO_API = '1.10.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -35,7 +35,8 @@ var TABELAS = {
                       'moeda', 'valor_moeda', 'cotacao', 'iof_pct',   // Leva 3.5: compra em moeda estrangeira (valor = em reais)
                       'fatura_mes', 'parcela_ini', 'parcela_total', 'tipo', 'categoria_id', 'pessoa_id', 'pessoa_valor', 'chave', 'final', 'importacao_id',
                       'rateio',   // Leva 4.1: compra dividida em categorias (JSON)
-                      'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'ir_anexo'],   // Leva 4.2: imposto de renda   // Leva 4: importação de faturas, categoria e parte de outra pessoa
+                      'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'ir_anexo',   // Leva 4.2: imposto de renda
+                      'divisao', 'fantasia'],   // Leva 4.4: dividida entre várias pessoas (JSON) e nome fantasia   // Leva 4: importação de faturas, categoria e parte de outra pessoa
   faturas:           ['id', 'cartao_id', 'mes', 'paga', 'pago_valor', 'pago_em', 'obs', 'atualizado_em', 'excluido',
                       'vencimento', 'fechamento', 'pontos_creditados'],   // Leva 4.1 (+ pontos creditados pelo programa): datas reais (lidas do PDF), quando o dia do cartão mudou
   // Leva 3.2 — contas correntes com cheque especial
@@ -43,12 +44,12 @@ var TABELAS = {
                       'saldo', 'saldo_em', 'negativo_desde', 'obs', 'atualizado_em', 'excluido',
                       'tipo', 'moeda', 'saldos_moedas'],   // Leva 3.5: conta digital multimoeda
   // Leva 4 — despesas e o que me devem
-  categorias:        ['id', 'nome', 'cor', 'ordem', 'atualizado_em', 'excluido'],
-  regras:            ['id', 'loja', 'categoria_id', 'pessoa_id', 'atualizado_em', 'excluido', 'ir_tipo', 'ir_prestador', 'ir_doc'],   // aprendizado: loja → categoria (e pessoa)
+  categorias:        ['id', 'nome', 'cor', 'ordem', 'atualizado_em', 'excluido', 'pai_id'],   // Leva 4.4: subcategoria
+  regras:            ['id', 'loja', 'categoria_id', 'pessoa_id', 'atualizado_em', 'excluido', 'ir_tipo', 'ir_prestador', 'ir_doc', 'fantasia'],   // aprendizado: loja → categoria (e pessoa)
   pessoas:           ['id', 'nome', 'relacao', 'telefone', 'obs', 'atualizado_em', 'excluido', 'saldo_inicial', 'saldo_inicial_em', 'saldo_inicial_obs'],   // Leva 4.3: saldo antes do início do controle
   pessoa_lanc:       ['id', 'pessoa_id', 'data', 'tipo', 'valor', 'conta_id', 'obs', 'atualizado_em', 'excluido'],   // tipo: recebi | emprestei
   // Leva 4.2 — despesas pagas fora do cartão (PIX, boleto, dinheiro)
-  despesas:          ['id', 'data', 'descricao', 'valor', 'categoria_id', 'conta_id', 'obs', 'atualizado_em', 'excluido', 'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'ir_anexo'],
+  despesas:          ['id', 'data', 'descricao', 'valor', 'categoria_id', 'conta_id', 'obs', 'atualizado_em', 'excluido', 'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'ir_anexo', 'fantasia'],
   importacoes:       ['id', 'cartao_id', 'mes', 'banco', 'vencimento', 'total', 'soma', 'linhas', 'novas', 'repetidas', 'arquivo', 'atualizado_em', 'excluido']
 };
 var NOMES_ABAS = { config: 'Config', tabelas_fiscais: 'Tabelas_Fiscais', rubricas: 'Rubricas', aumentos: 'Aumentos',
@@ -242,6 +243,7 @@ function validar_(tabela, r) {
   if (tabela === 'cartoes' && r.gastos && typeof r.gastos === 'object') r.gastos = JSON.stringify(r.gastos);
   if ((tabela === 'contas' || tabela === 'compras') && r.moeda && !/^[A-Z]{3}$/.test(String(r.moeda))) throw erro_('registro_invalido', 'Moeda inválida: ' + r.moeda + '.');
   if (tabela === 'compras' && r.rateio && typeof r.rateio === 'object') r.rateio = JSON.stringify(r.rateio);
+  if (tabela === 'compras' && r.divisao && typeof r.divisao === 'object') r.divisao = JSON.stringify(r.divisao);
   if (tabela === 'contas' && r.saldos_moedas && typeof r.saldos_moedas === 'object') r.saldos_moedas = JSON.stringify(r.saldos_moedas);
   if (tabela === 'rubricas' && r.bases && typeof r.bases === 'object') r.bases = JSON.stringify(r.bases);
   if (tabela === 'rubricas' && r.anexos && typeof r.anexos === 'object') r.anexos = JSON.stringify(r.anexos);
@@ -487,7 +489,7 @@ function semear_() {
   });
   // Leva 4: categorias padrão (só na primeira vez; depois você edita à vontade)
   var temCat = {}; atual.categorias.forEach(function (c) { temCat[c.id] = 1; });   // só as que faltam (as que você excluiu não voltam)
-  MFEngine.CATEGORIAS_PADRAO.forEach(function (c) { if (!temCat[c.id]) ops.push({ tabela: 'categorias', registro: { id: c.id, nome: c.nome, cor: c.cor, ordem: c.ordem, atualizado_em: agora } }); });
+  MFEngine.CATEGORIAS_PADRAO.forEach(function (c) { if (!temCat[c.id]) ops.push({ tabela: 'categorias', registro: { id: c.id, nome: c.nome, cor: c.cor, ordem: c.ordem, pai_id: c.pai_id || '', atualizado_em: agora } }); });
   if (ops.length) push_(ops);
 }
 
