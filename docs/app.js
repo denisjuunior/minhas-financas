@@ -162,6 +162,8 @@
         return '<div class="linha"><span class="mes" style="width:auto;min-width:92px;max-width:42%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(c.nome) + '</span><span class="trilho"><i style="width:' + w + '%;background:' + c.cor + '"></i></span><span class="v num">' + brl(gc[k]) + '</span></div>';
       }).join('') + '</div>';
     }
+    var cred = Object.keys(gc).filter(function (k) { return gc[k] < -0.004; });   // cashback, bônus e estornos sem compra no mês
+    if (cred.length) html += '<div class="aviso verde" id="creditosMes"><span>Créditos no mês: ' + cred.map(function (k) { var c = catPorId(k) || { nome: 'sem categoria' }; return esc(c.nome) + ' <b>' + brl(-gc[k]) + '</b>'; }).join(' · ') + '</span></div>';
     // projeção
     var p = E.projecao(S.db, st.mes, 12), max = Math.max.apply(null, p.map(function (x) { return Math.abs(x.sobra); }).concat([1]));
     html += '<div class="secao c-azul"><span class="lbl">Próximos 12 meses · sobra</span></div><div class="lista proj" id="projecao">' + p.map(function (x) {
@@ -354,7 +356,7 @@
   function telaMais() {
     var c = cfg();
     var html = '<main class="tela">' + cabecalho('Mais');
-    html += '<div class="lista">' + linha('Vida profissional', 'cadastro, rubricas, reajustes, holerite e carreira', '›', 'data-a="irVida" data-v="cadastro"') + linha('Categorias de despesa', 'nomes, cores e lojas aprendidas', '›', 'data-a="ir" data-t="categorias"') + linha('Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
+    html += '<div class="lista">' + linha('Vida profissional', 'cadastro, rubricas, reajustes, holerite e carreira', '›', 'data-a="irVida" data-v="cadastro"') + linha('Imposto de renda', 'despesas dedutíveis do ano, com prestador, CPF/CNPJ e recibos', '›', 'data-a="ir" data-t="ir"') + linha('Categorias de despesa', 'nomes, cores e lojas aprendidas', '›', 'data-a="ir" data-t="categorias"') + linha('Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
     var ms = moedasEmUso(), cots = E.cotacoes(S.db);
     html += '<div class="cinza" style="display:flex;flex-direction:column;gap:10px" id="cotacoes"><span class="lbl">Cotações (R$ por moeda)</span>' +
       (ms.length ? '<div class="refs">' + ms.map(function (m) { var c = cots[m]; return '<label>' + m + (c && c.em ? ' · ' + E.dataBR(c.em).slice(0, 5) + (c.fonte === 'manual' ? ' (manual)' : '') : '') + '<input data-cot="' + m + '" value="' + esc(c ? fmtNum(c.valor) : '') + '" inputmode="decimal" placeholder="0,0000"></label>'; }).join('') + '</div>' : '<span style="font-size:13px;color:var(--suave)">Aparecem aqui quando houver saldo ou compra em moeda estrangeira.</span>') +
@@ -580,7 +582,7 @@
       (pt.diferenca != null ? '<span class="etq ' + (Math.abs(pt.diferenca) <= Math.max(5, pt.estimados * 0.01) ? 'verde">Confere' : 'areia">' + (pt.diferenca > 0 ? '+' : '') + pt.diferenca.toLocaleString('pt-BR')) + '</span>' : '') + '</div>';
     html += '<div class="lista" id="itensFatura">' + (f.itens.length ? f.itens.map(function (i) {
       var k = i.compra || {}, sub = E.dataBR(i.data) + (k.moeda ? ' · ' + E.fmtMoeda(k.valor_moeda, k.moeda) : '') + (i.total > 1 ? ' · ' + i.n + '/' + i.total : '') + (i.tipo === 'emprestimo' ? ' · empréstimo' : '') + (k.final && k.final !== c.final ? ' · final ' + esc(k.final) : '');
-      var rk = E.rateioDe(k), tags = (rk ? rk.map(function (p) { return etqCat(p.categoria_id); }).join('') : etqCat(k.categoria_id)) + etqPessoa(k.pessoa_id);
+      var rk = E.rateioDe(k), tags = (rk ? rk.map(function (p) { return etqCat(p.categoria_id); }).join('') : etqCat(k.categoria_id)) + etqPessoa(k.pessoa_id) + (k.ir_tipo ? '<span class="etq verde">IR</span>' : '');
       if (k.obs) sub = '<i>' + esc(k.obs) + '</i> · ' + sub;
       return linha(esc(i.descricao || 'Compra'), sub + (tags ? '</span><span class="etiquetas">' + tags : ''), brl(i.valor), 'data-a="' + (i.tipo === 'compra' ? 'editCompra' : 'editEmprestimo') + '" data-id="' + esc(i.id) + '"', i.valor < 0 ? 'pos' : '');
     }).join('') : '<div class="vazio">Nada nesta fatura.</div>') + '</div>';
@@ -627,6 +629,14 @@
   }
   function baseRat(ctx) { return ctx === 'f' ? Math.abs(E.lerBRL(st.f.valor_txt) || 0) : Math.abs(st.imp.leitura.itens[+ctx].valor); }
   function partesRat(l) { return (l || []).map(function (p) { return { categoria_id: p.categoria_id, valor: E.lerBRL(p.valor_txt) }; }); }
+  /** Leva 4.2: anuidades que já estavam em "Tarifas e juros" passam para "Anuidades de cartão" (uma vez). */
+  function migrarAnuidades() {
+    if (S.meta.migAnuidade || !catPorId('cat-anuidades')) return;
+    var n = 0;
+    vivos('compras').forEach(function (k) { if (k.categoria_id === 'cat-tarifas' && (k.tipo === 'anuidade' || /\bANUIDADE/i.test(String(k.descricao || '')))) { S.salvar('compras', { id: k.id, categoria_id: 'cat-anuidades' }); n++; } });
+    S.meta.migAnuidade = Date.now();
+    if (n) toast(n + ' anuidade(s) movida(s) para "Anuidades de cartão"');
+  }
   function catsL() { return E.categorias(S.db); }
   function catPorId(id) { return catsL().find(function (c) { return c.id === id; }); }
   function pessoasL() { return vivos('pessoas').sort(function (a, b) { return String(a.nome).localeCompare(String(b.nome), 'pt-BR'); }); }
@@ -648,7 +658,7 @@
       if (l.erro) throw new Error(l.erro);
       var cs = cartoesCredito(), alvo = cs.find(function (c) { return c.final && l.finais.indexOf(String(c.final)) >= 0; });
       var cid = alvo ? alvo.id : cartaoId;
-      var esc0 = l.itens.map(function (it) { var s = E.sugerir(S.db, it.descricao, it.tipo); return { categoria_id: s.categoria_id, pessoa_id: s.pessoa_id, pessoa_pct: 100, sug: s.categoria_id, ignorar: false }; });
+      var esc0 = l.itens.map(function (it) { var s = E.sugerir(S.db, it.descricao, it.tipo); return { categoria_id: s.categoria_id, pessoa_id: s.pessoa_id, pessoa_pct: 100, sug: s.categoria_id, ignorar: false, ir_tipo: s.ir_tipo || '', ir_prestador: s.ir_prestador || '', ir_doc: s.ir_doc || '', ir_beneficiario: s.ir_tipo ? 'Eu' : '' }; });
       st.imp = { cartao_id: cid, leitura: l, esc: esc0, aberto: -1, filtro: 'todas', arquivo: arq.name };
       st.param = cid; st.lendoPdf = false; ir('importar');
     }).catch(function (e) { st.lendoPdf = false; toast(e.message || 'Não consegui ler este PDF'); render(); });
@@ -687,7 +697,7 @@
         var it = l.itens[i], e = im.esc[i];
         var subl = [e.obs ? '“' + e.obs + '”' : '', it.data ? E.dataBR(it.data).slice(0, 5) : '', it.de > 1 ? it.n + '/' + it.de : '', it.moeda ? E.fmtMoeda(it.valor_moeda, it.moeda) : '', { credito: 'crédito', encargo: 'encargo', anuidade: 'anuidade', saldo: 'saldo anterior · fora dos gastos' }[it.tipo] || ''].filter(Boolean).join(' · ');
         var rtOk = e.rateio && E.rateioValido(partesRat(e.rateio), Math.abs(it.valor), 1);
-        var tags = (e.ignorar ? '<span class="etq">ignorada</span>' : (rtOk ? rtOk.map(function (p) { return etqCat(p.categoria_id); }).join('') : etqCat(e.categoria_id)) + etqPessoa(e.pessoa_id) + (e.pessoa_id && E.num(e.pessoa_pct) !== 100 ? '<span class="etq lilas">' + ((e.pessoa_modo || 'valor') === 'valor' ? brl(Math.abs(it.valor) * e.pessoa_pct / 100) : E.pct(e.pessoa_pct) + '%') + '</span>' : '')) + (rep[i] ? '<span class="etq areia">já está no app</span>' : '');
+        var tags = (e.ignorar ? '<span class="etq">ignorada</span>' : (rtOk ? rtOk.map(function (p) { return etqCat(p.categoria_id); }).join('') : etqCat(e.categoria_id)) + etqPessoa(e.pessoa_id) + (e.pessoa_id && E.num(e.pessoa_pct) !== 100 ? '<span class="etq lilas">' + ((e.pessoa_modo || 'valor') === 'valor' ? brl(Math.abs(it.valor) * e.pessoa_pct / 100) : E.pct(e.pessoa_pct) + '%') + '</span>' : '')) + (e.ir_tipo && !e.ignorar ? '<span class="etq verde">IR · ' + esc(E.TIPOS_IR[e.ir_tipo].split(' ')[0]) + '</span>' : '') + (rep[i] ? '<span class="etq areia">já está no app</span>' : '');
         var h = '<button class="linha imp' + (e.ignorar ? ' apagada' : '') + '" data-a="impAbre" data-i="' + i + '"><span class="meio"><span class="n">' + esc(it.descricao) + '</span><span class="s">' + esc(subl) + '</span>' + (tags ? '<span class="etiquetas">' + tags + '</span>' : '') + '</span><span class="v num' + (it.valor < 0 ? ' pos' : '') + '">' + brl(it.valor) + '</span></button>';
         if (im.aberto === i) {
           var loja = E.chaveLoja(it.descricao), iguais = l.itens.filter(function (x, j) { return j !== i && E.chaveLoja(x.descricao) === loja; }).length;
@@ -696,6 +706,8 @@
             '<div class="lado">' + (e.rateio ? '<span></span>' : campo('Categoria', '<select data-impcat="' + i + '"><option value="">Sem categoria</option>' + catsL().map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === e.categoria_id ? ' selected' : '') + '>' + esc(c.nome) + '</option>'; }).join('') + '</select>')) +
             campo('De quem é', '<select data-imppes="' + i + '">' + opPes(e.pessoa_id) + '</select>') + '</div>' +
             (im.novaPessoa === i ? '<div class="lado"><input id="novaPessoaImp" data-impnova="1" placeholder="Nome da pessoa" autocomplete="off" value="' + esc(im.nomeNova || '') + '"><button class="btn peq" data-a="impCriaPessoa" data-i="' + i + '">Criar</button></div>' : '') +
+            '<div class="lado">' + campo('Vai para o IR?', '<select data-impir="' + i + '">' + opcoesIR(e.ir_tipo) + '</select>') + (e.ir_tipo ? campo('CPF/CNPJ do prestador', '<input data-impirdoc="' + i + '" inputmode="numeric" placeholder="Só números" value="' + esc(e.ir_doc || '') + '">') : '<span></span>') + '</div>' +
+            (e.ir_tipo ? campo('Quem prestou o serviço', '<input data-impirprest="' + i + '" placeholder="Nome ou razão social" value="' + esc(e.ir_prestador || '') + '">') : '') +
             campo('Observação', '<input data-impobs="' + i + '" placeholder="Para lembrar. Ex.: pneu do carro" autocomplete="off" value="' + esc(e.obs || '') + '">') +
             (e.pessoa_id ? campo('Parte da pessoa', '<div class="lado parte"><div class="seg">' + [['valor', 'R$'], ['pct', '%']].map(function (o) { return '<button type="button" class="' + ((e.pessoa_modo || 'valor') === o[0] ? 'on' : '') + '" data-a="impModo" data-i="' + i + '" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>' +
               ((e.pessoa_modo || 'valor') === 'valor'
@@ -836,6 +848,92 @@
       return { blob: doc.output('blob'), nome: nome };
     });
   }
+  /* ---- Leva 4.2: imposto de renda ---- */
+  function opcoesIR(sel) { return '<option value="">Não vai para o IR</option>' + Object.keys(E.TIPOS_IR).map(function (k) { return '<option value="' + k + '"' + (k === sel ? ' selected' : '') + '>' + esc(E.TIPOS_IR[k]) + '</option>'; }).join(''); }
+  function htmlIR(f) {
+    var h = '<div class="cinza ir" id="blocoIR" style="display:flex;flex-direction:column;gap:10px"><span class="lbl">Imposto de renda</span>' + campo('Vai para o IR?', '<select data-irtipo="f" id="f_ir_tipo">' + opcoesIR(f.ir_tipo) + '</select>');
+    if (f.ir_tipo) {
+      var dv = f.ir_doc ? E.docOk(f.ir_doc) : '';
+      h += '<div class="lado">' + campo(f.ir_tipo === 'livro_caixa' ? 'Fornecedor' : 'Quem prestou o serviço', inTxt('ir_prestador', 'Nome ou razão social')) +
+        campo('CPF ou CNPJ', inTxt('ir_doc', 'Só números', 'inputmode="numeric"'), f.ir_doc && !dv ? '<span style="color:var(--neg)">CPF/CNPJ inválido</span>' : '') + '</div>';
+      if (f.ir_tipo === 'saude' || f.ir_tipo === 'educacao') h += campo('Para quem foi', inTxt('ir_beneficiario', 'Eu, ou o nome do dependente'));
+      if (S.meta.modo !== 'local') h += campo('Recibo ou nota (opcional)', '<div class="anexos" id="anexosIR">' + (f.anexos || []).map(function (x, i) {
+        return '<div class="anexo"><a href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.nome) + '</a><button type="button" class="x" data-a="tirarAnexo" data-i="' + i + '" aria-label="Tirar anexo" style="border:none;background:none;color:var(--cinza)">×</button></div>';
+      }).join('') + '<label class="enviar">' + (st.enviando ? 'Enviando…' : '+ Anexar recibo (PDF ou foto)') + '<input type="file" accept="application/pdf,image/*" data-up="recibos_ir"></label></div>');
+    }
+    return h + '</div>';
+  }
+  function camposIR(f) {
+    if (!f.ir_tipo) return { ir_tipo: '', ir_prestador: '', ir_doc: '', ir_beneficiario: '', ir_anexo: '' };
+    return { ir_tipo: f.ir_tipo, ir_prestador: String(f.ir_prestador || '').trim(), ir_doc: E.docOk(f.ir_doc) || String(f.ir_doc || '').trim(), ir_beneficiario: String(f.ir_beneficiario || '').trim(),
+      ir_anexo: (f.anexos || []).length ? JSON.stringify(f.anexos) : '' };
+  }
+  function aprenderIR(desc, f) {
+    var loja = E.chaveLoja(desc); if (!loja || !f.ir_tipo) return;
+    var r = vivos('regras').find(function (x) { return x.loja === loja; });
+    if (r && r.ir_tipo === f.ir_tipo && r.ir_prestador === (f.ir_prestador || '') && r.ir_doc === (f.ir_doc || '')) return;
+    S.salvar('regras', Object.assign({}, r || { id: S.novoId('rg'), loja: loja, categoria_id: '', pessoa_id: '' }, { ir_tipo: f.ir_tipo, ir_prestador: f.ir_prestador || '', ir_doc: E.docOk(f.ir_doc) || f.ir_doc || '' }));
+  }
+  function folhaDespesa() {
+    var f = st.f, h = cabFolha(f.id ? 'Editar despesa' : 'Despesa paga fora do cartão');
+    h += '<input class="din grande" id="f_valor_txt" data-f="valor_txt" data-din="1" inputmode="numeric" autocomplete="off" placeholder="0,00" value="' + esc(f.valor_txt || '') + '" style="height:58px;font-size:30px;font-weight:500;border:none;border-bottom:1px solid var(--tinta);outline:none;padding:0;width:100%;background:none">';
+    h += '<div class="lado">' + campo('Descrição', inTxt('descricao', 'Ex.: Consulta, Escola')) + campo('Data', inData('data')) + '</div>';
+    h += campo('Categoria', '<select data-compracat="1" id="f_categoria"><option value="">Sem categoria</option>' + catsL().map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === f.categoria_id ? ' selected' : '') + '>' + esc(c.nome) + '</option>'; }).join('') + '</select>');
+    if (vivos('contas').length) h += campo('Pago pela conta (opcional)', '<div class="chips">' + vivos('contas').map(function (k) { return '<button type="button" class="chip ' + (f.conta_id === k.id ? 'on' : '') + '" data-a="set" data-f="conta_id" data-v="' + esc(k.id) + '">' + esc(k.apelido || k.banco) + '</button>'; }).join('') + '</div>');
+    h += campo('Observação', inTxt('obs', 'Para lembrar'));
+    h += htmlIR(f);
+    h += '<button class="btn lin" data-a="salvarDespesa" id="btnSalvar">Salvar</button>' + botaoExcluir('despesas');
+    return h;
+  }
+  function telaIR() {
+    var ano = st.irAno || String(new Date().getFullYear()), r = E.relatorioIR(S.db, ano);
+    var html = '<main class="tela"><div class="titulo"><button class="icone" data-a="ir" data-t="mais" aria-label="Voltar">' + ic('voltar', 18) + '</button><h1>Imposto de renda</h1></div>';
+    html += '<div class="mesnav"><button data-a="irAno" data-d="-1" aria-label="Ano anterior">' + ic('ant', 18) + '</button><b id="irAnoTit">Ano-calendário ' + esc(ano) + '</b><button data-a="irAno" data-d="1" aria-label="Próximo ano">' + ic('seta', 18) + '</button></div>';
+    html += '<section class="total"><div><div class="k">Despesas para o IR em ' + esc(ano) + '</div><div class="v num" id="totalIR">' + brl(r.total) + '</div></div>' +
+      (r.grupos.length ? '<div class="pormoeda">' + r.grupos.map(function (g) { return '<div><small>' + esc(g.nome) + '</small><b class="num">' + brl(g.total) + '</b>' + (g.pendentes ? '<span style="color:var(--neg)">' + g.pendentes + ' sem CPF/CNPJ</span>' : '') + '</div>'; }).join('') + '</div>' : '') + '</section>';
+    html += '<div class="acoes"><button class="btn sec peq" data-a="novaDespesa">+ Despesa paga fora do cartão</button>' + (r.grupos.length ? '<button class="btn peq" data-a="pdfIR" id="btnPdfIR">PDF do ano</button>' : '') + '</div>';
+    if (!r.grupos.length) html += '<div class="vazio">Nada marcado para o IR neste ano. Em cada compra (ou na importação da fatura) escolha "Vai para o IR".</div>';
+    html += '<div id="listaIR" style="display:flex;flex-direction:column;gap:12px">' + r.grupos.map(function (g) {
+      return '<div class="secao"><span class="lbl">' + esc(g.nome) + ' · ' + brl(g.total) + '</span></div><div class="lista">' + g.linhas.map(function (l) {
+        var sub = [E.dataBR(l.data), l.cartao ? l.cartao + (l.parcelas.length ? ' · parcelas ' + l.parcelas.join(', ') : '') : 'fora do cartão', l.prestador, l.doc, l.beneficiario && l.beneficiario !== 'Eu' ? 'para ' + l.beneficiario : ''].filter(Boolean).map(esc).join(' · ');
+        return linha(esc(l.descricao) + (l.obs ? ' <small style="color:var(--suave)">' + esc(l.obs) + '</small>' : ''), sub + (l.pendente ? '</span><span class="etiquetas"><span class="etq areia">falta ' + (!l.prestador ? 'o prestador' : 'CPF/CNPJ válido') + '</span>' : (l.anexos ? '</span><span class="etiquetas"><span class="etq verde">recibo anexado</span>' : '')), brl(l.valor), 'data-a="' + (l.origem === 'cartao' ? 'editCompra' : 'editDespesa') + '" data-id="' + esc(l.id) + '"');
+      }).join('') + '</div>';
+    }).join('') + '</div>';
+    html += '<small style="color:var(--suave);font-size:12px">Organiza e soma o que você marcou. O que é dedutível quem confirma é você ou o seu contador.</small>';
+    return html + '</main>';
+  }
+  function pdfIR(r) {
+    return carregarJsPdf().then(function (JsPDF) {
+      var doc = new JsPDF({ unit: 'mm', format: 'a4', orientation: 'landscape' }), W = 297, M = 14, y = 16, pag = 1, VERDE = [31, 90, 69], CINZA = [110, 110, 105];
+      var rodape = function () { doc.setFontSize(8); doc.setTextColor(150); doc.text('Minhas Finanças · emitido em ' + E.dataBR(hoje()) + ' · página ' + pag, W / 2, 203, { align: 'center' }); doc.setTextColor(20); };
+      var espaco = function (h) { if (y + h > 193) { rodape(); doc.addPage(); pag++; y = 16; } };
+      var dir = function (t, x, yy) { doc.text(t, x, yy, { align: 'right' }); };
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(17); doc.setTextColor.apply(doc, VERDE); doc.text('Despesas para o imposto de renda · ano-calendário ' + r.ano, M, y); y += 7;
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.setTextColor(20); if (nomeDono()) { doc.text(nomeDono(), M, y); y += 6; }
+      doc.setFontSize(10.5); r.grupos.forEach(function (g) { doc.text(g.nome + ': R$ ' + brl(g.total) + (g.pendentes ? '  (' + g.pendentes + ' sem CPF/CNPJ)' : ''), M, y); y += 5.5; });
+      doc.setFont('helvetica', 'bold'); doc.text('Total: R$ ' + brl(r.total), M, y); doc.setFont('helvetica', 'normal'); y += 9;
+      var col = [M, M + 22, M + 92, M + 152, M + 192, M + 228], cab = function () { doc.setFontSize(8); doc.setTextColor.apply(doc, CINZA); ['DATA', 'DESCRIÇÃO', 'PRESTADOR', 'CPF/CNPJ', 'PARA QUEM'].forEach(function (t, i) { doc.text(t, col[i], y); }); dir('VALOR', W - M, y); doc.setTextColor(20); y += 2; doc.setDrawColor(220); doc.line(M, y, W - M, y); y += 5; };
+      r.grupos.forEach(function (g) {
+        espaco(20); doc.setFont('helvetica', 'bold'); doc.setFontSize(11.5); doc.text(g.nome, M, y); dir('R$ ' + brl(g.total), W - M, y); doc.setFont('helvetica', 'normal'); y += 6; cab();
+        g.linhas.forEach(function (l) {
+          espaco(7); doc.setFontSize(9.5);
+          var desc = l.descricao + (l.obs ? ' (' + l.obs + ')' : '') + (l.cartao ? ' · ' + l.cartao + (l.parcelas.length ? ' ' + l.parcelas.join(', ') : '') : '');
+          doc.text(E.dataBR(l.data), col[0], y); doc.text(doc.splitTextToSize(desc, 68)[0], col[1], y); doc.text(doc.splitTextToSize(l.prestador || '-', 58)[0], col[2], y);
+          doc.text(l.doc || '-', col[3], y); doc.text(doc.splitTextToSize(l.beneficiario || '-', 34)[0], col[4], y); dir(brl(l.valor), W - M, y); y += 5.6;
+        });
+        y += 4;
+      });
+      espaco(8); doc.setFontSize(8.5); doc.setTextColor.apply(doc, CINZA); doc.text('Compras no cartão contam no ano em que a fatura vence. A parte de outras pessoas não entra. Confira a dedutibilidade com o seu contador.', M, y);
+      rodape();
+      return { blob: doc.output('blob'), nome: 'Despesas IR ' + r.ano + '.pdf' };
+    });
+  }
+  function compartilharPdf(r) {
+    var arq = typeof File === 'function' ? new File([r.blob], r.nome, { type: 'application/pdf' }) : null;
+    if (arq && navigator.canShare && navigator.canShare({ files: [arq] })) return navigator.share({ files: [arq], title: r.nome }).catch(function () {});
+    var a = document.createElement('a'); a.href = URL.createObjectURL(r.blob); a.download = r.nome; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    toast('PDF baixado: ' + r.nome);
+  }
   function folhaPessoa() {
     var f = st.f, h = cabFolha(f.id ? esc(f.nome || 'Pessoa') : 'Nova pessoa');
     h += '<div class="lado">' + campo('Nome', inTxt('nome', 'Ex.: Mãe')) + campo('Relação', inTxt('relacao', 'Ex.: família')) + '</div>';
@@ -868,6 +966,7 @@
   function folhaLancar() {
     return cabFolha('Lançar') + '<div class="opcoes">' +
       '<button class="opcao destaque" data-a="novaCompra">' + ic('compra', 22, '#fff') + '<span style="display:flex;flex-direction:column;gap:2px"><b>Compra no cartão</b><span>Cai na fatura certa, parcelado ou não</span></span></button>' +
+      '<button class="opcao" data-a="novaDespesa">' + ic('receita', 22, 'var(--pri)') + '<b>Despesa paga</b><span>PIX, boleto, dinheiro</span></button>' +
       '<button class="opcao" data-a="novaReceita">' + ic('receita', 22, 'var(--pri)') + '<b>Receita</b><span>Honorários, avulsos</span></button>' +
       '<button class="opcao" data-a="novoEmprestimo">' + ic('dividas', 22, 'var(--pri)') + '<b>Empréstimo</b><span>Consignado, maquininha…</span></button>' +
       '<button class="opcao" data-a="novaConta">' + ic('banco', 22, 'var(--pri)') + '<b>Conta bancária</b><span>Saldo, limite e juros</span></button></div>';
@@ -901,6 +1000,7 @@
       campo('De quem é', '<select data-comprapes="1" id="f_pessoa"><option value="">Minha</option>' + pessoasL().map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === f.pessoa_id ? ' selected' : '') + '>' + esc(p.nome) + '</option>'; }).join('') + '</select>') + '</div>';
     if (f.pessoa_id) h += campo('Parte da pessoa (total da compra)', inDin('pessoa_txt'), 'Em branco = a compra toda');
     h += htmlRateio('f', Math.abs(E.lerBRL(f.valor_txt) || 0));
+    h += htmlIR(f);
     h += '<div class="calc" id="prev">' + prevCompra() + '</div>';
     h += '<button class="btn lin" data-a="salvarCompra" id="btnSalvar">Salvar</button>' + botaoExcluir('compras');
     return h;
@@ -910,6 +1010,7 @@
     if (moeda === 'BRL') { r.valor = E.lerBRL(f.valor_txt); r.moeda = ''; r.valor_moeda = ''; r.cotacao = ''; r.iof_pct = ''; if (f.tipo === 'credito') r.valor = -Math.abs(r.valor); }
     else { r.moeda = moeda; r.valor_moeda = E.lerBRL(f.valor_moeda_txt); r.cotacao = E.num(numBR(f.cotacao_txt)); r.iof_pct = f.iof_txt === '' || f.iof_txt == null ? E.IOF_CARTAO_EXTERIOR : E.num(numBR(f.iof_txt)); r.valor = E.valorCompraEmReais(r.valor_moeda, r.cotacao, r.iof_pct); }
     var rt = f.rateio ? E.rateioValido(partesRat(f.rateio), Math.abs(r.valor), 1) : null;
+    Object.assign(r, camposIR(f));   // Leva 4.2
     r.rateio = rt ? JSON.stringify(rt) : ''; r.categoria_id = rt ? rt[0].categoria_id : (f.categoria_id || ''); r.pessoa_id = f.pessoa_id || '';   // Leva 4
     r.pessoa_valor = r.pessoa_id ? (E.lerBRL(f.pessoa_txt) || Math.abs(r.valor)) * (r.valor < 0 ? -1 : 1) : '';   // estorno: a parte da pessoa também volta (abate da dívida dela)
     r.tipo = f.tipo === 'credito' ? 'credito' : (f.tipo || 'compra');
@@ -1204,6 +1305,15 @@
     rtAdd: function (d) { listaRat(d.c).push({ categoria_id: '', valor_txt: '' }); render(); },
     rtTirar: function (d) { var l = listaRat(d.c); l.splice(+d.j, 1); if (l.length < 2) A.rtDesligar(d); else render(); },
     verTodosCartoes: function () { st.f._todosCartoes = !st.f._todosCartoes; render(); },
+    irAno: function (d) { st.irAno = String(Number(st.irAno || new Date().getFullYear()) + Number(d.d)); render(); },
+    novaDespesa: function () { abrirFolha('despesa', { data: hoje(), anexos: [] }); },
+    editDespesa: function (d) { var x = porId('despesas', d.id); if (x) abrirFolha('despesa', Object.assign({}, x, { valor_txt: brl(x.valor), anexos: E.json(x.ir_anexo, []) || [] })); },
+    salvarDespesa: function () {
+      var f = st.f, r = Object.assign({ id: f.id || S.novoId('de'), data: f.data || '', descricao: String(f.descricao || '').trim(), valor: E.lerBRL(f.valor_txt), categoria_id: f.categoria_id || '', conta_id: f.conta_id || '', obs: String(f.obs || '').trim() }, camposIR(f));
+      if (r.ir_tipo && r.descricao) aprenderIR(r.descricao, r);
+      salvarOuAvisar('despesas', r, [[!(r.valor > 0), 'Informe o valor'], [!E.valida(r.data), 'Informe a data'], [!r.descricao, 'Informe a descrição']], 'Despesa salva');
+    },
+    pdfIR: function () { toast('Gerando o PDF…'); pdfIR(E.relatorioIR(S.db, st.irAno || String(new Date().getFullYear()))).then(compartilharPdf).catch(function (e) { toast(e.message || 'Não gerou o PDF'); }); },
     impIgnorar: function (d) { var e = st.imp.esc[+d.i]; e.ignorar = !e.ignorar; render(); },
     impMesmaLoja: function (d) {
       var im = st.imp, i = +d.i, e = im.esc[i], loja = E.chaveLoja(im.leitura.itens[i].descricao);
@@ -1228,6 +1338,7 @@
       if (!r.novas.length) { toast('Nada novo para importar — datas da fatura atualizadas'); var c0 = im.cartao_id; st.imp = null; st.param = c0; st.fatMes = l.mes; ir('cartao'); return; }
       garantirCategorias();
       r.novas.forEach(function (k) { k.importacao_id = impId; S.salvar('compras', k); });
+      im.esc.forEach(function (e, i) { if (!e.ignorar && e.ir_tipo) aprenderIR(l.itens[i].descricao, e); });
       im.esc.forEach(function (e, i) { if (!e.ignorar && e.categoria_id && e.categoria_id !== e.sug && /^(compra|credito)$/.test(l.itens[i].tipo)) aprender(l.itens[i].descricao, e.categoria_id); });
       S.salvar('importacoes', { id: impId, cartao_id: im.cartao_id, mes: l.mes, banco: l.bancoNome, vencimento: l.vencimento, total: l.total == null ? '' : l.total, soma: l.soma, linhas: l.itens.length, novas: r.novas.length, repetidas: r.repetidas.length, arquivo: String(im.arquivo || '').slice(0, 120) });
       var c = im.cartao_id; st.imp = null; st.param = c; st.fatMes = l.mes;
@@ -1346,12 +1457,13 @@
     },
     editCompra: function (d) { var k = porId('compras', d.id); if (k) abrirFolha('compra', Object.assign({}, k, { valor_txt: brl(k.valor), parcelas: E.num(k.parcelas) || 1, moeda: E.moedaOk(k.moeda) ? k.moeda : 'BRL',
       valor_moeda_txt: E.num(k.valor_moeda) ? brl(k.valor_moeda) : '', cotacao_txt: fmtNum(k.cotacao), iof_txt: k.iof_pct === '' || k.iof_pct == null ? '' : fmtNum(k.iof_pct),
-      valor_txt_: '', pessoa_txt: E.num(k.pessoa_valor) && Math.abs(E.num(k.pessoa_valor) - Math.abs(E.num(k.valor))) > 0.005 ? brl(k.pessoa_valor) : '', _cat0: k.categoria_id || '' })); if (k) { st.f.valor_txt = brl(Math.abs(E.num(k.valor))); var rk = E.rateioDe(k); st.f.rateio = rk ? rk.map(function (p) { return { categoria_id: p.categoria_id, valor_txt: brl(p.valor) }; }) : null; render(); } },
+      valor_txt_: '', pessoa_txt: E.num(k.pessoa_valor) && Math.abs(E.num(k.pessoa_valor) - Math.abs(E.num(k.valor))) > 0.005 ? brl(k.pessoa_valor) : '', _cat0: k.categoria_id || '' })); if (k) { st.f.valor_txt = brl(Math.abs(E.num(k.valor))); st.f.anexos = E.json(k.ir_anexo, []) || []; var rk = E.rateioDe(k); st.f.rateio = rk ? rk.map(function (p) { return { categoria_id: p.categoria_id, valor_txt: brl(p.valor) }; }) : null; render(); } },
     moedaCompra: function (d) { st.f.moeda = d.v; if (d.v !== 'BRL') { var c = E.cotacao(S.db, d.v); if (c && !st.f.cotacao_txt) st.f.cotacao_txt = fmtNum(c); if (st.f.iof_txt == null || st.f.iof_txt === '') st.f.iof_txt = fmtNum(E.IOF_CARTAO_EXTERIOR); } render(); },
     parc: function (d) { st.f.parcelas = Math.min(48, Math.max(1, (E.num(st.f.parcelas) || 1) + Number(d.d))); var b = document.getElementById('nParcelas'); if (b) b.textContent = st.f.parcelas; atualizarPrevia(); },
     salvarCompra: function () {
       var k = regCompra();
       if (k.categoria_id && k.categoria_id !== st.f._cat0) { garantirCategorias(); aprender(k.descricao, k.categoria_id); }
+      if (k.ir_tipo) aprenderIR(k.descricao, k);
       if (salvarOuAvisar('compras', k, [[k.moeda && !(k.cotacao > 0), 'Informe a cotação'], [!(Math.abs(k.valor) > 0), 'Informe o valor'], [!k.cartao_id, 'Escolha o cartão'], [!E.valida(k.data), 'Informe a data'], [!k.descricao, 'Informe a descrição']], 'Compra salva')) st.ultimoCartao = k.cartao_id;
     },
     pagarFatura: function () {
@@ -1487,6 +1599,8 @@
     if (el.dataset.ferrec) { st.fer.recebido = el.value; var df = document.getElementById('difFerias'); if (df) df.innerHTML = difFerias(E.ferias(S.db, st.mes, st.fer)); }
     if (el.dataset.impnova) st.imp.nomeNova = el.value;
     if (el.dataset.impobs != null) st.imp.esc[+el.dataset.impobs].obs = el.value;
+    if (el.dataset.impirdoc != null) st.imp.esc[+el.dataset.impirdoc].ir_doc = el.value;
+    if (el.dataset.impirprest != null) st.imp.esc[+el.dataset.impirprest].ir_prestador = el.value;
     if (el.dataset.rtval) {
       var rv = el.dataset.rtval.split(':'), lr = listaRat(rv[0]); lr[+rv[1]].valor_txt = el.value;
       var bs = baseRat(rv[0]), sm = lr.reduce(function (s0, p) { return s0 + (E.lerBRL(p.valor_txt) || 0); }, 0), fl = E.r2(bs - sm), tf = document.getElementById('rtfalta-' + rv[0]);
@@ -1519,6 +1633,8 @@
       toast(v === '__meu' ? 'Tudo deste cartão ficou como seu' : 'Tudo deste cartão ficou como de ' + (porId('pessoas', v) || {}).nome); render(); return;
     }
     if (el.dataset.compracat != null) { st.f.categoria_id = el.value; return; }
+    if (el.dataset.irtipo === 'f') { st.f.ir_tipo = el.value; if (el.value && !st.f.ir_beneficiario) st.f.ir_beneficiario = 'Eu'; render(); return; }
+    if (el.dataset.impir != null) { var ei = st.imp.esc[+el.dataset.impir]; ei.ir_tipo = el.value; if (el.value && !ei.ir_beneficiario) ei.ir_beneficiario = 'Eu'; render(); return; }
     if (el.dataset.pontos) {
       var cid = st.param, mp = el.dataset.pontos, pgp = E.pagamentoFatura(S.db, cid, mp), vp = String(el.value).replace(/\D/g, '');
       S.salvar('faturas', { id: (pgp && pgp.id) || (cid + '|' + mp), cartao_id: cid, mes: mp, paga: pgp ? E.bool(pgp.paga) : false, pontos_creditados: vp === '' ? '' : Number(vp) });
@@ -1531,7 +1647,7 @@
       if (arq.size > 10 * 1024 * 1024) { toast('Arquivo maior que 10 MB'); return; }
       st.enviando = true; render();
       lerArquivo(arq).then(function (url) { return S.upload(el.dataset.up, arq.name, arq.type, url.split(',')[1]); })
-        .then(function (anexo) { st.f.anexos = (st.f.anexos || []).concat([anexo]); toast('Anexado — salve a rubrica'); })
+        .then(function (anexo) { st.f.anexos = (st.f.anexos || []).concat([anexo]); toast('Anexado — salve' + (st.folha === 'rubrica' ? ' a rubrica' : '')); })
         .catch(function (x) { toast(x.message || 'Não anexou'); })
         .then(function () { st.enviando = false; render(); });
       return;
@@ -1559,8 +1675,8 @@
     return '<nav class="nav" aria-label="Navegação">' + b('mes', 'mes', 'Mês') + b('cartoes', 'banco', 'Bancos') +
       '<button class="mais" data-a="lancar" aria-label="Lançar">' + ic('lancar', 22, '#fff', 2) + '</button>' + b('dividas', 'dividas', 'Dívidas') + b('vida', 'salario', 'Vida profissional', 'so-desk') + b('mais', 'config', 'Mais') + '</nav>';
   }
-  var TELAS = { mes: telaMes, vida: telaVida, salario: telaVida, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas, cartoes: telaCartoes, cartao: telaCartao, importar: telaImportar, categorias: telaCategorias };
-  var FOLHAS = { lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa };
+  var TELAS = { mes: telaMes, vida: telaVida, salario: telaVida, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas, cartoes: telaCartoes, cartao: telaCartao, importar: telaImportar, categorias: telaCategorias, ir: telaIR };
+  var FOLHAS = { lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa };
   function campoEmFoco() { var a = document.activeElement; return !!(a && raiz.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); }
   function render() {
     var html;
@@ -1583,7 +1699,8 @@
     return S.auth.iniciar();
   }).then(function () {
     render();
-    if (S.meta.modo !== 'local' && S.configurado()) { if (S.auth.token()) S.sync().then(function () { setTimeout(autoCotacoes, 500); }); else S.auth.pedir(); }
+    if (S.meta.modo !== 'local' && S.configurado()) { if (S.auth.token()) S.sync().then(function () { setTimeout(autoCotacoes, 500); setTimeout(migrarAnuidades, 800); }); else S.auth.pedir(); }
+    else setTimeout(migrarAnuidades, 800);
   });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
 })();

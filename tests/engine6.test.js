@@ -68,7 +68,7 @@ test('categorias: sugestão por dica, por tipo e aprendida com a correção', ()
   const db = { regras: [{ id: 'r', loja: E.chaveLoja('L G LUCIANO 22'), categoria_id: 'cat-beleza', pessoa_id: '' }] };
   assert.equal(E.sugerir(db, 'L G LUCIANO').categoria_id, 'cat-beleza');
   assert.equal(E.chaveLoja('MP*CHIQUINHOSORV'), 'CHIQUINHOSORV');
-  assert.equal(E.categorias({}).length, 23); assert.equal(E.sugerir({}, 'LIVELO S.A.*CLUBE LI').categoria_id, 'cat-clubes'); assert.equal(E.sugerir({}, 'AZUL FIDELIDADE CLUBE').categoria_id, 'cat-clubes'); assert.equal(E.sugerir({}, 'CAIXA LOTERIAS S A').categoria_id, 'cat-apostas');
+  assert.equal(E.categorias({}).length, 26); assert.equal(E.sugerir({}, 'SUA ROTINA VA', 'credito').categoria_id, 'cat-cashback'); assert.equal(E.sugerir({}, 'ANUIDADE DIFERENCIADA', 'anuidade').categoria_id, 'cat-anuidades'); assert.equal(E.sugerir({}, 'CASHBACK ANUIDADE GASTOS TIT', 'credito').categoria_id, 'cat-anuidades'); assert.equal(E.sugerir({}, '0 BLUEFIT ANDALO').categoria_id, 'cat-academia'); assert.equal(E.sugerir({}, 'CLINICA SAO LUCAS').categoria_id, 'cat-saude'); assert.equal(E.sugerir({}, 'LIVELO S.A.*CLUBE LI').categoria_id, 'cat-clubes'); assert.equal(E.sugerir({}, 'AZUL FIDELIDADE CLUBE').categoria_id, 'cat-clubes'); assert.equal(E.sugerir({}, 'CAIXA LOTERIAS S A').categoria_id, 'cat-apostas');
 });
 
 /* ---- leitor de PDF com páginas sintéticas (as faturas reais ficam só no computador) ---- */
@@ -257,4 +257,23 @@ test('saldo não pago da fatura anterior: sem categoria e fora dos gastos; juros
     { id: 'j', cartao_id: 'c1', data: '2026-12-10', descricao: 'JUROS', valor: 183.58, parcelas: 1, fatura_mes: '2026-12', tipo: 'encargo', categoria_id: 'cat-tarifas' }] };
   assert.deepEqual(E.gastosPorCategoria(db, '2026-12'), { 'cat-tarifas': 183.58 });
   assert.equal(E.fatura(db, 'c1', '2026-12').total, 1283.58);   // na fatura continua (é o que você paga)
+});
+
+test('IR: relatório do ano — cartão conta no vencimento da fatura, sem a parte de outra pessoa; pendências de CPF/CNPJ', () => {
+  const db = { cartoes: [cartao], pessoas: [{ id: 'p', nome: 'Mãe' }],
+    compras: [
+      { id: 'a', cartao_id: 'c1', data: '2026-11-20', descricao: 'CLINICA', valor: 600, parcelas: 3, tipo: 'compra', ir_tipo: 'saude', ir_prestador: 'Clínica X', ir_doc: '11.222.333/0001-81', ir_beneficiario: 'Eu' },
+      { id: 'b', cartao_id: 'c1', data: '2026-06-02', descricao: 'DENTISTA', valor: 400, parcelas: 1, tipo: 'compra', ir_tipo: 'saude', ir_prestador: 'Dr. Y', pessoa_id: 'p', pessoa_valor: 100 },
+      { id: 'c', cartao_id: 'c1', data: '2026-06-02', descricao: 'FARMACIA', valor: 80, parcelas: 1, tipo: 'compra' }],
+    despesas: [{ id: 'd', data: '2026-03-15', descricao: 'ESCOLA', valor: 900, ir_tipo: 'educacao', ir_prestador: 'Escola Z', ir_doc: '111.444.777-35' },
+               { id: 'e', data: '2026-04-15', descricao: 'CONTADOR', valor: 250, ir_tipo: 'livro_caixa' }] };
+  const r = E.relatorioIR(db, 2026);
+  assert.deepEqual(r.grupos.map(g => [g.tipo, g.total, g.pendentes]), [['saude', 500, 1], ['educacao', 900, 0], ['livro_caixa', 250, 0]]);
+  // CLINICA: compra de nov em 3x — só a 1ª parcela (fatura de dez/2026) é paga em 2026
+  assert.equal(r.grupos[0].linhas.find(l => l.descricao === 'CLINICA').valor, 200);
+  assert.equal(r.grupos[0].linhas.find(l => l.descricao === 'DENTISTA').valor, 300);   // 400 - 100 da mãe
+  assert.equal(r.pendentes, 1);                                                        // dentista sem CPF/CNPJ
+  assert.equal(E.relatorioIR(db, 2027).grupos[0].total, 400);                          // parcelas 2 e 3
+  assert.equal(E.docOk('111.444.777-36'), '');
+  assert.equal(E.gastosPorCategoria(db, '2026-03')[''], 900);                          // despesa avulsa entra nos gastos do mês
 });

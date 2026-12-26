@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.8.2';
+var VERSAO_API = '1.9.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -34,7 +34,8 @@ var TABELAS = {
   compras:           ['id', 'data', 'descricao', 'valor', 'parcelas', 'cartao_id', 'origem', 'obs', 'atualizado_em', 'excluido',
                       'moeda', 'valor_moeda', 'cotacao', 'iof_pct',   // Leva 3.5: compra em moeda estrangeira (valor = em reais)
                       'fatura_mes', 'parcela_ini', 'parcela_total', 'tipo', 'categoria_id', 'pessoa_id', 'pessoa_valor', 'chave', 'final', 'importacao_id',
-                      'rateio'],   // Leva 4.1: compra dividida em categorias (JSON)   // Leva 4: importação de faturas, categoria e parte de outra pessoa
+                      'rateio',   // Leva 4.1: compra dividida em categorias (JSON)
+                      'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'ir_anexo'],   // Leva 4.2: imposto de renda   // Leva 4: importação de faturas, categoria e parte de outra pessoa
   faturas:           ['id', 'cartao_id', 'mes', 'paga', 'pago_valor', 'pago_em', 'obs', 'atualizado_em', 'excluido',
                       'vencimento', 'fechamento', 'pontos_creditados'],   // Leva 4.1 (+ pontos creditados pelo programa): datas reais (lidas do PDF), quando o dia do cartão mudou
   // Leva 3.2 — contas correntes com cheque especial
@@ -43,14 +44,16 @@ var TABELAS = {
                       'tipo', 'moeda', 'saldos_moedas'],   // Leva 3.5: conta digital multimoeda
   // Leva 4 — despesas e o que me devem
   categorias:        ['id', 'nome', 'cor', 'ordem', 'atualizado_em', 'excluido'],
-  regras:            ['id', 'loja', 'categoria_id', 'pessoa_id', 'atualizado_em', 'excluido'],   // aprendizado: loja → categoria (e pessoa)
+  regras:            ['id', 'loja', 'categoria_id', 'pessoa_id', 'atualizado_em', 'excluido', 'ir_tipo', 'ir_prestador', 'ir_doc'],   // aprendizado: loja → categoria (e pessoa)
   pessoas:           ['id', 'nome', 'relacao', 'telefone', 'obs', 'atualizado_em', 'excluido'],
   pessoa_lanc:       ['id', 'pessoa_id', 'data', 'tipo', 'valor', 'conta_id', 'obs', 'atualizado_em', 'excluido'],   // tipo: recebi | emprestei
+  // Leva 4.2 — despesas pagas fora do cartão (PIX, boleto, dinheiro)
+  despesas:          ['id', 'data', 'descricao', 'valor', 'categoria_id', 'conta_id', 'obs', 'atualizado_em', 'excluido', 'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'ir_anexo'],
   importacoes:       ['id', 'cartao_id', 'mes', 'banco', 'vencimento', 'total', 'soma', 'linhas', 'novas', 'repetidas', 'arquivo', 'atualizado_em', 'excluido']
 };
 var NOMES_ABAS = { config: 'Config', tabelas_fiscais: 'Tabelas_Fiscais', rubricas: 'Rubricas', aumentos: 'Aumentos',
   receitas: 'Receitas_Avulsas', emprestimos: 'Emprestimos', emprestimo_pagtos: 'Emprestimo_Pagtos', cartoes: 'Cartoes', compras: 'Compras', faturas: 'Faturas', contas: 'Contas',
-  categorias: 'Categorias', regras: 'Regras_Categoria', pessoas: 'Pessoas', pessoa_lanc: 'Pessoas_Lancamentos', importacoes: 'Importacoes' };
+  categorias: 'Categorias', regras: 'Regras_Categoria', pessoas: 'Pessoas', pessoa_lanc: 'Pessoas_Lancamentos', importacoes: 'Importacoes', despesas: 'Despesas' };
 var CAMPOS_BOOL = { bloqueado: 1, excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1, cobranded: 1, paga: 1, sem_limite: 1 };
 var CAMPOS_NUM = { valor: 1, pct: 1, parte_pct: 1, livro_caixa: 1, parcelas: 1, parcela_valor: 1, taxa_am: 1, cet_am: 1,
   pts_por_dolar: 1, anuidade: 1, anuidade_desc: 1, anuidade_mensal: 1, vip_acessos: 1, limite_total: 1, dia_fechamento: 1, dia_vencimento: 1, pago_valor: 1, quantidade: 1,
@@ -62,8 +65,9 @@ var TIPOS_VALIDOS = {
   rubricas: { tipo: { provento: 1, desconto: 1 }, forma: { fixo: 1, pct: 1, tabela: 1, quinquenio: 1, hora_extra: 1 } },
   emprestimos: { tipo: { consignado: 1, maquininha: 1, pessoal: 1, rotativo: 1, parc_fatura: 1, outro: 1 } },
   cartoes: { funcao: { credito: 1, debito: 1, multiplo: 1 } },
-  compras: { tipo: { compra: 1, credito: 1, encargo: 1, anuidade: 1, saldo: 1 } },
-  pessoa_lanc: { tipo: { recebi: 1, emprestei: 1 } }
+  compras: { tipo: { compra: 1, credito: 1, encargo: 1, anuidade: 1, saldo: 1 }, ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } },
+  pessoa_lanc: { tipo: { recebi: 1, emprestei: 1 } },
+  despesas: { ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } }
 };
 var LIMITE_CELULA_ = 48000;   // o Sheets aceita no máximo 50.000 caracteres por célula
 
@@ -233,6 +237,8 @@ function validar_(tabela, r) {
   if (tabela === 'compras' && !(Number(r.valor) > 0 || (r.tipo === 'credito' && Number(r.valor) < 0))) throw erro_('registro_invalido', 'Compra sem valor.');   // Leva 4: estorno/crédito é negativo
   if (tabela === 'compras' && r.fatura_mes && !/^\d{4}-\d{2}$/.test(String(r.fatura_mes))) throw erro_('registro_invalido', 'Mês da fatura inválido na compra.');
   if (tabela === 'pessoa_lanc' && !(Number(r.valor) > 0)) throw erro_('registro_invalido', 'Lançamento sem valor.');
+  if (tabela === 'despesas' && !(Number(r.valor) > 0)) throw erro_('registro_invalido', 'Despesa sem valor.');
+  if ((tabela === 'compras' || tabela === 'despesas') && r.ir_anexo && typeof r.ir_anexo === 'object') r.ir_anexo = JSON.stringify(r.ir_anexo);
   if (tabela === 'cartoes' && r.gastos && typeof r.gastos === 'object') r.gastos = JSON.stringify(r.gastos);
   if ((tabela === 'contas' || tabela === 'compras') && r.moeda && !/^[A-Z]{3}$/.test(String(r.moeda))) throw erro_('registro_invalido', 'Moeda inválida: ' + r.moeda + '.');
   if (tabela === 'compras' && r.rateio && typeof r.rateio === 'object') r.rateio = JSON.stringify(r.rateio);
@@ -416,7 +422,7 @@ function gatilhoCotacoes_() {
 
 /** Leva 3: anexo (portaria, holerite…) numa subpasta da pasta pai. Devolve { id, url, nome }. */
 var TIPOS_ANEXO_ = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
-var PASTAS_ANEXO_ = { portarias: 'Portarias', holerites: 'Holerites', outros: 'Outros' };
+var PASTAS_ANEXO_ = { portarias: 'Portarias', holerites: 'Holerites', recibos_ir: 'Recibos IR', outros: 'Outros' };
 function upload_(req) {
   var ext = TIPOS_ANEXO_[req.mime];
   if (!ext) throw erro_('anexo_invalido', 'Envie PDF ou imagem (JPG, PNG).');

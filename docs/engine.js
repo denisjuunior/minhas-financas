@@ -681,16 +681,17 @@
   /* ---------------- Leva 4: categorias, pessoas ("o que me devem") e importação de faturas ---------------- */
   var CATEGORIAS_PADRAO = [
     ['alimentacao', 'Alimentação', '#C8803A'], ['mercado', 'Mercado', '#5E8C3A'], ['restaurante', 'Restaurante e delivery', '#B5523B'], ['transporte', 'Transporte', '#3C6E9E'],
-    ['combustivel', 'Combustível', '#4F5D75'], ['saude', 'Saúde', '#2E8B7A'], ['farmacia', 'Farmácia', '#3A9E8F'], ['casa', 'Casa', '#8A6D3B'], ['contas', 'Contas e serviços', '#6B6B9E'],
+    ['combustivel', 'Combustível', '#4F5D75'], ['saude', 'Saúde', '#2E8B7A'], ['academia', 'Academia e esporte', '#3F7F4F'], ['farmacia', 'Farmácia', '#3A9E8F'], ['casa', 'Casa', '#8A6D3B'], ['contas', 'Contas e serviços', '#6B6B9E'],
     ['assinaturas', 'Assinaturas', '#7A5C99'], ['educacao', 'Educação', '#2F7EA8'], ['lazer', 'Lazer', '#C2577E'], ['viagem', 'Viagem', '#1F8A9E'], ['clubes', 'Clubes de pontos e milhas', '#2A6F8F'], ['vestuario', 'Vestuário', '#A0522D'],
     ['presentes', 'Presentes', '#C76B98'], ['pets', 'Pets', '#8B7D3A'], ['trabalho', 'Trabalho/escritório', '#556B2F'], ['beleza', 'Beleza e cuidados', '#B0609A'],
-    ['apostas', 'Apostas e loterias', '#6E5A2E'], ['maquininha', 'Empréstimo de maquininha', '#9E4F3A'], ['tarifas', 'Tarifas e juros', '#9E3A3A'], ['outros', 'Outros', '#7D7D7D']
+    ['apostas', 'Apostas e loterias', '#6E5A2E'], ['maquininha', 'Empréstimo de maquininha', '#9E4F3A'], ['anuidades', 'Anuidades de cartão', '#8E4A6E'], ['tarifas', 'Tarifas e juros', '#9E3A3A'], ['cashback', 'Cashback e bônus', '#3A8E5C'], ['outros', 'Outros', '#7D7D7D']
   ].map(function (x, i) { return { id: 'cat-' + x[0], nome: x[1], cor: x[2], ordem: i + 1 }; });
   /* Palavras que já dão uma boa primeira sugestão (depois o app aprende com as correções). */
   var DICAS_CATEGORIA = [
     [/\b(MP ?\*? ?ELITE|MP ?\*? ?MADAME)\b/, 'maquininha'],
     [/LOTERI|APOSTA|\bBET|MEGA ?SENA|LOTOFACIL|QUINA\b/, 'apostas'],
     [/CLUBE ?LI|LIVELO|CLUBE AZUL|AZUL FIDELIDADE|CLUBE SMILES|SMILES|LATAM ?PASS|ALL PLUS|ACCOR\* ?ALL|ESFERA|TUDOAZUL/, 'clubes'],
+    [/CASHBACK|SUA ROTINA|BONIFICA|BONUS|PREMIACAO/, 'cashback'],
     [/AUTO ?POSTO|POSTO |COMBUST|SHELL|IPIRANGA|PETROBRAS|\bBR MANIA/, 'combustivel'],
     [/PAO DE ACUCAR|SUPERMERC|MERCADO(?!LIVRE| ?PAGO)|ATACAD|ASSAI|CARREFOUR|DIA BRASIL|SAVEGNAGO|TAUSTE|MUFFATO|HORTIFRUTI|SACOLAO/, 'mercado'],
     [/IFOOD|IFD |RESTAUR|LANCHON|OUTBACK|GRILL|ESFIHA|PIZZ|BURGER|BAR\b|ESPETO|SORVET|GELAT|CHIQUINHO|PADARIA|PAES|CONFEIT|BACIO|CAFE|BEER|CHOPP|FRANGO/, 'restaurante'],
@@ -701,10 +702,11 @@
     [/CINE|CINEPOLIS|TEATRO|EVENTIM|TICKET|INGRESSO|MUSEU|SHOW/, 'lazer'],
     [/CLARO|VIVO|\bTIM\b|OI |NET PGT|CPFL|SABESP|ENERGIA|SEGURO|BRADESCO AUTO|SERASA/, 'contas'],
     [/LEROY|TINTAS|CASAS BAHIA|MAGALU|UTILAR|MADEIR|CONSTRU|ELETRO/, 'casa'],
-    [/BLUEFIT|SMARTFIT|ACADEMIA/, 'saude'],
+    [/BLUEFIT|SMARTFIT|ACADEMIA|CROSSFIT|PILATES|NATACAO/, 'academia'],
+    [/CLINICA|LABORAT|HOSPITAL|ODONTO|MEDIC[OA]|UNIMED|HAPVIDA|AMIL|PSICOLOG|FISIOTER|DIAGNOST|EXAME/, 'saude'],
     [/RENNER|RIACHUELO|C&A|ZARA|VANS|UNDER ?ARMO|LE LIS|NIKE|CENTAURO|LOJAO/, 'vestuario'],
     [/BELEZA|BOTICARIO|NATURA|SEPHORA|LOCCITANE|GRANADO|JULERIAQUE|ADCOS|PERFUM|GAULTI|SALAO/, 'beleza'],
-    [/ANUIDADE|ENCARGO|IOF|JUROS|TARIFA|CUSTO TRANS/, 'tarifas']
+    [/ENCARGO|IOF|JUROS|TARIFA|CUSTO TRANS/, 'tarifas']
   ];
   function chaveLoja(desc) {
     return String(desc || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -719,9 +721,10 @@
   /** Sugestão de categoria (e de pessoa): primeiro o que você já corrigiu, depois as dicas. */
   function sugerir(db, desc, tipo) {
     if (tipo === 'saldo') return { categoria_id: '', pessoa_id: '', fonte: 'tipo' };   // dívida da fatura anterior: não é gasto novo (já foi classificado lá)
-    if (tipo === 'encargo' || tipo === 'anuidade') return { categoria_id: 'cat-tarifas', pessoa_id: '', fonte: 'tipo' };
+    if (tipo === 'anuidade' || /\bANUIDADE/i.test(String(desc || ''))) return { categoria_id: 'cat-anuidades', pessoa_id: '', fonte: 'tipo' };
+    if (tipo === 'encargo') return { categoria_id: 'cat-tarifas', pessoa_id: '', fonte: 'tipo' };
     var k = chaveLoja(desc), r = (db.regras || []).filter(vivo).find(function (x) { return x.loja === k; });
-    if (r) return { categoria_id: r.categoria_id || '', pessoa_id: r.pessoa_id || '', fonte: 'aprendido' };
+    if (r) return { categoria_id: r.categoria_id || '', pessoa_id: r.pessoa_id || '', ir_tipo: r.ir_tipo || '', ir_prestador: r.ir_prestador || '', ir_doc: r.ir_doc || '', fonte: 'aprendido' };
     var u = String(desc || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     for (var i = 0; i < DICAS_CATEGORIA.length; i++) if (DICAS_CATEGORIA[i][0].test(u)) return { categoria_id: 'cat-' + DICAS_CATEGORIA[i][1], pessoa_id: '', fonte: 'dica' };
     return { categoria_id: '', pessoa_id: '', fonte: '' };
@@ -745,6 +748,7 @@
       var total = r2(num(it.valor) * rest), rat = rateioValido(e.rateio, Math.abs(num(it.valor)), rest), pct = e.pessoa_id ? (e.pessoa_pct == null || e.pessoa_pct === '' ? 100 : num(e.pessoa_pct)) : 0;
       novas.push({ id: idNovo ? idNovo() : 'imp-' + i, data: it.data, descricao: it.descricao, valor: total, parcelas: rest, cartao_id: cartaoId, origem: 'importacao',
         fatura_mes: leitura.mes, parcela_ini: rest > 1 || de > 1 ? n : 1, parcela_total: rest > 1 || de > 1 ? de : 1, tipo: it.tipo || 'compra',
+        ir_tipo: e.ir_tipo || '', ir_prestador: e.ir_tipo ? e.ir_prestador || '' : '', ir_doc: e.ir_tipo ? e.ir_doc || '' : '', ir_beneficiario: e.ir_tipo ? e.ir_beneficiario || '' : '',
         categoria_id: rat ? rat[0].categoria_id : (e.categoria_id || ''), rateio: rat ? JSON.stringify(rat) : '', pessoa_id: e.pessoa_id || '', pessoa_valor: pct ? r2(total * pct / 100) : '', chave: ch, final: it.final || '', obs: String(e.obs || '').trim(),
         moeda: it.moeda || '', valor_moeda: it.valor_moeda ? r2(it.valor_moeda * rest) : '', cotacao: it.cotacao || '' });
     });
@@ -841,7 +845,57 @@
         var cat = k.categoria_id || ''; g[cat] = r2((g[cat] || 0) + meu);
       });
     });
+    (db.despesas || []).filter(vivo).forEach(function (d) { if (String(d.data).slice(0, 7) === mes) { var cat = d.categoria_id || ''; g[cat] = r2((g[cat] || 0) + num(d.valor)); } });   // Leva 4.2: pagas fora do cartão
     return g;
+  }
+
+  /* ---------------- Leva 4.2: imposto de renda ---------------- */
+  var TIPOS_IR = { saude: 'Saúde', educacao: 'Educação', livro_caixa: 'Livro-caixa (escritório)', previdencia: 'Previdência privada (PGBL)', pensao: 'Pensão alimentícia' };
+  /** CPF ou CNPJ com dígitos verificadores certos: devolve formatado, ou '' se inválido. */
+  function docOk(d) {
+    var n = String(d || '').replace(/\D/g, '');
+    function dv(base, pesos) { var s0 = 0; for (var i = 0; i < pesos.length; i++) s0 += Number(base[i]) * pesos[i]; var r = s0 % 11; return r < 2 ? 0 : 11 - r; }
+    if (n.length === 11 && !/^(\d)\1+$/.test(n)) {
+      var p1 = [10, 9, 8, 7, 6, 5, 4, 3, 2], p2 = [11, 10, 9, 8, 7, 6, 5, 4, 3, 2];
+      if (dv(n, p1) === +n[9] && dv(n, p2) === +n[10]) return n.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
+    }
+    if (n.length === 14 && !/^(\d)\1+$/.test(n)) {
+      var q1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2], q2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+      if (dv(n, q1) === +n[12] && dv(n, q2) === +n[13]) return n.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+    }
+    return '';
+  }
+  /** Relatório do IR de um ano-calendário: o que você pagou no ano em cada tipo de dedução.
+      Compra no cartão conta quando a fatura vence (é quando você paga); a parte de outra pessoa fica de fora.
+      Despesa paga fora do cartão (PIX, boleto) conta na data. */
+  function relatorioIR(db, ano) {
+    ano = String(ano);
+    var por = {}, linhas = [];
+    (db.cartoes || []).forEach(function (c) {
+      var agg = {};
+      itensCartao(db, c.id).forEach(function (i) {
+        var k = i.compra; if (!k || !k.ir_tipo || !TIPOS_IR[k.ir_tipo]) return;
+        var venc = datasFatura(c, i.fatura, db).vencimento; if (venc.slice(0, 4) !== ano) return;
+        var v = i.valor;
+        if (k.pessoa_id && num(k.pessoa_valor)) v = r2(v - (parcelas(num(k.pessoa_valor), k.parcelas)[i.n - (num(k.parcela_ini) || 1)] || 0));
+        var a = agg[k.id] || (agg[k.id] = { origem: 'cartao', id: k.id, cartao: c.nome, data: k.data, descricao: k.descricao, obs: k.obs || '', tipo: k.ir_tipo, prestador: k.ir_prestador || '', doc: k.ir_doc || '',
+          beneficiario: k.ir_beneficiario || '', anexos: k.ir_anexo || '', valor: 0, parcelas: [] });
+        a.valor = r2(a.valor + v); if (i.total > 1) a.parcelas.push(i.n + '/' + i.total);
+      });
+      Object.keys(agg).forEach(function (id) { linhas.push(agg[id]); });
+    });
+    (db.despesas || []).filter(vivo).forEach(function (d) {
+      if (!d.ir_tipo || !TIPOS_IR[d.ir_tipo] || String(d.data).slice(0, 4) !== ano) return;
+      linhas.push({ origem: 'avulsa', id: d.id, data: d.data, descricao: d.descricao, obs: d.obs || '', tipo: d.ir_tipo, prestador: d.ir_prestador || '', doc: d.ir_doc || '', beneficiario: d.ir_beneficiario || '', anexos: d.ir_anexo || '', valor: r2(num(d.valor)), parcelas: [] });
+    });
+    linhas.sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : String(a.descricao).localeCompare(String(b.descricao)); });
+    linhas.forEach(function (l) {
+      l.docValido = !!docOk(l.doc); l.pendente = (l.tipo === 'saude' || l.tipo === 'educacao') && !(l.prestador && l.docValido);
+      var g = por[l.tipo] || (por[l.tipo] = { tipo: l.tipo, nome: TIPOS_IR[l.tipo], total: 0, linhas: [], pendentes: 0 });
+      g.total = r2(g.total + l.valor); g.linhas.push(l); if (l.pendente) g.pendentes++;
+    });
+    var grupos = Object.keys(TIPOS_IR).filter(function (t) { return por[t]; }).map(function (t) { return por[t]; });
+    return { ano: ano, grupos: grupos, total: r2(grupos.reduce(function (s0, g) { return s0 + g.total; }, 0)), pendentes: grupos.reduce(function (s0, g) { return s0 + g.pendentes; }, 0) };
   }
 
   function cmpVersao(a, b) {
@@ -867,7 +921,7 @@
     taxaImplicita: taxaImplicita, parcelaPrice: parcelaPrice, situacaoEmprestimo: situacaoEmprestimo, TIPOS_EMP: TIPOS_EMP,
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
     CATEGORIAS_PADRAO: CATEGORIAS_PADRAO, chaveLoja: chaveLoja, categorias: categorias, sugerir: sugerir, chaveCompra: chaveCompra, compraDaImportacao: compraDaImportacao,
-    rateioValido: rateioValido, rateioDe: rateioDe, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
+    rateioValido: rateioValido, rateioDe: rateioDe, TIPOS_IR: TIPOS_IR, docOk: docOk, relatorioIR: relatorioIR, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
     TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, cmpVersao: cmpVersao
   };
 });

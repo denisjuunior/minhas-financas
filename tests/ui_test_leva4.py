@@ -137,7 +137,7 @@ try:
         pg.click('.folha [data-a="fechar"]')
         # categorias
         pg.click('.nav [data-t="mais"]'); pg.click('text=Categorias de despesa')
-        ok(pg.locator('#listaCategorias .linha').count() == 23 and '1 loja aprendida' in pg.locator('#listaCategorias').inner_text(), 'tela de categorias (23) com a loja aprendida')
+        ok(pg.locator('#listaCategorias .linha').count() == 26 and '1 loja aprendida' in pg.locator('#listaCategorias').inner_text(), 'tela de categorias (26) com a loja aprendida')
         pg.click('.nav [data-t="mes"]')
         gc = pg.locator('#gastosCategoria').inner_text() if pg.locator('#gastosCategoria').count() else ''
         ok('Combustível' in gc and '199,25' in gc and 'maquininha' not in gc, 'Mês mostra gastos por categoria (sem a parte da Mãe)')

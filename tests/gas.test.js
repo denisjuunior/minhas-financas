@@ -81,7 +81,7 @@ test('Engine.gs é a mesma cópia do docs/engine.js', () => {
 test('setup cria as abas, cabeçalhos, tabelas fiscais e configuração; rodar de novo não duplica', () => {
   const g = amb();
   g.setup();
-  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Cartoes', 'Categorias', 'Compras', 'Config', 'Contas', 'Emprestimo_Pagtos', 'Emprestimos', 'Faturas', 'Importacoes', 'Pessoas', 'Pessoas_Lancamentos', 'Receitas_Avulsas', 'Regras_Categoria', 'Rubricas', 'Tabelas_Fiscais']);
+  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Cartoes', 'Categorias', 'Compras', 'Config', 'Contas', 'Despesas', 'Emprestimo_Pagtos', 'Emprestimos', 'Faturas', 'Importacoes', 'Pessoas', 'Pessoas_Lancamentos', 'Receitas_Avulsas', 'Regras_Categoria', 'Rubricas', 'Tabelas_Fiscais']);
   assert.equal(g.__props.PLANILHA_ID, 'ss1');
   const r = g.post({ token: 'T-OK', acao: 'pull' });
   assert.equal(r.ok, true);
@@ -427,7 +427,7 @@ test('Leva 3.6: setup liga o gatilho de 6 em 6 horas (sem duplicar) e ele grava 
 test('Leva 4: setup semeia as categorias padrão uma vez; compra importada (crédito negativo, mês da fatura, pessoa) é aceita', () => {
   const g = amb(); g.setup(); g.setup();
   const cats = g.post({ token: 'T-OK', acao: 'pull' }).dados.categorias;
-  assert.equal(cats.length, 23);
+  assert.equal(cats.length, 26);
   assert.ok(cats.find(c => c.id === 'cat-maquininha' && c.nome === 'Empréstimo de maquininha'));
   const r = g.post({ token: 'T-OK', acao: 'push', ops: [
     { tabela: 'pessoas', registro: { id: 'p1', nome: 'Mãe', atualizado_em: ts() } },
@@ -446,4 +446,16 @@ test('Leva 4: setup semeia as categorias padrão uma vez; compra importada (cré
 test('Leva 4: appsscript.json pede a permissão de gatilhos (cotações automáticas) e as demais', () => {
   const m = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '../gas/appsscript.json'), 'utf8'));
   ['spreadsheets', 'drive', 'script.external_request', 'script.scriptapp'].forEach(s => assert.ok(m.oauthScopes.includes('https://www.googleapis.com/auth/' + s), s));
+});
+
+test('Leva 4.2: despesa paga fora do cartão e compra com imposto de renda; tipo de IR inválido é recusado', () => {
+  const g = amb(); g.setup();
+  const r = g.post({ token: 'T-OK', acao: 'push', ops: [
+    { tabela: 'despesas', registro: { id: 'd1', data: '2026-05-10', descricao: 'Consulta', valor: 450, ir_tipo: 'saude', ir_prestador: 'Dra. Ana', ir_doc: '111.444.777-35', ir_beneficiario: 'Eu', ir_anexo: { id: 'f', url: 'u', nome: 'recibo.pdf' }, atualizado_em: ts() } },
+    { tabela: 'compras', registro: { id: 'k1', data: '2026-05-10', descricao: 'CLINICA', valor: 300, parcelas: 1, cartao_id: 'c', tipo: 'compra', ir_tipo: 'saude', atualizado_em: ts() } }] });
+  assert.equal(r.ok, true, r.mensagem);
+  const d = g.post({ token: 'T-OK', acao: 'pull' }).dados;
+  assert.equal(JSON.parse(d.despesas[0].ir_anexo).nome, 'recibo.pdf');
+  assert.equal(d.compras[0].ir_tipo, 'saude');
+  assert.equal(g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'despesas', registro: { id: 'd2', data: '2026-05-10', descricao: 'x', valor: 1, ir_tipo: 'academia', atualizado_em: ts() } }] }).ok, false);
 });
