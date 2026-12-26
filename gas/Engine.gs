@@ -457,8 +457,10 @@
     var out = [];
     (db.compras || []).forEach(function (k) {
       if (!vivo(k) || k.cartao_id !== cartaoId || !valida(k.data)) return;
-      var ps = parcelas(k.valor, k.parcelas), f0 = faturaDaData(c, k.data);
-      ps.forEach(function (v, i) { out.push({ tipo: 'compra', id: k.id, descricao: k.descricao, data: k.data, valor: v, n: i + 1, total: ps.length, fatura: mesAdd(f0, i), compra: k }); });
+      // Leva 4: compra importada de fatura já vem com o mês da fatura e o número da parcela (ex.: 7/10 em dez/2026)
+      var ps = parcelas(k.valor, k.parcelas), forca = /^\d{4}-\d{2}$/.test(String(k.fatura_mes || '')), f0 = forca ? k.fatura_mes : faturaDaData(c, k.data);
+      var ini = forca ? Math.max(1, Math.round(num(k.parcela_ini) || 1)) : 1, tot = forca ? Math.max(ps.length + ini - 1, Math.round(num(k.parcela_total) || 0)) : ps.length;
+      ps.forEach(function (v, i) { out.push({ tipo: 'compra', id: k.id, descricao: k.descricao, data: k.data, valor: v, n: ini + i, total: tot, fatura: mesAdd(f0, i), compra: k }); });
     });
     (db.emprestimos || []).forEach(function (e) {
       if (!vivo(e) || e.cartao_id !== cartaoId || !valida(e.primeira)) return;
@@ -483,8 +485,32 @@
       compras: r2(itens.reduce(function (s, i) { return s + (i.tipo === 'compra' ? i.valor : 0); }, 0)) };
   }
   /** Limite: usado = parcelas em faturas ainda não vencidas e não pagas; "futuras" = o que vem depois da fatura aberta. */
+  /** Leva 4: cartões que dividem o mesmo limite (ex.: Banco do Brasil — limite único para todos os cartões do banco). */
+  function chaveBanco(b) {
+    var u = String(b || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (/^(BB|BANCO DO BRASIL|OUROCARD)\b/.test(u)) return 'BANCO DO BRASIL';
+    return u.replace(/^BANCO /, '');
+  }
+  function bancoDivideLimite(banco) { return chaveBanco(banco) === 'BANCO DO BRASIL'; }
+  function divideLimite(c) { return c.limite_compartilhado === '' || c.limite_compartilhado == null ? bancoDivideLimite(c.banco) : bool(c.limite_compartilhado); }
+  function grupoLimite(db, c) {
+    if (!c || bool(c.sem_limite) || c.funcao === 'debito' || !divideLimite(c)) return [c];
+    var k = chaveBanco(c.banco);
+    return (db.cartoes || []).filter(function (x) { return vivo(x) && x.funcao !== 'debito' && !bool(x.sem_limite) && divideLimite(x) && chaveBanco(x.banco) === k; });
+  }
   function limiteCartao(db, cartaoId, hoje) {
     hoje = hoje || hojeISO();
+    var c0 = (db.cartoes || []).find(function (x) { return x.id === cartaoId; }) || {}, g = grupoLimite(db, c0);
+    if (g.length > 1) {   // limite único: total = o limite informado (o maior do grupo); usado = soma de todos os cartões
+      var tot = 0, us = 0, fu = 0, proprio = usoCartao(db, cartaoId, hoje);
+      g.forEach(function (x) { tot = Math.max(tot, num(x.limite_total)); var u = usoCartao(db, x.id, hoje); us += u.usado; fu += u.futuras; });
+      return { compartilhado: true, grupo: g.map(function (x) { return x.id; }), chaveGrupo: chaveBanco(c0.banco), semLimite: false, total: tot, usado: r2(us), proprio: proprio.usado,
+        disponivel: r2(tot - us), futuras: r2(fu), aberta: proprio.aberta, pct: tot > 0 ? Math.min(100, Math.round(us / tot * 100)) : 0 };
+    }
+    var u0 = usoCartao(db, cartaoId, hoje), semLimite = bool(c0.sem_limite), total = semLimite ? 0 : num(c0.limite_total);   // Leva 3.6: sem limite pré-definido
+    return { semLimite: semLimite, total: total, usado: u0.usado, disponivel: r2(total - u0.usado), futuras: u0.futuras, aberta: u0.aberta, pct: total > 0 ? Math.min(100, Math.round(u0.usado / total * 100)) : 0 };
+  }
+  function usoCartao(db, cartaoId, hoje) {
     var c = (db.cartoes || []).find(function (x) { return x.id === cartaoId; }) || {};
     var aberta = faturaDaData(c, hoje), usado = 0, futuras = 0, porFatura = {};
     itensCartao(db, cartaoId).forEach(function (i) {
@@ -497,8 +523,7 @@
       usado += porFatura[m];
       if (m > aberta) futuras += porFatura[m];
     });
-    var semLimite = bool(c.sem_limite), total = semLimite ? 0 : num(c.limite_total);   // Leva 3.6: sem limite pré-definido
-    return { semLimite: semLimite, total: total, usado: r2(usado), disponivel: r2(total - usado), futuras: r2(futuras), aberta: aberta, pct: total > 0 ? Math.min(100, Math.round(usado / total * 100)) : 0 };
+    return { usado: r2(usado), futuras: r2(futuras), aberta: aberta };
   }
   /** Gasto em compras por mês de fatura {"AAAA-MM": valor} — é o que vai para o campo "gastos" do Minhas Milhas. */
   function gastosPorMes(db, cartaoId) {
@@ -507,7 +532,7 @@
     return g;
   }
   function cartoesAtivos(db, mes) {
-    return (db.cartoes || []).filter(function (c) { return vivo(c) && (!c.cancelado_em || !mes || mesDe(c.cancelado_em) >= mes); })
+    return (db.cartoes || []).filter(function (c) { return vivo(c) && (!c.cancelado_em || !mes || mesDe(c.cancelado_em) >= mes || itensCartao(db, c.id).some(function (i) { return i.fatura >= mes; })); })   // cancelado com parcelas a vencer continua aparecendo
       .sort(function (a, b) { return String(a.nome).localeCompare(String(b.nome), 'pt-BR'); });
   }
 
@@ -646,6 +671,119 @@
   ];
   var NOMES_TABELAS = { salarial: 'Tabela salarial', irpf: 'IRPF · tabela mensal', irpf_redutor: 'IRPF · redutor', prev_rpps: 'Previdência · RPPS', prev_inss: 'Previdência · INSS' };
 
+  /* ---------------- Leva 4: categorias, pessoas ("o que me devem") e importação de faturas ---------------- */
+  var CATEGORIAS_PADRAO = [
+    ['alimentacao', 'Alimentação', '#C8803A'], ['mercado', 'Mercado', '#5E8C3A'], ['restaurante', 'Restaurante e delivery', '#B5523B'], ['transporte', 'Transporte', '#3C6E9E'],
+    ['combustivel', 'Combustível', '#4F5D75'], ['saude', 'Saúde', '#2E8B7A'], ['farmacia', 'Farmácia', '#3A9E8F'], ['casa', 'Casa', '#8A6D3B'], ['contas', 'Contas e serviços', '#6B6B9E'],
+    ['assinaturas', 'Assinaturas', '#7A5C99'], ['educacao', 'Educação', '#2F7EA8'], ['lazer', 'Lazer', '#C2577E'], ['viagem', 'Viagem', '#1F8A9E'], ['vestuario', 'Vestuário', '#A0522D'],
+    ['presentes', 'Presentes', '#C76B98'], ['pets', 'Pets', '#8B7D3A'], ['trabalho', 'Trabalho/escritório', '#556B2F'], ['beleza', 'Beleza e cuidados', '#B0609A'],
+    ['maquininha', 'Empréstimo de maquininha', '#9E4F3A'], ['tarifas', 'Tarifas e juros', '#9E3A3A'], ['outros', 'Outros', '#7D7D7D']
+  ].map(function (x, i) { return { id: 'cat-' + x[0], nome: x[1], cor: x[2], ordem: i + 1 }; });
+  /* Palavras que já dão uma boa primeira sugestão (depois o app aprende com as correções). */
+  var DICAS_CATEGORIA = [
+    [/\b(MP ?\*? ?ELITE|MP ?\*? ?MADAME)\b/, 'maquininha'],
+    [/AUTO ?POSTO|POSTO |COMBUST|SHELL|IPIRANGA|PETROBRAS|\bBR MANIA/, 'combustivel'],
+    [/PAO DE ACUCAR|SUPERMERC|MERCADO(?!LIVRE| ?PAGO)|ATACAD|ASSAI|CARREFOUR|DIA BRASIL|SAVEGNAGO|TAUSTE|MUFFATO|HORTIFRUTI|SACOLAO/, 'mercado'],
+    [/IFOOD|IFD |RESTAUR|LANCHON|OUTBACK|GRILL|ESFIHA|PIZZ|BURGER|BAR\b|ESPETO|SORVET|GELAT|CHIQUINHO|PADARIA|PAES|CONFEIT|BACIO|CAFE|BEER|CHOPP|FRANGO/, 'restaurante'],
+    [/DROGA|FARMA|DROGASIL|PAGUE MENOS|RAIA/, 'farmacia'],
+    [/HOTEL|NOVOTEL|MERCURE|IBIS|PULLMAN|ACCOR|AIRBNB|BOOKING|LINHAS A|AZUL |GOL |LATAM|TRIPCOM|HERTZ|LOCALIZA|MOVIDA|DECOLAR/, 'viagem'],
+    [/99APP|UBER|ESTACION|SEM PARAR|CONECTCAR|VELOE|PEDAGIO|SWIFT/, 'transporte'],
+    [/SPOTIFY|NETFLIX|CHATGPT|OPENAI|MICROSOFT|GOOGLE|APPLE\.COM|AMAZON PRIME|DISNEY|YOUTUBE|MELIMAIS|CLUBE ?LI|LIVELO|SMILES|ALL PLUS|DERMACLUB/, 'assinaturas'],
+    [/CINE|CINEPOLIS|TEATRO|EVENTIM|TICKET|INGRESSO|MUSEU|SHOW/, 'lazer'],
+    [/CLARO|VIVO|\bTIM\b|OI |NET PGT|CPFL|SABESP|ENERGIA|SEGURO|BRADESCO AUTO|SERASA/, 'contas'],
+    [/LEROY|TINTAS|CASAS BAHIA|MAGALU|UTILAR|MADEIR|CONSTRU|ELETRO/, 'casa'],
+    [/BLUEFIT|SMARTFIT|ACADEMIA/, 'saude'],
+    [/RENNER|RIACHUELO|C&A|ZARA|VANS|UNDER ?ARMO|LE LIS|NIKE|CENTAURO|LOJAO/, 'vestuario'],
+    [/BELEZA|BOTICARIO|NATURA|SEPHORA|LOCCITANE|GRANADO|JULERIAQUE|ADCOS|PERFUM|GAULTI|SALAO/, 'beleza'],
+    [/ANUIDADE|ENCARGO|IOF|JUROS|TARIFA|CUSTO TRANS/, 'tarifas']
+  ];
+  function chaveLoja(desc) {
+    return String(desc || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/^(MP|EC|PG|PAG|DL|EBN|PPRO|NET PGT|IFD|MERCHANT)\s*\*\s*/, '').replace(/\*/g, ' ')
+      .replace(/\d+/g, ' ').replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 2).join(' ');
+  }
+  function categorias(db) {
+    var l = (db.categorias || []).filter(vivo);
+    if (!l.length) l = CATEGORIAS_PADRAO.slice();
+    return l.slice().sort(function (a, b) { return (num(a.ordem) || 999) - (num(b.ordem) || 999) || String(a.nome).localeCompare(String(b.nome), 'pt-BR'); });
+  }
+  /** Sugestão de categoria (e de pessoa): primeiro o que você já corrigiu, depois as dicas. */
+  function sugerir(db, desc, tipo) {
+    if (tipo === 'encargo' || tipo === 'anuidade' || tipo === 'saldo') return { categoria_id: 'cat-tarifas', pessoa_id: '', fonte: 'tipo' };
+    var k = chaveLoja(desc), r = (db.regras || []).filter(vivo).find(function (x) { return x.loja === k; });
+    if (r) return { categoria_id: r.categoria_id || '', pessoa_id: r.pessoa_id || '', fonte: 'aprendido' };
+    var u = String(desc || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    for (var i = 0; i < DICAS_CATEGORIA.length; i++) if (DICAS_CATEGORIA[i][0].test(u)) return { categoria_id: 'cat-' + DICAS_CATEGORIA[i][1], pessoa_id: '', fonte: 'dica' };
+    return { categoria_id: '', pessoa_id: '', fonte: '' };
+  }
+  /** Chave de uma compra importada: igual em todas as faturas em que a parcela aparece (não importa duas vezes). */
+  function chaveCompra(cartaoId, it, ordem) {
+    return [cartaoId, it.data || '', String(it.descricao || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24), num(it.de) || 1, Math.round(num(it.valor) * 100), ordem || 1].join('|');
+  }
+  /** Transforma a leitura da fatura em compras para gravar. escolhas[i] = { ignorar, categoria_id, pessoa_id, pessoa_pct }.
+      Devolve { novas, repetidas }: "repetidas" são linhas que já estão no app (fatura importada de novo, ou parcela já prevista). */
+  function compraDaImportacao(db, cartaoId, leitura, escolhas, idNovo) {
+    var existentes = {}, conta = {}, novas = [], repetidas = [];
+    (db.compras || []).forEach(function (k) { if (vivo(k) && k.chave) existentes[k.chave] = k; });
+    (leitura.itens || []).forEach(function (it, i) {
+      var e = (escolhas && escolhas[i]) || {};
+      if (e.ignorar) return;
+      var base = chaveCompra(cartaoId, it, 0); conta[base] = (conta[base] || 0) + 1;
+      var ch = chaveCompra(cartaoId, it, conta[base]);
+      if (existentes[ch]) { repetidas.push({ i: i, compra: existentes[ch] }); return; }
+      var n = Math.max(1, num(it.n) || 1), de = Math.max(n, num(it.de) || 1), rest = it.tipo === 'compra' ? de - n + 1 : 1;
+      var total = r2(num(it.valor) * rest), pct = e.pessoa_id ? (e.pessoa_pct == null || e.pessoa_pct === '' ? 100 : num(e.pessoa_pct)) : 0;
+      novas.push({ id: idNovo ? idNovo() : 'imp-' + i, data: it.data, descricao: it.descricao, valor: total, parcelas: rest, cartao_id: cartaoId, origem: 'importacao',
+        fatura_mes: leitura.mes, parcela_ini: rest > 1 || de > 1 ? n : 1, parcela_total: rest > 1 || de > 1 ? de : 1, tipo: it.tipo || 'compra',
+        categoria_id: e.categoria_id || '', pessoa_id: e.pessoa_id || '', pessoa_valor: pct ? r2(total * pct / 100) : '', chave: ch, final: it.final || '',
+        moeda: it.moeda || '', valor_moeda: it.valor_moeda ? r2(it.valor_moeda * rest) : '', cotacao: it.cotacao || '' });
+    });
+    return { novas: novas, repetidas: repetidas };
+  }
+  /** Quanto cada pessoa te deve: a parte dela em cada parcela (vence junto com a fatura), mais o que você emprestou, menos o que ela pagou. */
+  function devedores(db, hoje) {
+    hoje = hoje || hojeISO();
+    var ps = {};
+    (db.pessoas || []).filter(vivo).forEach(function (p) { ps[p.id] = { pessoa: p, itens: [], lancamentos: [], vencido: 0, aVencer: 0, recebido: 0, emprestado: 0 }; });
+    (db.cartoes || []).forEach(function (c) {
+      itensCartao(db, c.id).forEach(function (i) {
+        var k = i.compra; if (!k || !k.pessoa_id || !ps[k.pessoa_id]) return;
+        var partes = parcelas(num(k.pessoa_valor), k.parcelas), v = partes[i.n - (num(k.parcela_ini) || 1)] || 0;
+        if (!v) return;
+        var venc = datasFatura(c, i.fatura).vencimento, item = { compra: k, cartao: c, n: i.n, total: i.total, fatura: i.fatura, vencimento: venc, valor: v, vencido: venc <= hoje };
+        ps[k.pessoa_id].itens.push(item);
+        if (item.vencido) ps[k.pessoa_id].vencido += v; else ps[k.pessoa_id].aVencer += v;
+      });
+    });
+    (db.pessoa_lanc || []).filter(vivo).forEach(function (l) {
+      var p = ps[l.pessoa_id]; if (!p) return;
+      p.lancamentos.push(l);
+      if (l.tipo === 'emprestei') { if (String(l.data) <= hoje) p.vencido += num(l.valor); else p.aVencer += num(l.valor); p.emprestado += num(l.valor); }
+      else p.recebido += num(l.valor);
+    });
+    return Object.keys(ps).map(function (id) {
+      var p = ps[id];
+      p.itens.sort(function (a, b) { return a.vencimento < b.vencimento ? -1 : a.vencimento > b.vencimento ? 1 : String(a.compra.descricao).localeCompare(String(b.compra.descricao)); });
+      p.lancamentos.sort(function (a, b) { return String(a.data) < String(b.data) ? -1 : 1; });
+      p.vencido = r2(p.vencido); p.aVencer = r2(p.aVencer); p.recebido = r2(p.recebido); p.emprestado = r2(p.emprestado);
+      p.saldo = r2(p.vencido - p.recebido); p.total = r2(p.vencido + p.aVencer - p.recebido);
+      return p;
+    }).sort(function (a, b) { return String(a.pessoa.nome).localeCompare(String(b.pessoa.nome), 'pt-BR'); });
+  }
+  /** Gasto por categoria numa fatura/mês (sem as partes de outras pessoas). */
+  function gastosPorCategoria(db, mes) {
+    var g = {};
+    (db.cartoes || []).forEach(function (c) {
+      itensCartao(db, c.id).forEach(function (i) {
+        if (i.fatura !== mes || !i.compra) return;
+        var k = i.compra, meu = i.valor;
+        if (k.pessoa_id && num(k.pessoa_valor)) { var p = parcelas(num(k.pessoa_valor), k.parcelas)[i.n - (num(k.parcela_ini) || 1)] || 0; meu = r2(meu - p); }
+        var cat = k.categoria_id || ''; g[cat] = r2((g[cat] || 0) + meu);
+      });
+    });
+    return g;
+  }
+
   function cmpVersao(a, b) {
     var x = String(a || '0').split('.'), y = String(b || '0').split('.');
     for (var i = 0; i < 3; i++) { var d = (+x[i] || 0) - (+y[i] || 0); if (d) return d < 0 ? -1 : 1; }
@@ -660,7 +798,7 @@
     BASES: BASES, incide: incide, funcional: funcional, anosCompletos: anosCompletos, quinqueniosNaData: quinqueniosNaData, refNoMes: refNoMes, refNum: refNum,
     tabelaSalarial: tabelaSalarial, carreira: carreira, truncar: truncar, dataNoMes: dataNoMes,
     rubricaNoMes: rubricaNoMes, fatorAumentos: fatorAumentos, parcelaNoMes: parcelaNoMes, holerite: holerite,
-    faturaDaData: faturaDaData, datasFatura: datasFatura, parcelas: parcelas, itensCartao: itensCartao, fatura: fatura, limiteCartao: limiteCartao,
+    chaveBanco: chaveBanco, bancoDivideLimite: bancoDivideLimite, grupoLimite: grupoLimite, faturaDaData: faturaDaData, datasFatura: datasFatura, parcelas: parcelas, itensCartao: itensCartao, fatura: fatura, limiteCartao: limiteCartao,
     gastosPorMes: gastosPorMes, cartoesAtivos: cartoesAtivos, pagamentoFatura: pagamentoFatura,
     alvoAumento: alvoAumento, aplicaNaRubrica: aplicaNaRubrica, ferias: ferias,
     MOEDAS: MOEDAS, IOF_CARTAO_EXTERIOR: IOF_CARTAO_EXTERIOR, moedaOk: moedaOk, fmtMoeda: fmtMoeda, cotacoes: cotacoes, cotacao: cotacao, emReais: emReais,
@@ -668,6 +806,8 @@
     custoChequeEspecial: custoChequeEspecial, proximaCobranca: proximaCobranca, situacaoConta: situacaoConta, diasAte: diasAte, IOF_PADRAO: IOF_PADRAO,
     taxaImplicita: taxaImplicita, parcelaPrice: parcelaPrice, situacaoEmprestimo: situacaoEmprestimo, TIPOS_EMP: TIPOS_EMP,
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
+    CATEGORIAS_PADRAO: CATEGORIAS_PADRAO, chaveLoja: chaveLoja, categorias: categorias, sugerir: sugerir, chaveCompra: chaveCompra, compraDaImportacao: compraDaImportacao,
+    devedores: devedores, gastosPorCategoria: gastosPorCategoria,
     TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, cmpVersao: cmpVersao
   };
 });

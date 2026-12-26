@@ -45,6 +45,9 @@ try:
         pg.click('.nav [data-t="cartoes"]')
         ok('≈ 661,93' in pg.locator('#listaContas').inner_text(), 'US$ 120,35 ≈ R$ 661,93')
         ok('≈ 914,43' in pg.locator('#totalContas').inner_text(), 'total ≈ 12,50 + 661,93 + 240,00 = 914,43')
+        pm = pg.locator('#porMoeda').inner_text()
+        ok('R$ 12,50' in pm and 'US$ 120,35' in pm and '€ 40,00' in pm and '≈ 661,93' in pm, 'total separado por moeda')
+        pg.screenshot(path=f'{OUT}/03b-total-por-moeda.png', full_page=True)
         pg.screenshot(path=f'{OUT}/02-bancos-moedas.png', full_page=True)
 
         # cartão múltiplo ligado à conta Wise

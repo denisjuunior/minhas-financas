@@ -81,7 +81,7 @@ test('Engine.gs é a mesma cópia do docs/engine.js', () => {
 test('setup cria as abas, cabeçalhos, tabelas fiscais e configuração; rodar de novo não duplica', () => {
   const g = amb();
   g.setup();
-  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Cartoes', 'Compras', 'Config', 'Contas', 'Emprestimo_Pagtos', 'Emprestimos', 'Faturas', 'Receitas_Avulsas', 'Rubricas', 'Tabelas_Fiscais']);
+  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Cartoes', 'Categorias', 'Compras', 'Config', 'Contas', 'Emprestimo_Pagtos', 'Emprestimos', 'Faturas', 'Importacoes', 'Pessoas', 'Pessoas_Lancamentos', 'Receitas_Avulsas', 'Regras_Categoria', 'Rubricas', 'Tabelas_Fiscais']);
   assert.equal(g.__props.PLANILHA_ID, 'ss1');
   const r = g.post({ token: 'T-OK', acao: 'pull' });
   assert.equal(r.ok, true);
@@ -422,4 +422,28 @@ test('Leva 3.6: setup liga o gatilho de 6 em 6 horas (sem duplicar) e ele grava 
   assert.equal(c.USD.valor, 5.4321);
   assert.equal(c.GBP.valor, 7.2);
   assert.equal(c.EUR.fonte, 'AwesomeAPI');
+});
+
+test('Leva 4: setup semeia as categorias padrão uma vez; compra importada (crédito negativo, mês da fatura, pessoa) é aceita', () => {
+  const g = amb(); g.setup(); g.setup();
+  const cats = g.post({ token: 'T-OK', acao: 'pull' }).dados.categorias;
+  assert.equal(cats.length, 21);
+  assert.ok(cats.find(c => c.id === 'cat-maquininha' && c.nome === 'Empréstimo de maquininha'));
+  const r = g.post({ token: 'T-OK', acao: 'push', ops: [
+    { tabela: 'pessoas', registro: { id: 'p1', nome: 'Mãe', atualizado_em: ts() } },
+    { tabela: 'compras', registro: { id: 'k1', data: '2026-04-22', descricao: 'MP *ELITE', valor: 2024, parcelas: 4, cartao_id: 'c', fatura_mes: '2026-12', parcela_ini: 7, parcela_total: 10, tipo: 'compra', categoria_id: 'cat-maquininha', pessoa_id: 'p1', pessoa_valor: 2024, chave: 'x', atualizado_em: ts() } },
+    { tabela: 'compras', registro: { id: 'k2', data: '2026-11-04', descricao: 'REVERSAO', valor: -550.27, parcelas: 1, cartao_id: 'c', tipo: 'credito', atualizado_em: ts() } },
+    { tabela: 'pessoa_lanc', registro: { id: 'l1', pessoa_id: 'p1', data: '2026-12-20', tipo: 'recebi', valor: 300, atualizado_em: ts() } }] });
+  assert.equal(r.ok, true, r.mensagem);
+  const d = g.post({ token: 'T-OK', acao: 'pull' }).dados;
+  assert.equal(d.compras.find(k => k.id === 'k2').valor, -550.27);
+  assert.equal(d.compras.find(k => k.id === 'k1').parcela_ini, 7);
+  assert.equal(String(d.compras.find(k => k.id === 'k1').fatura_mes), '2026-12');
+  const ruim = g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'compras', registro: { id: 'k3', data: '2026-11-04', descricao: 'x', valor: -5, parcelas: 1, cartao_id: 'c', tipo: 'compra', atualizado_em: ts() } }] });
+  assert.equal(ruim.ok, false);
+});
+
+test('Leva 4: appsscript.json pede a permissão de gatilhos (cotações automáticas) e as demais', () => {
+  const m = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '../gas/appsscript.json'), 'utf8'));
+  ['spreadsheets', 'drive', 'script.external_request', 'script.scriptapp'].forEach(s => assert.ok(m.oauthScopes.includes('https://www.googleapis.com/auth/' + s), s));
 });
