@@ -248,3 +248,13 @@ test('compra dividida em categorias: presentes + vestuário; nos gastos cada par
   assert.equal(g['cat-presentes'], E.r2(202.91 * 240 / 405.82)); assert.equal(E.r2(g['cat-presentes'] + g['cat-vestuario']), 202.91);
   assert.equal(E.rateioValido([{ categoria_id: 'a', valor: 10 }], 10), null);
 });
+
+test('saldo não pago da fatura anterior: sem categoria e fora dos gastos; juros do rotativo em tarifas', () => {
+  assert.equal(E.sugerir({}, 'SALDO NÃO PAGO DA FATURA ANTERIOR', 'saldo').categoria_id, '');
+  assert.equal(E.sugerir({}, 'JUROS DO ROTATIVO', 'encargo').categoria_id, 'cat-tarifas');
+  const db = { cartoes: [cartao], compras: [
+    { id: 's', cartao_id: 'c1', data: '2026-12-10', descricao: 'SALDO', valor: 1100, parcelas: 1, fatura_mes: '2026-12', tipo: 'saldo', categoria_id: 'cat-tarifas' },
+    { id: 'j', cartao_id: 'c1', data: '2026-12-10', descricao: 'JUROS', valor: 183.58, parcelas: 1, fatura_mes: '2026-12', tipo: 'encargo', categoria_id: 'cat-tarifas' }] };
+  assert.deepEqual(E.gastosPorCategoria(db, '2026-12'), { 'cat-tarifas': 183.58 });
+  assert.equal(E.fatura(db, 'c1', '2026-12').total, 1283.58);   // na fatura continua (é o que você paga)
+});

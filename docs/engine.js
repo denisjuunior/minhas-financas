@@ -718,7 +718,8 @@
   }
   /** Sugestão de categoria (e de pessoa): primeiro o que você já corrigiu, depois as dicas. */
   function sugerir(db, desc, tipo) {
-    if (tipo === 'encargo' || tipo === 'anuidade' || tipo === 'saldo') return { categoria_id: 'cat-tarifas', pessoa_id: '', fonte: 'tipo' };
+    if (tipo === 'saldo') return { categoria_id: '', pessoa_id: '', fonte: 'tipo' };   // dívida da fatura anterior: não é gasto novo (já foi classificado lá)
+    if (tipo === 'encargo' || tipo === 'anuidade') return { categoria_id: 'cat-tarifas', pessoa_id: '', fonte: 'tipo' };
     var k = chaveLoja(desc), r = (db.regras || []).filter(vivo).find(function (x) { return x.loja === k; });
     if (r) return { categoria_id: r.categoria_id || '', pessoa_id: r.pessoa_id || '', fonte: 'aprendido' };
     var u = String(desc || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -832,7 +833,7 @@
     var g = {};
     (db.cartoes || []).forEach(function (c) {
       itensCartao(db, c.id).forEach(function (i) {
-        if (i.fatura !== mes || !i.compra) return;
+        if (i.fatura !== mes || !i.compra || i.compra.tipo === 'saldo') return;   // saldo não pago da fatura anterior não conta de novo
         var k = i.compra, meu = i.valor;
         if (k.pessoa_id && num(k.pessoa_valor)) { var p = parcelas(num(k.pessoa_valor), k.parcelas)[i.n - (num(k.parcela_ini) || 1)] || 0; meu = r2(meu - p); }
         var rt = rateioDe(k);
