@@ -344,6 +344,10 @@
     var c = cfg();
     var html = '<main class="tela">' + cabecalho('Mais');
     html += '<div class="lista">' + linha('Vida profissional', 'cadastro, rubricas, reajustes, holerite e carreira', '›', 'data-a="irVida" data-v="cadastro"') + linha('Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
+    var ms = moedasEmUso(), cots = E.cotacoes(S.db);
+    html += '<div class="cinza" style="display:flex;flex-direction:column;gap:10px" id="cotacoes"><span class="lbl">Cotações (R$ por moeda)</span>' +
+      (ms.length ? '<div class="refs">' + ms.map(function (m) { var c = cots[m]; return '<label>' + m + (c && c.em ? ' · ' + E.dataBR(c.em).slice(0, 5) + (c.fonte === 'manual' ? ' (manual)' : '') : '') + '<input data-cot="' + m + '" value="' + esc(c ? fmtNum(c.valor) : '') + '" inputmode="decimal" placeholder="0,0000"></label>'; }).join('') + '</div>' : '<span style="font-size:13px;color:var(--suave)">Aparecem aqui quando houver saldo ou compra em moeda estrangeira.</span>') +
+      '<div class="acoes">' + (ms.length && S.meta.modo !== 'local' ? '<button class="btn sec peq" data-a="atualizarCotacoes">Atualizar pela internet</button>' : '') + '</div></div>';
     html += '<div class="cinza" style="display:flex;flex-direction:column;gap:10px"><span class="lbl">Backup</span><div class="acoes"><button class="btn sec peq" data-a="exportar">Baixar backup</button>' +
       '<label class="enviar" style="border-style:solid">Importar arquivo<input type="file" id="importar" accept="application/json,.json" data-importar="1"></label></div></div>';
     // sincronização
@@ -395,6 +399,26 @@
     if (vm) { var lim = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) + 1, 1)).toISOString().slice(0, 7); if (vm < ym) t += ' <span class="badge verm">venceu ' + validadeTxt(vm) + '</span>'; else if (vm <= lim) t += ' <span class="badge verm">vence ' + validadeTxt(vm) + '</span>'; }
     return t;
   }
+  /* Leva 3.5: várias moedas */
+  function moedasEmUso() {
+    var m = {};
+    vivos('contas').forEach(function (c) { E.saldosConta(c).forEach(function (x) { if (x.moeda !== 'BRL') m[x.moeda] = 1; }); });
+    vivos('compras').forEach(function (k) { if (k.moeda && k.moeda !== 'BRL') m[k.moeda] = 1; });
+    Object.keys(E.cotacoes(S.db)).forEach(function (k) { m[k] = 1; });
+    return Object.keys(m).sort();
+  }
+  function selMoeda(attrs, atual, semBRL) {
+    return '<select ' + attrs + '>' + Object.keys(E.MOEDAS).filter(function (k) { return !semBRL || k !== 'BRL'; }).map(function (k) { return '<option value="' + k + '"' + (k === atual ? ' selected' : '') + '>' + k + ' · ' + esc(E.MOEDAS[k].nome) + '</option>'; }).join('') + '</select>';
+  }
+  function atualizarCotacoes(silencioso) {
+    var ms = moedasEmUso();
+    if (!ms.length) { if (!silencioso) toast('Nenhuma moeda estrangeira em uso'); return Promise.resolve(); }
+    return S.cotacoes(ms).then(function (novas) {
+      var atual = E.cotacoes(S.db); Object.keys(novas).forEach(function (k) { atual[k] = novas[k]; });
+      S.salvar('config', { id: 'cotacoes', valor: JSON.stringify(atual) });
+      if (!silencioso) toast('Cotações atualizadas');
+    }).catch(function (e) { if (!silencioso) toast(e.message || 'Não atualizou as cotações'); });
+  }
   function corCartao(c) { return '<span class="cor-cartao" style="background:' + esc(c.cor || '#141414') + '"></span>'; }
   function avisoMilhas() {
     var m = S.meta.milhas;
@@ -404,6 +428,7 @@
   }
   function telaCartoes() {
     var hj = hoje(), cs = E.cartoesAtivos(S.db, E.mesDe(hj));
+    if (S.meta.modo !== 'local' && S.configurado() && moedasEmUso().length && Date.now() - (S.meta.cotacoesEm || 0) > 6 * 3600 * 1000) { S.meta.cotacoesEm = Date.now(); setTimeout(function () { atualizarCotacoes(true); }, 300); }
     var html = '<main class="tela">' + cabecalho('Bancos');
     html += secaoContas(hj);
     html += '<div class="secao c-azul"><span class="lbl">Cartões</span></div>';
@@ -429,12 +454,17 @@
   }
   function secaoContas(hj) {
     var cs = vivos('contas').sort(function (a, b) { return String(a.apelido || a.banco).localeCompare(String(b.apelido || b.banco), 'pt-BR'); });
-    var html = '<div class="secao"><span class="lbl">Contas correntes</span><button class="btn sec peq" data-a="novaConta">+ Conta</button></div>';
-    if (!cs.length) return html + '<div class="vazio" style="padding:10px">Cadastre suas contas com limite especial, juros e dia da cobrança.</div>';
+    var html = '<div class="secao"><span class="lbl">Contas</span><button class="btn sec peq" data-a="novaConta">+ Conta</button></div>';
+    if (!cs.length) return html + '<div class="vazio" style="padding:10px">Cadastre suas contas correntes e digitais (inclusive multimoeda, como a Wise).</div>';
+    var tot = E.totalContas(S.db), multi = Object.keys(tot.porMoeda).some(function (m) { return m !== 'BRL'; });
+    if (multi) html += '<div class="cinza" id="totalContas" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span><span class="lbl">Total nas contas</span><br><b class="num" style="font-size:18px;font-weight:500">≈ ' + brl(tot.reais) + '</b></span>' +
+      (tot.semCotacao.length ? '<button class="btn sec peq" data-a="ir" data-t="mais">Sem cotação: ' + tot.semCotacao.join(', ') + '</button>' : '<button class="btn sec peq" data-a="atualizarCotacoes">Atualizar cotações</button>') + '</div>';
     return html + '<div style="display:flex;flex-direction:column;gap:10px" id="listaContas">' + cs.map(function (c) {
-      var s = E.situacaoConta(S.db, c, hj);
+      var s = E.situacaoConta(S.db, c, hj), mp = s.moedas[0].moeda, outras = s.moedas.slice(1);
       return '<button class="cc" data-a="editConta" data-id="' + esc(c.id) + '"><span class="cab">' + corCartao(c) + '<span class="meio"><b>' + esc(c.apelido || c.banco) + '</b><small>' +
-        esc([c.apelido ? c.banco : '', c.agencia ? 'ag. ' + c.agencia : '', c.numero ? 'c/c ' + c.numero : ''].filter(Boolean).join(' · ')) + '</small></span><span class="num" style="font-weight:500;' + (s.saldo < 0 ? 'color:var(--neg)' : '') + '">' + brl(s.saldo) + '</span></span>' +
+        esc([c.apelido ? c.banco : '', c.tipo === 'virtual' ? 'conta digital' + (outras.length ? ' multimoeda' : '') : '', c.agencia ? 'ag. ' + c.agencia : '', c.numero ? 'c/c ' + c.numero : ''].filter(Boolean).join(' · ')) + '</small></span><span class="num" style="font-weight:500;' + (s.saldo < 0 ? 'color:var(--neg)' : '') + '">' + E.fmtMoeda(s.saldo, mp) + '</span></span>' +
+        (outras.length || mp !== 'BRL' ? '<span class="moedas">' + s.moedas.filter(function (x) { return x.moeda !== 'BRL'; }).map(function (x) { var r = E.emReais(S.db, x.valor, x.moeda); return '<span class="etq azul">' + esc(E.fmtMoeda(x.valor, x.moeda)) + (r != null ? ' ≈ ' + brl(r) : ' · sem cotação') + '</span>'; }).join('') + '</span>' : '') +
+        (s.cartoes.length ? '<span class="lim"><span>Cartão ligado: ' + s.cartoes.map(function (k) { return esc(k.nome) + (k.final ? ' ' + esc(k.final) : ''); }).join(', ') + '</span></span>' : '') +
         (s.limite ? '<span class="barra"><i class="' + (s.usado > s.limite ? 'estouro' : '') + '" style="width:' + s.pctUso + '%"></i></span><span class="lim"><span>Limite especial ' + brl(s.limite) + ' · disponível <b class="num" style="color:var(--tinta);font-weight:500">' + brl(s.disponivel) + '</b></span><span>' + (E.num(c.juros_am) ? E.pct(c.juros_am) + '% a.m.' : '') + '</span></span>' : '') +
         (s.custo ? '<span class="aviso vermelho" style="padding:8px 10px"><span>No vermelho: <b>' + brl(s.custo.total) + '</b> de juros + IOF até ' + E.dataBR(s.proximaCobranca) + (s.custo.diasSemJuros ? ' (' + s.custo.diasSemJuros + ' dias sem juros)' : '') + '</span></span>' : '') +
         (s.emprestimos.length ? '<span class="lim"><span>' + s.emprestimos.length + ' empréstimo(s) neste banco</span></span>' : '') + '</button>';
@@ -443,15 +473,26 @@
   function folhaConta() {
     var f = st.f, h = cabFolha(f.id ? 'Editar conta' : 'Nova conta');
     h += '<div class="lado">' + campo('Banco', inTxt('banco', 'Ex.: Bradesco')) + campo('Apelido', inTxt('apelido', 'Ex.: Conta salário')) + '</div>';
+    h += campo('Tipo', seg('tipo', f.tipo === 'virtual' ? 'virtual' : 'corrente', [['corrente', 'Conta corrente'], ['virtual', 'Digital / multimoeda']]));
+    var virt = f.tipo === 'virtual', moeda = f.moeda || 'BRL';
     h += '<div class="lado">' + campo('Agência', inTxt('agencia', '', 'inputmode="numeric"')) + campo('Conta', inTxt('numero', '')) + '</div>';
-    h += campo('Saldo atual', seg('negativo', f.negativo ? 'sim' : 'nao', [['nao', 'Positivo'], ['sim', 'Negativo (no vermelho)']]));
-    h += '<div class="lado">' + campo('Valor do saldo', '<input class="din' + (f.negativo ? ' negativo' : '') + '" id="f_saldo_txt" data-f="saldo_txt" data-din="1" data-sinal="1" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + esc((f.negativo && f.saldo_txt ? '-' : '') + (f.saldo_txt || '')) + '">', 'Pode digitar o sinal de menos') + campo('Saldo em', inData('saldo_em')) + '</div>';
-    h += '<div class="lado">' + campo('Limite especial', inDin('limite_txt')) + campo('Juros % a.m.', inTxt('juros_txt', 'Ex.: 7,9', 'inputmode="decimal"')) + '</div>';
-    h += '<div class="lado">' + campo('Dia da cobrança', inTxt('dia_cobranca', 'Ex.: 5', 'inputmode="numeric"')) + campo('Dias sem juros', inTxt('dias_sem_juros', '0', 'inputmode="numeric"')) + '</div>';
-    h += '<div class="lado">' + campo('IOF % ao dia', inTxt('iof_dia_txt', '0,0082', 'inputmode="decimal"')) + campo('IOF adicional %', inTxt('iof_ad_txt', '0,38', 'inputmode="decimal"')) + '</div>';
-    if (f.negativo) h += campo('No vermelho desde (opcional)', inData('negativo_desde'));
+    if (virt) h += campo('Moeda principal', selMoeda('id="f_moeda" data-f="moeda"', moeda));
+    h += campo('Saldo atual' + (moeda !== 'BRL' ? ' (' + moeda + ')' : ''), seg('negativo', f.negativo ? 'sim' : 'nao', [['nao', 'Positivo'], ['sim', 'Negativo (no vermelho)']]));
+    h += '<div class="lado">' + campo('Valor do saldo', '<input class="din' + (f.negativo ? ' negativo' : '') + '" id="f_saldo_txt" data-f="saldo_txt" data-din="1" data-sinal="1" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + esc((f.negativo && f.saldo_txt ? '-' : '') + (f.saldo_txt || '')) + '">') + campo('Saldo em', inData('saldo_em')) + '</div>';
+    if (virt) {
+      h += '<span class="lbl">Saldos em outras moedas</span><div class="faixas" id="saldosMoedas">' + (f.saldos || []).map(function (x, i) {
+        return '<div class="f dois" style="grid-template-columns:1.3fr 1fr 32px">' + selMoeda('data-sm="' + i + ':moeda" style="height:38px;border-radius:10px;border:1px solid var(--linha2);padding:0 6px;font-size:13px;min-width:0"', x.moeda, true) +
+          '<input data-sm="' + i + ':valor" value="' + esc(x.valor_txt || '') + '" inputmode="decimal" placeholder="0,00"><button type="button" class="x" data-a="tirarSaldoMoeda" data-i="' + i + '" aria-label="Tirar moeda">×</button></div>';
+      }).join('') + '</div><button type="button" class="btn sec peq" data-a="addSaldoMoeda" style="align-self:flex-start">+ Moeda</button>';
+    }
+    if (!virt && moeda === 'BRL') {
+      h += '<div class="lado">' + campo('Limite especial', inDin('limite_txt')) + campo('Juros % a.m.', inTxt('juros_txt', 'Ex.: 7,9', 'inputmode="decimal"')) + '</div>';
+      h += '<div class="lado">' + campo('Dia da cobrança', inTxt('dia_cobranca', 'Ex.: 5', 'inputmode="numeric"')) + campo('Dias sem juros', inTxt('dias_sem_juros', '0', 'inputmode="numeric"')) + '</div>';
+      h += '<div class="lado">' + campo('IOF % ao dia', inTxt('iof_dia_txt', '0,0082', 'inputmode="decimal"')) + campo('IOF adicional %', inTxt('iof_ad_txt', '0,38', 'inputmode="decimal"')) + '</div>';
+      if (f.negativo) h += campo('No vermelho desde (opcional)', inData('negativo_desde'));
+    }
     h += campo('Cor', '<div class="cores">' + CORES.map(function (c) { return '<button type="button" class="cor ' + ((f.cor || CORES[3]) === c ? 'on' : '') + '" style="background:' + c + '" data-a="set" data-f="cor" data-v="' + c + '" aria-label="Cor ' + c + '"></button>'; }).join('') + '</div>');
-    h += '<span class="lbl">Simular uso do limite</span><div class="lado">' + campo('Valor', inDin('sim_valor')) + campo('Por quantos dias', inTxt('sim_dias', '30', 'inputmode="numeric"')) + '</div>';
+    if (!virt && moeda === 'BRL') h += '<span class="lbl">Simular uso do limite</span><div class="lado">' + campo('Valor', inDin('sim_valor')) + campo('Por quantos dias', inTxt('sim_dias', '30', 'inputmode="numeric"')) + '</div>';
     h += '<div class="calc" id="prev">' + prevConta() + '</div>';
     h += '<button class="btn lin" data-a="salvarConta" id="btnSalvar">Salvar</button>' + botaoExcluir('contas');
     return h;
@@ -460,11 +501,18 @@
     var f = st.f, sal = Math.abs(E.lerBRL(f.saldo_txt)), n = function (k) { var v = numBR(f[k]); return v === '' ? '' : v; };
     return { id: f.id, banco: String(f.banco || '').trim(), apelido: String(f.apelido || '').trim(), agencia: String(f.agencia || '').trim(), numero: String(f.numero || '').trim(),
       cor: f.cor || CORES[3], saldo: f.negativo ? -sal : sal, saldo_em: f.saldo_em || '', negativo_desde: f.negativo ? (f.negativo_desde || '') : '',
+      tipo: f.tipo === 'virtual' ? 'virtual' : 'corrente', moeda: f.tipo === 'virtual' && E.moedaOk(f.moeda) ? f.moeda : 'BRL',
+      saldos_moedas: f.tipo === 'virtual' ? JSON.stringify((f.saldos || []).filter(function (x) { return E.moedaOk(x.moeda) && String(x.valor_txt || '').trim() !== ''; }).map(function (x) { return { moeda: x.moeda, valor: E.num(numBR(x.valor_txt)) }; })) : '[]',
       limite_especial: E.lerBRL(f.limite_txt), juros_am: n('juros_txt'), dia_cobranca: n('dia_cobranca'), dias_sem_juros: n('dias_sem_juros'),
       iof_dia: n('iof_dia_txt') === '' ? E.IOF_PADRAO.iof_dia : n('iof_dia_txt'), iof_adicional: n('iof_ad_txt') === '' ? E.IOF_PADRAO.iof_adicional : n('iof_ad_txt'), obs: f.obs || '' };
   }
   function prevConta() {
     var c = regConta(), v = E.lerBRL(st.f.sim_valor), d = E.num(numBR(st.f.sim_dias) || 30), t = '';
+    if (c.tipo === 'virtual') {
+      var ss = E.saldosConta(c), tr = 0, falta = [];
+      ss.forEach(function (x) { var r = E.emReais(S.db, x.valor, x.moeda); if (r == null) falta.push(x.moeda); else tr += r; });
+      return 'Saldos: ' + ss.map(function (x) { return '<b class="num">' + esc(E.fmtMoeda(x.valor, x.moeda)) + '</b>'; }).join(' · ') + '<br>Total ≈ <b class="num">' + brl(tr) + '</b>' + (falta.length ? ' (sem cotação: ' + falta.join(', ') + ')' : '');
+    }
     if (v > 0) { var k = E.custoChequeEspecial(c, v, d); t = 'Usar <b class="num">' + brl(v) + '</b> por ' + d + ' dias: juros <b class="num">' + brl(k.juros) + '</b>' + (k.diasSemJuros ? ' (' + k.diasSemJuros + ' dias sem juros)' : '') + ' + IOF <b class="num">' + brl(k.iof) + '</b> = <b class="num">' + brl(k.total) + '</b> (' + E.pct(k.pct) + '%)'; }
     else t = 'Informe um valor para simular quanto custa usar o limite.';
     var s = E.situacaoConta(S.db, c, hoje());
@@ -484,7 +532,7 @@
     html += '<div class="acoes"><button class="btn sec peq" data-a="novaCompra" data-c="' + esc(c.id) + '">+ Compra</button>' +
       (f.total > 0 && f.status !== 'aberta' ? '<button class="btn sec peq" data-a="pagarFatura" id="btnPagar">' + (f.status === 'paga' ? 'Desmarcar paga' : 'Marcar como paga') + '</button>' : '') + '</div>';
     html += '<div class="lista" id="itensFatura">' + (f.itens.length ? f.itens.map(function (i) {
-      var sub = E.dataBR(i.data) + (i.total > 1 ? ' · ' + i.n + '/' + i.total : '') + (i.tipo === 'emprestimo' ? ' · empréstimo' : '');
+      var sub = E.dataBR(i.data) + (i.compra && i.compra.moeda ? ' · ' + E.fmtMoeda(i.compra.valor_moeda, i.compra.moeda) : '') + (i.total > 1 ? ' · ' + i.n + '/' + i.total : '') + (i.tipo === 'emprestimo' ? ' · empréstimo' : '');
       return linha(esc(i.descricao || 'Compra'), sub, brl(i.valor), 'data-a="' + (i.tipo === 'compra' ? 'editCompra' : 'editEmprestimo') + '" data-id="' + esc(i.id) + '"');
     }).join('') : '<div class="vazio">Nada nesta fatura.</div>') + '</div>';
     return html + '</main>';
@@ -501,8 +549,15 @@
 
   // compra no cartão
   function folhaCompra() {
-    var f = st.f, cs = cartoesCredito(), h = cabFolha(f.id ? 'Editar compra' : 'Compra no cartão');
-    h += '<input class="din grande" id="f_valor_txt" data-f="valor_txt" data-din="1" inputmode="numeric" autocomplete="off" placeholder="0,00" value="' + esc(f.valor_txt || '') + '" style="height:58px;font-size:30px;font-weight:500;border:none;border-bottom:1px solid var(--tinta);outline:none;padding:0;width:100%">';
+    var f = st.f, cs = cartoesCredito(), h = cabFolha(f.id ? 'Editar compra' : 'Compra no cartão'), moeda = f.moeda || 'BRL';
+    var ops = ['BRL'].concat(moedasEmUso()); if (ops.indexOf(moeda) < 0) ops.push(moeda);
+    h += '<div class="chips" id="moedaCompra">' + ops.map(function (m) { return '<button type="button" class="chip ' + (moeda === m ? 'on' : '') + '" data-a="moedaCompra" data-v="' + m + '">' + esc(E.MOEDAS[m] ? E.MOEDAS[m].simbolo + ' ' + m : m) + '</button>'; }).join('') +
+      selMoeda('id="outraMoeda" data-outramoeda="1" style="height:34px;border-radius:17px;border:1px solid var(--linha2);padding:0 8px;font-size:13px;width:auto"', '', true).replace('<select ', '<select aria-label="Outra moeda" ').replace('>', '><option value="" selected>Outra…</option>') + '</div>';
+    if (moeda === 'BRL') h += '<input class="din grande" id="f_valor_txt" data-f="valor_txt" data-din="1" inputmode="numeric" autocomplete="off" placeholder="0,00" value="' + esc(f.valor_txt || '') + '" style="height:58px;font-size:30px;font-weight:500;border:none;border-bottom:1px solid var(--tinta);outline:none;padding:0;width:100%">';
+    else {
+      h += '<input class="din grande" id="f_valor_moeda_txt" data-f="valor_moeda_txt" data-din="1" inputmode="numeric" autocomplete="off" placeholder="' + esc(E.MOEDAS[moeda] ? E.MOEDAS[moeda].simbolo : moeda) + ' 0,00" value="' + esc(f.valor_moeda_txt || '') + '" style="height:58px;font-size:30px;font-weight:500;border:none;border-bottom:1px solid var(--tinta);outline:none;padding:0;width:100%">';
+      h += '<div class="lado">' + campo('Cotação (R$ por ' + moeda + ')', inTxt('cotacao_txt', '0,0000', 'inputmode="decimal"')) + campo('IOF %', inTxt('iof_txt', '3,5', 'inputmode="decimal"')) + '</div>';
+    }
     h += campo('Descrição', inTxt('descricao', 'Ex.: Mercado, Farmácia'));
     h += '<div class="chips" id="chipsCartao">' + cs.map(function (c) { return '<button type="button" class="chip ' + (f.cartao_id === c.id ? 'on' : '') + '" data-a="set" data-f="cartao_id" data-v="' + esc(c.id) + '">' + esc(c.nome) + (c.final ? ' ' + esc(c.final) : '') + '</button>'; }).join('') + '</div>';
     h += '<div class="lado">' + campo('Data da compra', inData('data')) + campo('Parcelas', '<span class="passo"><button type="button" data-a="parc" data-d="-1" aria-label="Menos">−</button><b id="nParcelas">' + (f.parcelas || 1) + '</b><button type="button" data-a="parc" data-d="1" aria-label="Mais">+</button></span>') + '</div>';
@@ -510,13 +565,19 @@
     h += '<button class="btn lin" data-a="salvarCompra" id="btnSalvar">Salvar</button>' + botaoExcluir('compras');
     return h;
   }
-  function regCompra() { var f = st.f; return { id: f.id, data: f.data || '', descricao: String(f.descricao || '').trim(), valor: E.lerBRL(f.valor_txt), parcelas: Math.max(1, Math.round(E.num(f.parcelas) || 1)), cartao_id: f.cartao_id || '', origem: f.origem || 'manual', obs: f.obs || '' }; }
+  function regCompra() {
+    var f = st.f, moeda = f.moeda || 'BRL', r = { id: f.id, data: f.data || '', descricao: String(f.descricao || '').trim(), parcelas: Math.max(1, Math.round(E.num(f.parcelas) || 1)), cartao_id: f.cartao_id || '', origem: f.origem || 'manual', obs: f.obs || '' };
+    if (moeda === 'BRL') { r.valor = E.lerBRL(f.valor_txt); r.moeda = ''; r.valor_moeda = ''; r.cotacao = ''; r.iof_pct = ''; }
+    else { r.moeda = moeda; r.valor_moeda = E.lerBRL(f.valor_moeda_txt); r.cotacao = E.num(numBR(f.cotacao_txt)); r.iof_pct = f.iof_txt === '' || f.iof_txt == null ? E.IOF_CARTAO_EXTERIOR : E.num(numBR(f.iof_txt)); r.valor = E.valorCompraEmReais(r.valor_moeda, r.cotacao, r.iof_pct); }
+    return r;
+  }
   function prevCompra() {
     var k = regCompra(), c = porId('cartoes', k.cartao_id);
-    if (!c) return 'Escolha o cartão.';
-    if (!k.data) return 'Informe a data.';
+    var conv = k.moeda ? (k.cotacao > 0 ? '<b class="num">' + esc(E.fmtMoeda(k.valor_moeda, k.moeda)) + '</b> × ' + String(k.cotacao).replace('.', ',') + ' + IOF ' + E.pct(k.iof_pct) + '% = <b class="num">' + brl(k.valor) + '</b><br>' : 'Informe a cotação do ' + k.moeda + '.<br>') : '';
+    if (!c) return conv + 'Escolha o cartão.';
+    if (!k.data) return conv + 'Informe a data.';
     var mes = E.faturaDaData(c, k.data), d = E.datasFatura(c, mes), ps = E.parcelas(k.valor, k.parcelas);
-    var t = 'Cai na fatura de <b>' + E.mesBR(mes) + '</b> (vence ' + E.dataBR(d.vencimento) + ')';
+    var t = conv + 'Cai na fatura de <b>' + E.mesBR(mes) + '</b> (vence ' + E.dataBR(d.vencimento) + ')';
     if (k.parcelas > 1) t += ' · <b class="num">' + k.parcelas + '× de ' + brl(ps[ps.length - 1]) + '</b> até ' + E.mesBR(E.mesAdd(mes, k.parcelas - 1));
     if (k.valor > 0 && E.num(c.limite_total)) { var l = E.limiteCartao(S.db, c.id, hoje()), livre = l.disponivel + (k.id ? E.num((porId('compras', k.id) || {}).valor) : 0) - k.valor; t += '<br>Disponível depois: <b class="num">' + brl(livre) + '</b>'; }
     return t;
@@ -532,6 +593,9 @@
       h += campo('Limite total', inDin('limite_txt'));
       h += '<div class="lado">' + campo('Dia do fechamento', inTxt('dia_fechamento', 'Ex.: 3', 'inputmode="numeric"')) + campo('Dia do vencimento', inTxt('dia_vencimento', 'Ex.: 10', 'inputmode="numeric"')) + '</div>';
     }
+    var contasL = vivos('contas');
+    if (contasL.length) h += campo('Conta ligada (opcional)', '<div class="chips" id="contaCartao"><button type="button" class="chip ' + (!f.conta_id ? 'on' : '') + '" data-a="set" data-f="conta_id" data-v="">Nenhuma</button>' +
+      contasL.map(function (k) { return '<button type="button" class="chip ' + (f.conta_id === k.id ? 'on' : '') + '" data-a="set" data-f="conta_id" data-v="' + esc(k.id) + '">' + esc(k.apelido || k.banco) + '</button>'; }).join('') + '</div>');
     h += campo('Cor', '<div class="cores">' + CORES.map(function (c) { return '<button type="button" class="cor ' + ((f.cor || CORES[0]) === c ? 'on' : '') + '" style="background:' + c + '" data-a="set" data-f="cor" data-v="' + c + '" aria-label="Cor ' + c + '"></button>'; }).join('') + '</div>');
     h += campo('Validade', inTxt('_validade', 'MM/AA', 'inputmode="numeric" maxlength="5" autocomplete="cc-exp"'));
     h += sw('bloqueado', !!f.bloqueado, 'Cartão bloqueado (novo, aguardando desbloqueio)');
@@ -801,10 +865,14 @@
     dep: function (d) { var n = Math.max(0, E.num(cfg().dependentes) + Number(d.d)); S.salvar('config', { id: 'dependentes', valor: String(n) }); },
 
     // contas
-    novaConta: function () { abrirFolha('conta', { cor: CORES[3], saldo_em: hoje(), iof_dia_txt: '0,0082', iof_ad_txt: '0,38', dias_sem_juros: '0', sim_dias: '30' }); },
+    addSaldoMoeda: function () { var l = st.f.saldos = st.f.saldos || [], usadas = l.map(function (x) { return x.moeda; }); var m = ['USD', 'EUR', 'GBP', 'CNY'].filter(function (k) { return usadas.indexOf(k) < 0; })[0] || 'USD'; l.push({ moeda: m, valor_txt: '' }); render(); },
+    tirarSaldoMoeda: function (d) { st.f.saldos.splice(Number(d.i), 1); render(); },
+    atualizarCotacoes: function () { atualizarCotacoes(false); },
+    novaConta: function () { abrirFolha('conta', { tipo: 'corrente', moeda: 'BRL', saldos: [], cor: CORES[3], saldo_em: hoje(), iof_dia_txt: '0,0082', iof_ad_txt: '0,38', dias_sem_juros: '0', sim_dias: '30' }); },
     editConta: function (d) {
       var c = porId('contas', d.id); if (!c) return;
-      abrirFolha('conta', Object.assign({}, c, { negativo: E.num(c.saldo) < 0, saldo_txt: brl(Math.abs(E.num(c.saldo))), limite_txt: E.num(c.limite_especial) ? brl(c.limite_especial) : '',
+      abrirFolha('conta', Object.assign({}, c, { tipo: c.tipo === 'virtual' ? 'virtual' : 'corrente', moeda: E.moedaOk(c.moeda) ? c.moeda : 'BRL',
+        saldos: E.saldosConta(c).slice(1).map(function (x) { return { moeda: x.moeda, valor_txt: fmtNum(x.valor) }; }), negativo: E.num(c.saldo) < 0, saldo_txt: brl(Math.abs(E.num(c.saldo))), limite_txt: E.num(c.limite_especial) ? brl(c.limite_especial) : '',
         juros_txt: fmtNum(c.juros_am), iof_dia_txt: fmtNum(c.iof_dia), iof_ad_txt: fmtNum(c.iof_adicional), dia_cobranca: fmtNum(c.dia_cobranca), dias_sem_juros: fmtNum(c.dias_sem_juros), sim_dias: '30' }));
     },
     salvarConta: function () {
@@ -822,7 +890,7 @@
       var f = st.f, df = Math.round(E.num(f.dia_fechamento)), dv = Math.round(E.num(f.dia_vencimento));
       var atual = f.id ? porId('cartoes', f.id) : null;
       var r = Object.assign({}, atual || {}, { id: f.id || S.novoId('ca'), nome: String(f.nome || '').trim(), banco: String(f.banco || '').trim(), final: String(f.final || '').replace(/\D/g, '').slice(0, 4),
-        limite_total: E.lerBRL(f.limite_txt), dia_fechamento: df, dia_vencimento: dv, cor: f.cor || CORES[0], cancelado_em: f.cancelado_em || '', membro_id: (atual && atual.membro_id) || '' });
+        limite_total: E.lerBRL(f.limite_txt), dia_fechamento: df, dia_vencimento: dv, cor: f.cor || CORES[0], cancelado_em: f.cancelado_em || '', membro_id: (atual && atual.membro_id) || '', conta_id: f.conta_id || '' });
       delete r.limite_txt; delete r._validade;
       // Leva 3.3: bloqueio e validade (vão para o Minhas Milhas; status_em diz quem mudou por último)
       var vm = validadeMes(f._validade);
@@ -841,11 +909,13 @@
       var ultimo = st.ultimoCartao && porId('cartoes', st.ultimoCartao) ? st.ultimoCartao : cs[0].id;
       abrirFolha('compra', { data: hoje(), parcelas: 1, cartao_id: (d && d.c) || (st.tela === 'cartao' ? st.param : ultimo) });
     },
-    editCompra: function (d) { var k = porId('compras', d.id); if (k) abrirFolha('compra', Object.assign({}, k, { valor_txt: brl(k.valor), parcelas: E.num(k.parcelas) || 1 })); },
+    editCompra: function (d) { var k = porId('compras', d.id); if (k) abrirFolha('compra', Object.assign({}, k, { valor_txt: brl(k.valor), parcelas: E.num(k.parcelas) || 1, moeda: E.moedaOk(k.moeda) ? k.moeda : 'BRL',
+      valor_moeda_txt: E.num(k.valor_moeda) ? brl(k.valor_moeda) : '', cotacao_txt: fmtNum(k.cotacao), iof_txt: k.iof_pct === '' || k.iof_pct == null ? '' : fmtNum(k.iof_pct) })); },
+    moedaCompra: function (d) { st.f.moeda = d.v; if (d.v !== 'BRL') { var c = E.cotacao(S.db, d.v); if (c && !st.f.cotacao_txt) st.f.cotacao_txt = fmtNum(c); if (st.f.iof_txt == null || st.f.iof_txt === '') st.f.iof_txt = fmtNum(E.IOF_CARTAO_EXTERIOR); } render(); },
     parc: function (d) { st.f.parcelas = Math.min(48, Math.max(1, (E.num(st.f.parcelas) || 1) + Number(d.d))); var b = document.getElementById('nParcelas'); if (b) b.textContent = st.f.parcelas; atualizarPrevia(); },
     salvarCompra: function () {
       var k = regCompra();
-      if (salvarOuAvisar('compras', k, [[!(k.valor > 0), 'Informe o valor'], [!k.cartao_id, 'Escolha o cartão'], [!E.valida(k.data), 'Informe a data'], [!k.descricao, 'Informe a descrição']], 'Compra salva')) st.ultimoCartao = k.cartao_id;
+      if (salvarOuAvisar('compras', k, [[k.moeda && !(k.cotacao > 0), 'Informe a cotação'], [!(k.valor > 0), 'Informe o valor'], [!k.cartao_id, 'Escolha o cartão'], [!E.valida(k.data), 'Informe a data'], [!k.descricao, 'Informe a descrição']], 'Compra salva')) st.ultimoCartao = k.cartao_id;
     },
     pagarFatura: function () {
       var c = porId('cartoes', st.param), mes = st.fatMes, f = E.fatura(S.db, c.id, mes, hoje()), pg = E.pagamentoFatura(S.db, c.id, mes);
@@ -966,12 +1036,23 @@
     if (el.dataset.f === '_validade') { var dg = el.value.replace(/\D/g, '').slice(0, 4), v = dg.length > 2 ? dg.slice(0, 2) + '/' + dg.slice(2) : dg; if (el.value !== v) el.value = v; }   // MM/AA
     if (el.dataset.f) { st.f[el.dataset.f] = el.value; atualizarPrevia(); }
     if (el.dataset.ref) st.f.refs[el.dataset.ref] = el.value;
+    if (el.dataset.sm) { var sm = el.dataset.sm.split(':'); st.f.saldos[+sm[0]][sm[1] === 'moeda' ? 'moeda' : 'valor_txt'] = el.value; atualizarPrevia(); }
+    if (el.dataset.cot) {   // cotação à mão: junta as alterações e grava uma vez só
+      var v0 = numBR(el.value);
+      if (v0 > 0) {
+        st.cotPend = st.cotPend || {}; st.cotPend[el.dataset.cot] = { valor: v0, em: hoje(), fonte: 'manual' };
+        clearTimeout(st.cotTimer);
+        st.cotTimer = setTimeout(function () { var cs0 = E.cotacoes(S.db); Object.keys(st.cotPend).forEach(function (k) { cs0[k] = st.cotPend[k]; }); st.cotPend = {}; S.salvar('config', { id: 'cotacoes', valor: JSON.stringify(cs0) }); }, 500);
+      }
+    }
     if (el.dataset.ferrec) { st.fer.recebido = el.value; var df = document.getElementById('difFerias'); if (df) df.innerHTML = difFerias(E.ferias(S.db, st.mes, st.fer)); }
     if (el.dataset.fx) { var k = el.dataset.fx.split(':'); var v = numBR(el.value); st.f.faixas[+k[0]][k[1]] = v === '' ? (k[1] === 'ate' ? '' : 0) : v; }
   });
   function lerArquivo(arq) { return new Promise(function (ok, erro) { var r = new FileReader(); r.onload = function () { ok(r.result); }; r.onerror = erro; r.readAsDataURL(arq); }); }
   raiz.addEventListener('change', function (e) {
     var el = e.target;
+    if (el.dataset.outramoeda && el.value) { A.moedaCompra({ v: el.value }); return; }
+    if (el.id === 'f_moeda') { st.f.moeda = el.value; render(); return; }
     if (el.dataset.up && el.files && el.files[0]) {
       var arq = el.files[0];
       if (arq.size > 10 * 1024 * 1024) { toast('Arquivo maior que 10 MB'); return; }

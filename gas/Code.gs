@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.6.0';
+var VERSAO_API = '1.7.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -29,19 +29,22 @@ var TABELAS = {
   // Leva 2 — cartões com as MESMAS colunas do Minhas Milhas (para integrar) + limite e dias da fatura no fim
   cartoes:           ['id', 'nome', 'banco', 'final', 'membro_id', 'adicionais', 'programa_id', 'pts_por_dolar', 'cobranded', 'cobrand_programa_id', 'anuidade', 'cor', 'obs', 'atualizado_em', 'excluido', 'foto', 'vip_programa', 'vip_acessos', 'vip_renova', 'vip_extras', 'vip_salas', 'link', 'anuidade_tipo', 'anuidade_desc', 'anuidade_cond', 'anuidade_ate', 'anuidade_inicio', 'cancelado_em', 'anuidade_mensal', 'anuidade_faixas', 'gastos',
                       'limite_total', 'dia_fechamento', 'dia_vencimento',
-                      'bloqueado', 'recebido_em', 'validade_mes', 'status_em', 'funcao'],   // Leva 3.3 (+ funcao na 3.4): situação do cartão, igual nos dois apps
-  compras:           ['id', 'data', 'descricao', 'valor', 'parcelas', 'cartao_id', 'origem', 'obs', 'atualizado_em', 'excluido'],
+                      'bloqueado', 'recebido_em', 'validade_mes', 'status_em', 'funcao',
+                      'conta_id'],   // Leva 3.5: cartão ligado a uma conta (ex.: cartão Wise → conta Wise)   // Leva 3.3 (+ funcao na 3.4): situação do cartão, igual nos dois apps
+  compras:           ['id', 'data', 'descricao', 'valor', 'parcelas', 'cartao_id', 'origem', 'obs', 'atualizado_em', 'excluido',
+                      'moeda', 'valor_moeda', 'cotacao', 'iof_pct'],   // Leva 3.5: compra em moeda estrangeira (valor = em reais)
   faturas:           ['id', 'cartao_id', 'mes', 'paga', 'pago_valor', 'pago_em', 'obs', 'atualizado_em', 'excluido'],
   // Leva 3.2 — contas correntes com cheque especial
   contas:            ['id', 'banco', 'apelido', 'agencia', 'numero', 'cor', 'limite_especial', 'juros_am', 'dia_cobranca', 'dias_sem_juros', 'iof_dia', 'iof_adicional',
-                      'saldo', 'saldo_em', 'negativo_desde', 'obs', 'atualizado_em', 'excluido']
+                      'saldo', 'saldo_em', 'negativo_desde', 'obs', 'atualizado_em', 'excluido',
+                      'tipo', 'moeda', 'saldos_moedas']   // Leva 3.5: conta digital multimoeda
 };
 var NOMES_ABAS = { config: 'Config', tabelas_fiscais: 'Tabelas_Fiscais', rubricas: 'Rubricas', aumentos: 'Aumentos',
   receitas: 'Receitas_Avulsas', emprestimos: 'Emprestimos', emprestimo_pagtos: 'Emprestimo_Pagtos', cartoes: 'Cartoes', compras: 'Compras', faturas: 'Faturas', contas: 'Contas' };
 var CAMPOS_BOOL = { bloqueado: 1, excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1, cobranded: 1, paga: 1 };
 var CAMPOS_NUM = { valor: 1, pct: 1, parte_pct: 1, livro_caixa: 1, parcelas: 1, parcela_valor: 1, taxa_am: 1, cet_am: 1,
   pts_por_dolar: 1, anuidade: 1, anuidade_desc: 1, anuidade_mensal: 1, vip_acessos: 1, limite_total: 1, dia_fechamento: 1, dia_vencimento: 1, pago_valor: 1, quantidade: 1,
-  limite_especial: 1, juros_am: 1, dia_cobranca: 1, dias_sem_juros: 1, iof_dia: 1, iof_adicional: 1, saldo: 1 };
+  limite_especial: 1, valor_moeda: 1, cotacao: 1, iof_pct: 1, juros_am: 1, dia_cobranca: 1, dias_sem_juros: 1, iof_dia: 1, iof_adicional: 1, saldo: 1 };
 var CAMPOS_DATA = { recebido_em: 1, vigencia: 1, inicio: 1, fim: 1, data: 1, primeira: 1, quitado_em: 1, anuidade_ate: 1, anuidade_inicio: 1, cancelado_em: 1, pago_em: 1, saldo_em: 1, negativo_desde: 1 };
 var TIPOS_VALIDOS = {
   tabelas_fiscais: { tipo: { irpf: 1, irpf_redutor: 1, prev_rpps: 1, prev_inss: 1, salarial: 1 } },
@@ -67,6 +70,7 @@ function doPost(e) {
     else if (req.acao === 'push') r = push_(req.ops || []);
     else if (req.acao === 'milhas_cartoes') r = milhasCartoes_();
     else if (req.acao === 'upload') r = upload_(req);
+    else if (req.acao === 'cotacoes') r = cotacoes_(req.moedas || []);
     else if (req.acao === 'milhas_sync') r = milhasSync_();
     else throw erro_('acao_invalida', 'Ação desconhecida: ' + req.acao + '. O servidor pode estar desatualizado.');
     r.ok = true;
@@ -215,6 +219,8 @@ function validar_(tabela, r) {
   if (tabela === 'faturas' && !/^\d{4}-\d{2}$/.test(String(r.mes || ''))) throw erro_('registro_invalido', 'Mês da fatura inválido.');
   if (tabela === 'compras' && !(Number(r.valor) > 0)) throw erro_('registro_invalido', 'Compra sem valor.');
   if (tabela === 'cartoes' && r.gastos && typeof r.gastos === 'object') r.gastos = JSON.stringify(r.gastos);
+  if ((tabela === 'contas' || tabela === 'compras') && r.moeda && !/^[A-Z]{3}$/.test(String(r.moeda))) throw erro_('registro_invalido', 'Moeda inválida: ' + r.moeda + '.');
+  if (tabela === 'contas' && r.saldos_moedas && typeof r.saldos_moedas === 'object') r.saldos_moedas = JSON.stringify(r.saldos_moedas);
   if (tabela === 'rubricas' && r.bases && typeof r.bases === 'object') r.bases = JSON.stringify(r.bases);
   if (tabela === 'rubricas' && r.anexos && typeof r.anexos === 'object') r.anexos = JSON.stringify(r.anexos);
   if (tabela === 'tabelas_fiscais' && r.dados) { try { JSON.parse(typeof r.dados === 'string' ? r.dados : JSON.stringify(r.dados)); } catch (e) { throw erro_('registro_invalido', 'Tabela fiscal com dados inválidos.'); } }
@@ -327,6 +333,23 @@ function subpasta_(nome) {
   var pai = pastaPai_(), it = pai.getFoldersByName(nome);
   return it.hasNext() ? it.next() : pai.createFolder(nome);
 }
+/** Leva 3.5: cotações em reais (AwesomeAPI, cotação de compra). Cache de 1 hora. Devolve { cotacoes: { USD: { valor, em, fonte } } }. */
+function cotacoes_(moedas) {
+  var lista = (moedas || []).map(function (m) { return String(m).toUpperCase(); }).filter(function (m) { return /^[A-Z]{3}$/.test(m) && m !== 'BRL'; }).slice(0, 20);
+  if (!lista.length) return { cotacoes: {} };
+  var cache = CacheService.getScriptCache(), chave = 'cot_' + lista.slice().sort().join('_'), guardado = cache.get(chave);
+  if (guardado) return { cotacoes: JSON.parse(guardado) };
+  var resp = UrlFetchApp.fetch('https://economia.awesomeapi.com.br/json/last/' + lista.map(function (m) { return m + '-BRL'; }).join(','), { muteHttpExceptions: true });
+  if (resp.getResponseCode() !== 200) throw erro_('cotacao', 'Não consegui buscar as cotações agora (HTTP ' + resp.getResponseCode() + '). Informe à mão em Mais › Cotações.');
+  var j = JSON.parse(resp.getContentText()), out = {};
+  lista.forEach(function (m) {
+    var x = j[m + 'BRL'];
+    if (x && Number(x.bid) > 0) out[m] = { valor: Math.round(Number(x.bid) * 10000) / 10000, em: String(x.create_date || '').slice(0, 10), fonte: 'AwesomeAPI' };
+  });
+  cache.put(chave, JSON.stringify(out), 3600);
+  return { cotacoes: out };
+}
+
 /** Leva 3: anexo (portaria, holerite…) numa subpasta da pasta pai. Devolve { id, url, nome }. */
 var TIPOS_ANEXO_ = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 var PASTAS_ANEXO_ = { portarias: 'Portarias', holerites: 'Holerites', outros: 'Outros' };

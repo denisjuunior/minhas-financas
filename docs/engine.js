@@ -583,13 +583,51 @@
   /** Situação da conta: saldo informado, limite disponível e, se estiver negativa, quanto vai custar até a próxima cobrança. */
   function situacaoConta(db, conta, hoje) {
     hoje = hoje || hojeISO();
-    var saldo = num(conta.saldo), lim = num(conta.limite_especial), usado = saldo < 0 ? -saldo : 0;
+    var saldo = num(conta.saldo), lim = conta.moeda && conta.moeda !== 'BRL' ? 0 : num(conta.limite_especial), usado = saldo < 0 && (!conta.moeda || conta.moeda === 'BRL') ? -saldo : 0;
     var prox = proximaCobranca(conta, hoje), desde = valida(conta.negativo_desde) ? conta.negativo_desde : (valida(conta.saldo_em) ? conta.saldo_em : hoje);
     var custo = usado > 0 && prox ? custoChequeEspecial(conta, usado, Math.max(1, diasAte(desde, prox))) : null;
     var emprestimos = (db.emprestimos || []).filter(function (e) { return vivo(e) && e.conta_id === conta.id; });
     return { saldo: r2(saldo), limite: lim, usado: r2(usado), disponivel: r2(Math.max(0, saldo) + lim - usado), pctUso: lim > 0 ? Math.min(100, Math.round(usado / lim * 100)) : 0,
-      proximaCobranca: prox, custo: custo, emprestimos: emprestimos };
+      proximaCobranca: prox, custo: custo, emprestimos: emprestimos, moedas: saldosConta(conta),
+      cartoes: (db.cartoes || []).filter(function (k) { return vivo(k) && k.conta_id === conta.id; }) };
   }
+
+  // ---------------------------------------------------------------- várias moedas (Leva 3.5)
+  var MOEDAS = {
+    BRL: { nome: 'Real', simbolo: 'R$' }, USD: { nome: 'Dólar americano', simbolo: 'US$' }, EUR: { nome: 'Euro', simbolo: '€' },
+    GBP: { nome: 'Libra esterlina', simbolo: '£' }, CNY: { nome: 'Yuan chinês', simbolo: '¥' }, JPY: { nome: 'Iene', simbolo: '¥' },
+    ARS: { nome: 'Peso argentino', simbolo: '$' }, CLP: { nome: 'Peso chileno', simbolo: '$' }, UYU: { nome: 'Peso uruguaio', simbolo: '$' },
+    CAD: { nome: 'Dólar canadense', simbolo: 'C$' }, AUD: { nome: 'Dólar australiano', simbolo: 'A$' }, CHF: { nome: 'Franco suíço', simbolo: 'CHF' },
+    MXN: { nome: 'Peso mexicano', simbolo: '$' }, PYG: { nome: 'Guarani', simbolo: '₲' }, COP: { nome: 'Peso colombiano', simbolo: '$' }, PEN: { nome: 'Sol peruano', simbolo: 'S/' }
+  };
+  var IOF_CARTAO_EXTERIOR = 3.5;   // % sobre compras no exterior com cartão (crédito, débito ou pré-pago)
+  function moedaOk(m) { return /^[A-Z]{3}$/.test(String(m || '')); }
+  function fmtMoeda(v, moeda) { moeda = moeda || 'BRL'; var s = (MOEDAS[moeda] || { simbolo: moeda }).simbolo; return s + ' ' + brl(v); }
+  /** Cotações em reais guardadas na configuração: { USD: { valor, em, fonte } }. */
+  function cotacoes(db) { return json(configObj(db.config).cotacoes, {}) || {}; }
+  function cotacao(db, moeda) { if (!moeda || moeda === 'BRL') return 1; var c = cotacoes(db)[moeda]; return c ? num(c.valor) : 0; }
+  function emReais(db, valor, moeda) { var c = cotacao(db, moeda); return c ? r2(num(valor) * c) : null; }
+  /** Todos os saldos da conta: o principal (na moeda da conta) e os das outras moedas (conta multimoeda). */
+  function saldosConta(conta) {
+    var principal = { moeda: moedaOk(conta.moeda) ? conta.moeda : 'BRL', valor: r2(num(conta.saldo)), principal: true };
+    var outros = (json(conta.saldos_moedas, []) || []).filter(function (x) { return x && moedaOk(x.moeda) && x.moeda !== principal.moeda; })
+      .map(function (x) { return { moeda: x.moeda, valor: r2(num(x.valor)) }; }).sort(function (a, b) { return a.moeda < b.moeda ? -1 : 1; });
+    return [principal].concat(outros);
+  }
+  /** Total das contas em reais (sem cotação, a moeda fica de fora e é avisada). */
+  function totalContas(db) {
+    var total = 0, semCotacao = {}, porMoeda = {};
+    (db.contas || []).filter(vivo).forEach(function (c) {
+      saldosConta(c).forEach(function (x) {
+        porMoeda[x.moeda] = r2((porMoeda[x.moeda] || 0) + x.valor);
+        var v = emReais(db, x.valor, x.moeda);
+        if (v == null) semCotacao[x.moeda] = 1; else total += v;
+      });
+    });
+    return { reais: r2(total), porMoeda: porMoeda, semCotacao: Object.keys(semCotacao).sort() };
+  }
+  /** Compra em moeda estrangeira: valor na moeda × cotação + IOF = valor em reais que vai para a fatura. */
+  function valorCompraEmReais(valorMoeda, cot, iofPct) { return r2(num(valorMoeda) * num(cot) * (1 + num(iofPct) / 100)); }
 
   // ---------------------------------------------------------------- tabelas oficiais iniciais
   /* Fontes: Lei 15.191/2025 (tabela mensal desde 05/2025), Lei 15.270/2025 (redutor desde 01/2026),
@@ -625,6 +663,8 @@
     faturaDaData: faturaDaData, datasFatura: datasFatura, parcelas: parcelas, itensCartao: itensCartao, fatura: fatura, limiteCartao: limiteCartao,
     gastosPorMes: gastosPorMes, cartoesAtivos: cartoesAtivos, pagamentoFatura: pagamentoFatura,
     alvoAumento: alvoAumento, aplicaNaRubrica: aplicaNaRubrica, ferias: ferias,
+    MOEDAS: MOEDAS, IOF_CARTAO_EXTERIOR: IOF_CARTAO_EXTERIOR, moedaOk: moedaOk, fmtMoeda: fmtMoeda, cotacoes: cotacoes, cotacao: cotacao, emReais: emReais,
+    saldosConta: saldosConta, totalContas: totalContas, valorCompraEmReais: valorCompraEmReais,
     custoChequeEspecial: custoChequeEspecial, proximaCobranca: proximaCobranca, situacaoConta: situacaoConta, diasAte: diasAte, IOF_PADRAO: IOF_PADRAO,
     taxaImplicita: taxaImplicita, parcelaPrice: parcelaPrice, situacaoEmprestimo: situacaoEmprestimo, TIPOS_EMP: TIPOS_EMP,
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,

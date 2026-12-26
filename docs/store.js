@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var CFG = window.MF_CONFIG || {};
-  var API_MIN = '1.6.0';   // versão mínima do servidor que este app precisa
+  var API_MIN = '1.7.0';   // versão mínima do servidor que este app precisa
   var TABELAS = ['config', 'tabelas_fiscais', 'rubricas', 'aumentos', 'receitas', 'emprestimos', 'emprestimo_pagtos', 'cartoes', 'compras', 'faturas', 'contas'];
   var MARGEM_PULL_MS = 10 * 60 * 1000;
 
@@ -234,6 +234,13 @@
     if (!navigator.onLine) return Promise.reject(new Error('Sem internet agora.'));
     if (!Auth.token()) { Auth.pedir(); return Promise.reject(new Error('Entre com o Google para anexar.')); }
     return api('upload', { pasta: pasta, nome: nome, mime: mime, base64: base64 }).then(function (j) { return j.anexo; });
+  };
+  /** Leva 3.5: cotações em reais pelo servidor. */
+  Store.cotacoes = function (moedas) {
+    if (Store.meta.modo === 'local' || !configurado()) return Promise.reject(new Error('Sem nuvem: informe as cotações à mão em Mais.'));
+    if (!navigator.onLine) return Promise.reject(new Error('Sem internet agora.'));
+    if (!Auth.token()) return Promise.reject(new Error('Entre com o Google para atualizar.'));
+    return api('cotacoes', { moedas: moedas }).then(function (j) { return j.cotacoes || {}; });
   };
   Store.cartoesDoMilhas = function () {
     if (Store.meta.modo === 'local' || !configurado()) return Promise.reject(new Error('Precisa da nuvem ligada.'));

@@ -32,6 +32,8 @@ function criarAmbiente(opts = {}) {
     Utilities: { base64EncodeWebSafe: b => Buffer.from(b).toString('base64url'), computeDigest: (_, s) => require('crypto').createHash('sha256').update(s).digest(),
       DigestAlgorithm: { SHA_256: 'sha256' }, getUuid: () => require('crypto').randomUUID(), base64Decode: b => Buffer.from(b, 'base64'), newBlob: (bytes, mime, nome) => ({ bytes, mime, nome }), formatDate: (d, tz, f) => f.includes('HH') ? d.toISOString() : d.toISOString().slice(0, 10) },
     UrlFetchApp: { fetch: (url, o) => {
+      if (/awesomeapi/.test(url)) { (ctx.__cot = ctx.__cot || []).push(url); const r = opts.cot ? opts.cot(url) : { USDBRL: { bid: '5.4321', create_date: '2026-12-26 10:00:00' }, EURBRL: { bid: '6.10', create_date: '2026-12-26 10:00:00' } };
+        return { getResponseCode: () => r.__codigo || 200, getContentText: () => JSON.stringify(r) }; }
       if (/milhas/.test(url)) { const corpo = JSON.parse(o.payload); (ctx.__milhas = ctx.__milhas || []).push({ url, corpo, o }); const r = opts.milhas ? opts.milhas(corpo) : { ok: true };
         return { getResponseCode: () => r.__codigo || 200, getContentText: () => r.__texto != null ? r.__texto : JSON.stringify(r) }; }
       fetches.push(url); const tok = decodeURIComponent(url.split('id_token=')[1]); const info = opts.tokens && opts.tokens[tok];
@@ -209,7 +211,7 @@ const MILHAS = { MILHAS_URL: 'https://script.google.com/macros/s/milhas/exec', M
 
 test('Leva 2: cartões com as mesmas colunas do Milhas + limite e dias no fim; compras e faturas', () => {
   const g = amb(); g.setup();
-  assert.deepEqual(JSON.parse(JSON.stringify(g.TABELAS.cartoes.slice(-8, -5))), ['limite_total', 'dia_fechamento', 'dia_vencimento']);
+  assert.deepEqual(JSON.parse(JSON.stringify(g.TABELAS.cartoes.slice(31, 34))), ['limite_total', 'dia_fechamento', 'dia_vencimento']);
   assert.equal(g.TABELAS.cartoes.indexOf('gastos'), 30);
   const t = ts();
   const r = g.post({ token: 'T-OK', acao: 'push', ops: [
@@ -329,7 +331,7 @@ test('Leva 3.3: bloqueio e validade do cartão vão para o Milhas e voltam de l�
   const antigo = new Date(Date.now() - 3600e3).toISOString(), recente = new Date(Date.now() - 1000).toISOString();
   let resposta = null;
   const g = amb({ props: MILHAS, milhas: (c) => resposta(c) }); g.setup();
-  assert.deepEqual(JSON.parse(JSON.stringify(g.TABELAS.cartoes.slice(-5))), ['bloqueado', 'recebido_em', 'validade_mes', 'status_em', 'funcao']);
+  assert.deepEqual(JSON.parse(JSON.stringify(g.TABELAS.cartoes.slice(34, 39))), ['bloqueado', 'recebido_em', 'validade_mes', 'status_em', 'funcao']);
   const t = new Date(Date.now() - 60000).toISOString();
   g.post({ token: 'T-OK', acao: 'push', ops: [
     { tabela: 'cartoes', registro: { id: 'cc1', nome: 'Nubank', bloqueado: true, recebido_em: '2026-12-20', validade_mes: '2031-08', status_em: antigo, limite_total: 5000, dia_fechamento: 3, dia_vencimento: 10, atualizado_em: t } },
@@ -364,4 +366,33 @@ test('Leva 3.4: função do cartão (crédito, débito, múltiplo) — validada 
   assert.equal(g.post({ token: 'T-OK', acao: 'milhas_sync' }).atualizados, 1);
   assert.equal(g.__milhas[0].corpo.cartoes.find(c => c.id === 'cc2').funcao, 'debito');
   assert.equal(g.post({ token: 'T-OK', acao: 'pull' }).dados.cartoes.find(c => c.id === 'cc1').funcao, 'multiplo');
+});
+
+// ---------------------------------------------------------------- Leva 3.5: várias moedas
+test('Leva 3.5: conta multimoeda, cartão ligado à conta e compra em dólar', () => {
+  const g = amb(); g.setup();
+  const r = g.post({ token: 'T-OK', acao: 'push', ops: [
+    { tabela: 'contas', registro: { id: 'w', banco: 'Wise', tipo: 'virtual', moeda: 'BRL', saldo: 12.5, saldos_moedas: [{ moeda: 'USD', valor: 120.35 }, { moeda: 'EUR', valor: 40 }], atualizado_em: ts() } },
+    { tabela: 'cartoes', registro: { id: 'cw', nome: 'Wise', funcao: 'debito', conta_id: 'w', atualizado_em: ts() } },
+    { tabela: 'compras', registro: { id: 'k', data: '2026-12-20', descricao: 'Jantar NY', valor: 281.04, moeda: 'USD', valor_moeda: 50, cotacao: 5.43, iof_pct: 3.5, parcelas: 1, cartao_id: 'cw', atualizado_em: ts() } }] });
+  assert.equal(r.gravados, 3);
+  const d = g.post({ token: 'T-OK', acao: 'pull' }).dados;
+  assert.deepEqual(JSON.parse(d.contas[0].saldos_moedas), [{ moeda: 'USD', valor: 120.35 }, { moeda: 'EUR', valor: 40 }]);
+  assert.equal(d.cartoes[0].conta_id, 'w');
+  assert.equal(d.compras[0].valor_moeda, 50);
+  assert.equal(d.compras[0].moeda, 'USD');
+  assert.match(g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'contas', registro: { id: 'x', moeda: 'dolar', atualizado_em: ts() } }] }).mensagem, /Moeda inválida/);
+});
+
+test('Leva 3.5: cotações pelo servidor (AwesomeAPI) com cache', () => {
+  const g = amb(); g.setup();
+  const r = g.post({ token: 'T-OK', acao: 'cotacoes', moedas: ['USD', 'EUR', 'BRL', 'xx'] });
+  assert.equal(r.ok, true);
+  assert.equal(r.cotacoes.USD.valor, 5.4321);
+  assert.equal(r.cotacoes.EUR.em, '2026-12-26');
+  assert.match(g.__cot[0], /USD-BRL,EUR-BRL$/);
+  g.post({ token: 'T-OK', acao: 'cotacoes', moedas: ['EUR', 'USD'] });
+  assert.equal(g.__cot.length, 1);    // veio do cache
+  const h = amb({ cot: () => ({ __codigo: 429 }) }); h.setup();
+  assert.match(h.post({ token: 'T-OK', acao: 'cotacoes', moedas: ['USD'] }).mensagem, /Informe à mão/);
 });
