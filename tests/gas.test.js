@@ -582,3 +582,21 @@ test('Leva 7.1: importação guarda a conta de antes e a data em que foi desfeit
   const im = g.post({ token: 'T-OK', acao: 'pull' }).dados.importacoes[0];
   assert.equal(im.antes, antes); assert.equal(im.estornada_em, '2026-12-27T14:00:00.000Z');
 });
+
+test('Leva 8.3: resumo semanal vai para cada conta (sua e dos usuários); desligado não vai', () => {
+  const g = amb(); g.setup();
+  g.post({ token: 'T-OK', acao: 'usuario_salvar', email: 'amigo@exemplo.com', nome: 'Amigo' });
+  const ontem = new Date(Date.now() - 86400000 - 3 * 3600000).toISOString().slice(0, 10);
+  g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'despesas', registro: { id: 'd1', data: ontem, descricao: 'Mercado do dono', valor: 90, atualizado_em: ts() } }] });
+  g.post({ token: 'T-AMIGO', acao: 'push', ops: [{ tabela: 'despesas', registro: { id: 'd2', data: ontem, descricao: 'Mercado do amigo', valor: 40, atualizado_em: ts() } }] });
+  g.__emails = []; g.resumosSemanais({ triggerUid: 'x' });
+  const de = (q) => (g.__emails || []).find(e => e.to === q);
+  assert.ok(de('denilson@exemplo.com') && /Mercado do dono/.test(de('denilson@exemplo.com').body) && !/Mercado do amigo/.test(de('denilson@exemplo.com').body));
+  assert.ok(de('amigo@exemplo.com') && /Mercado do amigo/.test(de('amigo@exemplo.com').body));
+  g.post({ token: 'T-AMIGO', acao: 'push', ops: [{ tabela: 'config', registro: { id: 'resumo_semanal', valor: 'nao', atualizado_em: ts() } }] });
+  g.__emails = []; g.resumosSemanais({ triggerUid: 'x' });
+  assert.ok(!de('amigo@exemplo.com'), 'amigo desligou');
+  g.__emails = []; const r = g.post({ token: 'T-AMIGO', acao: 'resumo_agora' });
+  assert.equal(r.enviado, true); assert.equal(r.para, 'amigo@exemplo.com', 'pelo app, "enviar agora" vai mesmo desligado');
+  assert.ok(g.__triggers ? g.__triggers.some(t => t.fn === 'resumosSemanais') : true);
+});

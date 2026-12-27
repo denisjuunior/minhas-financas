@@ -437,7 +437,8 @@
   function telaMais() {
     var c = cfg();
     var html = '<main class="tela">' + cabecalho('Mais');
-    html += '<div class="lista">' + linha('Vida profissional', 'cadastro, rubricas, reajustes, holerite e carreira', '›', 'data-a="irVida" data-v="cadastro"') + linha('Buscar lançamentos', 'em todos os cartões e contas, por período, loja, categoria ou pessoa', '›', 'data-a="abrirBusca"') + linha('Últimos lançamentos', 'o que entrou por último, à mão ou importado · cancelar e desfazer importação', '›', 'data-a="abrirUltimos" id="maisUltimos"') + linha('Freio de gastos', 'teto por mês em cada categoria', '›', 'data-a="abrirTetos" id="maisTetos"') + linha('Importar extrato ou fatura', 'PDF, foto, CSV ou OFX do banco', '›', 'data-a="abrirImportar" id="maisImportar"') + linha('Repaginar cores', 'cartões e contas com a cor do banco ou da bandeira', '›', 'data-a="abrirCores"') + linha('Imposto de renda', 'despesas dedutíveis do ano, com prestador, CPF/CNPJ e recibos', '›', 'data-a="ir" data-t="ir"') + linha('Categorias de despesa', 'nomes, cores e lojas aprendidas', '›', 'data-a="ir" data-t="categorias"') + linha('Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
+    html += '<div class="lista">' + linha('Vida profissional', 'cadastro, rubricas, reajustes, holerite e carreira', '›', 'data-a="irVida" data-v="cadastro"') + linha('Buscar lançamentos', 'em todos os cartões e contas, por período, loja, categoria ou pessoa', '›', 'data-a="abrirBusca"') + linha('Últimos lançamentos', 'o que entrou por último, à mão ou importado · cancelar e desfazer importação', '›', 'data-a="abrirUltimos" id="maisUltimos"') + linha('Freio de gastos', 'teto por mês em cada categoria', '›', 'data-a="abrirTetos" id="maisTetos"') +
+      linha('Resumo semanal por e-mail', 'toda segunda às 7h: o que entrou e saiu, maiores gastos, o que vence e o freio', String(cfg().resumo_semanal || 'sim') !== 'nao' ? '<span class="badge verde">ligado</span>' : '<span class="badge">desligado</span>', 'data-a="resumoLiga" id="maisResumo"') + linha('Importar extrato ou fatura', 'PDF, foto, CSV ou OFX do banco', '›', 'data-a="abrirImportar" id="maisImportar"') + linha('Repaginar cores', 'cartões e contas com a cor do banco ou da bandeira', '›', 'data-a="abrirCores"') + linha('Imposto de renda', 'despesas dedutíveis do ano, com prestador, CPF/CNPJ e recibos', '›', 'data-a="ir" data-t="ir"') + linha('Categorias de despesa', 'nomes, cores e lojas aprendidas', '›', 'data-a="ir" data-t="categorias"') + linha('Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
     var bs0 = E.dataBase(S.db);
     html += '<div class="cinza" style="display:flex;flex-direction:column;gap:10px" id="inicioControle"><span class="lbl">Início do controle</span><div class="lado">' +
       campo('Mês inicial', '<input type="month" data-cfgtxt="data_base" value="' + esc(bs0) + '" min="2020-01" max="2035-12">') + campo('Chave PIX (nas cobranças)', '<input data-cfgtxt="chave_pix" placeholder="CPF, e-mail, telefone…" value="' + esc(c.chave_pix || '') + '" autocomplete="off">') + '</div>' +
@@ -1523,6 +1524,11 @@
     if (navigator.share) { navigator.share({ text: t }).catch(function () {}); return; }
     (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { toast('Resumo copiado — cole no WhatsApp'); }, function () { toast('Não consegui copiar'); });
   }
+  function folhaResumo() {   // Leva 8.3
+    var r = E.resumoSemanal(S.db, hoje());
+    return cabFolha('Resumo semanal') + '<div class="calc" style="white-space:pre-wrap;font-size:13px;line-height:1.5" id="previaResumo">' + esc(r.corpo) + '</div>' +
+      '<button class="btn lin" data-a="resumoAgora" id="btnResumoAgora">Enviar agora para o meu e-mail</button><button class="btn sec lin" data-a="resumoDesligar">Desligar o resumo</button>';
+  }
   function folhaCobrarTodos() {
     var f = st.f, l = vivos('pessoas').map(function (p) { return E.cobrancaMes(S.db, p.id, f.cobMes, hoje()); }).filter(function (cb) { return cb && cb.aPagar > 0.004; })
       .sort(function (a, b) { return String(a.pessoa.nome).localeCompare(String(b.pessoa.nome), 'pt-BR'); });
@@ -2466,6 +2472,13 @@
       toast(x.origem === 'amigo' ? 'Pago: saiu da sua lista' : 'Quitada' + (q.compras.length > 1 ? ' · juros lançados à parte' : ''));
     },
     lembreteLiga: function () { var lig = String(cfg().lembrete_email || 'sim') !== 'nao'; S.salvar('config', { id: 'lembrete_email', valor: lig ? 'nao' : 'sim' }); toast(lig ? 'Lembrete por e-mail desligado' : 'Lembrete por e-mail ligado (todo dia às 7h, quando houver conta)'); },
+    resumoLiga: function () {   // Leva 8.3
+      var lig = String(cfg().resumo_semanal || 'sim') !== 'nao';
+      if (lig && S.meta.modo !== 'local' && S.configurado()) { abrirFolha('resumo'); return; }   // ligado: mostra a prévia, enviar agora ou desligar
+      S.salvar('config', { id: 'resumo_semanal', valor: lig ? 'nao' : 'sim' }); st.folha = null; toast(lig ? 'Resumo semanal desligado' : 'Resumo semanal ligado'); render();
+    },
+    resumoDesligar: function () { S.salvar('config', { id: 'resumo_semanal', valor: 'nao' }); st.folha = null; try { history.back(); } catch (e) {} toast('Resumo semanal desligado'); render(); },
+    resumoAgora: function () { toast('Enviando…'); S.resumoAgora().then(function (r) { toast(r.enviado ? 'Resumo enviado para ' + r.para : 'Não enviei (' + (r.motivo || '?') + ')'); }).catch(function (e) { toast(e.message || 'Não consegui enviar'); }); },
     lembreteAgora: function () { S.lembreteAgora().then(function (r) { toast(r.enviado ? 'E-mail enviado para ' + r.para : 'Nada a lembrar agora (' + (r.motivo || 'sem contas') + ')'); }).catch(function (e) { toast(e.message || 'Não consegui enviar'); }); },
     novoInvest: function () { abrirFolha('invest', { tipo: 'cdb', liquidez: 'diaria', inv_dono: 'eu' }); },
     verInvest: function (d) { var x = porId('investimentos', d.id); if (x) abrirFolha('invest', Object.assign({}, x, { taxa_aa_txt: E.num(x.taxa_aa) ? E.pct(x.taxa_aa) : '', inv_data: hoje(), inv_dono: 'eu' })); },
@@ -2907,7 +2920,7 @@
       '<button class="mais" data-a="lancar" aria-label="Lançar">' + ic('lancar', 22, '#fff', 2) + '</button>' + b('dividas', 'dividas', 'Dívidas') + b('vida', 'salario', 'Vida profissional', 'so-desk') + b('mais', 'config', 'Mais') + '</nav>';
   }
   var TELAS = { ultimos: telaUltimos, mes: telaMes, vida: telaVida, salario: telaVida, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas, cartoes: telaCartoes, cartao: telaCartao, importar: telaImportar, extrato: telaExtrato, categorias: telaCategorias, ir: telaIR, busca: telaBusca };
-  var FOLHAS = { cobrarTodos: folhaCobrarTodos, tetos: folhaTetos, usuario: folhaUsuario, importarArq: folhaImportarArq, cores: folhaCores, lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
+  var FOLHAS = { resumo: folhaResumo, cobrarTodos: folhaCobrarTodos, tetos: folhaTetos, usuario: folhaUsuario, importarArq: folhaImportarArq, cores: folhaCores, lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
   function campoEmFoco() { var a = document.activeElement; return !!(a && raiz.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); }
   function render() {
     var html;

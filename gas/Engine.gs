@@ -1279,6 +1279,42 @@
     return { assunto: 'Minhas Finanças: ' + lista.length + ' conta' + (lista.length > 1 ? 's' : '') + ' a pagar' + (venc.length ? ' (' + venc.length + ' vencida' + (venc.length > 1 ? 's' : '') + ')' : '') + ' · R$ ' + brl(tot),
       corpo: 'Contas a pagar:\n\n' + linhas.join('\n') + '\n\nTotal: R$ ' + brl(tot) + '\n\nAbra o Minhas Finanças › Dívidas › A pagar para quitar.', itens: lista, total: tot };
   }
+  /* ---------------- Leva 8.3: resumo semanal (e-mail toda segunda) ---------------- */
+  function diaMais(d, n) { var x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
+  /** Últimos 7 dias (até ontem): o que entrou, o que saiu, as maiores saídas, o que vence nos próximos 10 dias e o freio do mês. */
+  function resumoSemanal(db, hoje) {
+    hoje = hoje || hojeISO();
+    var de = diaMais(hoje, -7), ate = diaMais(hoje, -1), dentro = function (d) { d = String(d || '').slice(0, 10); return d >= de && d <= ate; };
+    var sai = [], entra = [], nomeCartao = {}, nomeConta = {};
+    (db.cartoes || []).forEach(function (c) { nomeCartao[c.id] = c.nome; }); (db.contas || []).forEach(function (c) { nomeConta[c.id] = c.apelido || c.banco; });
+    (db.compras || []).filter(vivo).forEach(function (k) {
+      if (!dentro(k.data) || k.tipo === 'saldo' || k.tipo === 'credito') return;
+      var v = num(k.valor); if (k.pessoa_id && num(k.pessoa_valor)) v = r2(v - num(k.pessoa_valor));
+      if (v > 0.004) sai.push({ data: k.data, desc: k.fantasia || k.descricao, valor: v, onde: (nomeCartao[k.cartao_id] || 'cartão') + (num(k.parcelas) > 1 ? ' · ' + num(k.parcelas) + 'x' : '') });
+    });
+    (db.despesas || []).filter(vivo).forEach(function (d) { if (dentro(d.data)) sai.push({ data: d.data, desc: d.fantasia || d.descricao, valor: num(d.valor), onde: nomeConta[d.conta_id] || 'conta' }); });
+    (db.movimentos || []).filter(vivo).forEach(function (m) {
+      if (!dentro(m.data)) return; var v = num(m.valor);
+      if ((m.tipo === 'gasto' || m.tipo === 'bolao') && v < 0) sai.push({ data: m.data, desc: m.fantasia || m.descricao, valor: -v, onde: nomeConta[m.conta_id] || 'conta' });
+      if ((m.tipo === 'receita' || m.tipo === 'salario') && v > 0) entra.push({ data: m.data, desc: m.fantasia || m.descricao, valor: v });
+    });
+    (db.receitas || []).filter(vivo).forEach(function (r) { if (dentro(r.data)) entra.push({ data: r.data, desc: r.descricao, valor: parteDe(r) }); });
+    (db.pessoa_lanc || []).filter(vivo).forEach(function (l) { if (l.tipo === 'recebi' && dentro(l.data)) { var pe = (db.pessoas || []).find(function (x) { return x.id === l.pessoa_id; }); entra.push({ data: l.data, desc: 'Recebi de ' + (pe ? pe.nome : 'alguém'), valor: num(l.valor) }); } });
+    var tSai = r2(sai.reduce(function (t, x) { return t + x.valor; }, 0)), tEntra = r2(entra.reduce(function (t, x) { return t + x.valor; }, 0));
+    var maiores = sai.slice().sort(function (a, b) { return b.valor - a.valor; }).slice(0, 5);
+    var vencer = contasAPagar(db, hoje, 10).filter(function (x) { return x.dias <= 10; });
+    var freio = freioMes(db, mesDe(hoje));
+    var semana = dataBR(de).slice(0, 5) + ' a ' + dataBR(ate).slice(0, 5);
+    var linhas = ['Semana de ' + semana, '', 'Entrou: R$ ' + brl(tEntra) + ' · Saiu: R$ ' + brl(tSai) + ' (' + sai.length + ' lançamento' + (sai.length === 1 ? '' : 's') + ')', ''];
+    if (maiores.length) { linhas.push('Maiores saídas:'); maiores.forEach(function (x) { linhas.push('  ' + dataBR(x.data).slice(0, 5) + ' ' + x.desc + ' (' + x.onde + '): R$ ' + brl(x.valor)); }); linhas.push(''); }
+    if (vencer.length) { linhas.push('Vence nos próximos 10 dias:'); vencer.forEach(function (x) { linhas.push('  ' + (x.dias < 0 ? 'VENCIDA ' : '') + dataBR(x.vencimento).slice(0, 5) + ' ' + x.descricao + ': R$ ' + brl(x.valor)); }); linhas.push(''); }
+    if (freio.length) { linhas.push('Freio de gastos (' + mesBR(mesDe(hoje)) + '):'); freio.forEach(function (f) { linhas.push('  ' + f.cat.nome + ': R$ ' + brl(f.gasto) + ' de R$ ' + brl(f.teto) + (f.nivel === 'estourou' ? ' — passou R$ ' + brl(-f.resta) : ' — resta R$ ' + brl(f.resta))); }); linhas.push(''); }
+    var est = freio.filter(function (f) { return f.nivel === 'estourou'; });
+    return { de: de, ate: ate, entra: tEntra, sai: tSai, nSai: sai.length, maiores: maiores, vencer: vencer, freio: freio, vazio: !sai.length && !entra.length && !vencer.length,
+      assunto: 'Minhas Finanças: sua semana (' + semana + ') · saiu R$ ' + brl(tSai) + (est.length ? ' · ' + est.length + ' teto' + (est.length > 1 ? 's' : '') + ' estourado' + (est.length > 1 ? 's' : '') : ''),
+      corpo: linhas.join('\n') + '\nAbra o Minhas Finanças para ver tudo.' };
+  }
+
   /* ---------------- Leva 6: investimentos (Tesouro, CDB, títulos) — seu e de terceiros ---------------- */
   var TIPOS_INV = { tesouro_selic: 'Tesouro Selic', tesouro_ipca: 'Tesouro IPCA+', tesouro_pre: 'Tesouro Prefixado', cdb: 'CDB', lci_lca: 'LCI / LCA', lc: 'LC', poupanca: 'Poupança', caixinha: 'Caixinha / cofrinho', outro: 'Outro' };
   var TAXA_REF_PADRAO = 13.75;   // Selic em dez/2026; o usuário ajusta no plano
@@ -1470,7 +1506,7 @@
 
   return {
     pad: pad, num: num, bool: bool, vivo: vivo, r2: r2, json: json,
-    freioMes: freioMes, freioDaCompra: freioDaCompra, planoDividas: planoDividas, dividasParaPlano: dividasParaPlano,
+    freioMes: freioMes, freioDaCompra: freioDaCompra, resumoSemanal: resumoSemanal, planoDividas: planoDividas, dividasParaPlano: dividasParaPlano,
     hojeISO: hojeISO, mesDe: mesDe, mesAdd: mesAdd, mesesEntre: mesesEntre, mesBR: mesBR, dataBR: dataBR, valida: valida,
     brl: brl, lerBRL: lerBRL, mascara: mascara, pct: pct, configObj: configObj,
     tabelaVigente: tabelaVigente, progressiva: progressiva, previdencia: previdencia, irpf: irpf, redutor: redutor,

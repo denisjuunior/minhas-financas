@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.20.0';
+var VERSAO_API = '1.21.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -105,6 +105,7 @@ function doPost(e) {
     var r;
     if (req.acao === 'ping') r = { email: email };
     else if (req.acao === 'usuarios') r = { usuarios: listarUsuarios_() };
+    else if (req.acao === 'resumo_agora') r = resumosSemanais();   // Leva 8.3
     else if (req.acao === 'usuario_salvar') r = salvarUsuario_(req);
     else if (req.acao === 'pull') r = pull_(req.desde || '');
     else if (req.acao === 'push') r = push_(req.ops || []);
@@ -569,6 +570,7 @@ function setup() {
   });
   CTX_ = null;
   try { gatilhoLembretes_(); Logger.log('Lembrete de contas a pagar: e-mail todo dia às 7h (quando houver conta).'); } catch (e) { throw new Error('Falta a permissão de gatilhos/e-mail. Rode o setup de novo e autorize. Detalhe: ' + (e.message || e)); }
+  try { gatilhoResumo_(); Logger.log('Resumo semanal: e-mail toda segunda às 7h.'); } catch (e) { Logger.log('Atenção: resumo semanal sem gatilho: ' + (e.message || e)); }
   try { gatilhoCotacoes_(); Logger.log('Cotações: atualização automática a cada 6 horas ligada.'); } catch (e) { throw new Error('Falta a permissão de gatilhos (cotações automáticas). Confira se o appsscript.json foi enviado (clasp push) e rode o setup de novo: o Google vai pedir para autorizar — aceite. Detalhe: ' + (e.message || e)); }
   try { Logger.log('Planilha na pasta do Drive: ' + planilhaNaPasta_(ss.getId())); } catch (e) { Logger.log('Atenção: ' + (e.mensagem || e)); }
   Logger.log('Planilha pronta: ' + ss.getUrl());
@@ -695,6 +697,28 @@ function lembreteDaConta_() {
   if (!para) throw erro_('sem_email', 'Falta a propriedade EMAILS_PERMITIDOS (seu e-mail).');
   MailApp.sendEmail({ to: para, subject: t.assunto, body: t.corpo, name: 'Minhas Finanças' });
   return { enviado: true, para: para, itens: t.itens.length, total: t.total };
+}
+/** Leva 8.3: resumo da semana, toda segunda às 7h (gatilho), para a sua conta e a de cada usuário. Pelo app: "Enviar agora". */
+function resumosSemanais(ev) {   // ev = evento do gatilho; sem ev = pedido pelo app (só a conta de quem pediu)
+  if (CTX_ && !ev) return resumoDaConta_(true);
+  var r = paraCadaConta_(function () { return resumoDaConta_(false); });
+  return r[0] ? (r[0].r || { enviado: false, motivo: r[0].erro }) : { enviado: false };
+}
+function resumoDaConta_(pedido) {
+  var db = pull_('').dados, cfg = {};
+  (db.config || []).forEach(function (c) { cfg[c.id] = c.valor; });
+  if (!pedido && String(cfg.resumo_semanal || 'sim') === 'nao') return { enviado: false, motivo: 'desligado' };
+  var hoje = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
+  var t = MFEngine.resumoSemanal(db, hoje), para = CTX_ && !CTX_.principal ? CTX_.email : permitidos_()[0];
+  if (t.vazio && !pedido) return { enviado: false, motivo: 'semana sem lançamentos' };
+  if (!para) throw erro_('sem_email', 'Falta a propriedade EMAILS_PERMITIDOS (seu e-mail).');
+  MailApp.sendEmail({ to: para, subject: t.assunto, body: t.corpo, name: 'Minhas Finanças' });
+  return { enviado: true, para: para };
+}
+function gatilhoResumo_() {
+  var tem = ScriptApp.getProjectTriggers().filter(function (t) { return t.getHandlerFunction() === 'resumosSemanais'; });
+  tem.slice(1).forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  if (!tem.length) ScriptApp.newTrigger('resumosSemanais').timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(7).inTimezone('America/Sao_Paulo').create();
 }
 function gatilhoLembretes_() {
   var tem = ScriptApp.getProjectTriggers().filter(function (t) { return t.getHandlerFunction() === 'lembretesDiarios'; });
