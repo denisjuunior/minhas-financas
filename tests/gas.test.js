@@ -611,3 +611,22 @@ test('Leva 8.3.2: cancelado e inativo vindos do Milhas (mais novos) são aplicad
   const cs = g.post({ token: 'T-OK', acao: 'pull' }).dados.cartoes, k = (id) => cs.find(c => c.id === id);
   assert.equal(k('k1').cancelado_em, '2026-12-01'); assert.equal(k('k2').inativo, true, 'mais velho do Milhas não muda');
 });
+
+test('Leva 8.4: IA conselheira — chave só nas Propriedades, manda o resumo em números (sem nomes de pessoas) e o histórico', () => {
+  const g0 = amb(); g0.setup();
+  assert.equal(g0.post({ token: 'T-OK', acao: 'ia_conselho', pergunta: 'Posso comprar?' }).erro, 'sem_ia');
+  const g = amb({ props: { GEMINI_KEY: 'k-teste' }, ia: () => ({ candidates: [{ content: { parts: [{ text: 'Cabe sim: sobra **R$ 500**.' }] } }] }) }); g.setup();
+  g.post({ token: 'T-OK', acao: 'push', ops: [
+    { tabela: 'pessoas', registro: { id: 'p1', nome: 'Fulana Secreta', atualizado_em: ts() } },
+    { tabela: 'cartoes', registro: { id: 'c1', nome: 'Visa', final: '9876', dia_fechamento: 1, dia_vencimento: 10, atualizado_em: ts() } }] });
+  assert.equal(g.post({ token: 'T-OK', acao: 'ia_conselho', pergunta: '  ' }).erro, 'pergunta_vazia');
+  const r = g.post({ token: 'T-OK', acao: 'ia_conselho', pergunta: 'Posso comprar uma TV de 3 mil?', historico: [{ p: 'oi', r: 'olá' }] });
+  assert.equal(r.resposta, 'Cabe sim: sobra **R$ 500**.');
+  const env = g.__ia[g.__ia.length - 1];
+  assert.equal(env.o.headers['x-goog-api-key'], 'k-teste'); assert.ok(!/k-teste/.test(env.url), 'chave não vai na URL');
+  const ultimo = env.corpo.contents[env.corpo.contents.length - 1].parts[0].text;
+  assert.match(ultimo, /PRÓXIMOS MESES/); assert.match(ultimo, /TV de 3 mil/);
+  assert.ok(!/Fulana/.test(JSON.stringify(env.corpo)) && !/9876/.test(JSON.stringify(env.corpo)), 'sem nomes de pessoas nem final do cartão');
+  assert.equal(env.corpo.contents.length, 3, 'histórico (pergunta + resposta) vai antes');
+  assert.match(env.corpo.system_instruction.parts[0].text, /Não invente valores/);
+});

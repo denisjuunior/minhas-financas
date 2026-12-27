@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var CFG = window.MF_CONFIG || {};
-  var API_MIN = '1.22.0';   // versão mínima do servidor que este app precisa
+  var API_MIN = '1.23.0';   // versão mínima do servidor que este app precisa
   var TABELAS = ['config', 'tabelas_fiscais', 'rubricas', 'aumentos', 'receitas', 'emprestimos', 'emprestimo_pagtos', 'cartoes', 'compras', 'faturas', 'contas', 'categorias', 'regras', 'pessoas', 'pessoa_lanc', 'importacoes', 'despesas', 'movimentos', 'boloes', 'rodizios', 'recorrentes', 'investimentos', 'invest_movs', 'contas_pagar'];
   var MARGEM_PULL_MS = 10 * 60 * 1000;
 
@@ -284,6 +284,11 @@
     if (!navigator.onLine) return Promise.reject(new Error('Sem internet agora.'));
     if (!Auth.token()) { Auth.pedir(); return Promise.reject(new Error('Entre com o Google.')); }
     return api('tarefa_google', dados).then(function (j) { return j.tarefa; });
+  };
+  Store.conselho = function (pergunta, historico) {   // Leva 8.4
+    if (Store.meta.modo === 'local' || !configurado()) return Promise.reject(new Error('A IA conselheira precisa da nuvem ligada.'));
+    if (!Auth.token()) { Auth.pedir(); return Promise.reject(new Error('Entre com o Google.')); }
+    return api('ia_conselho', { pergunta: pergunta, historico: historico || [] });
   };
   Store.resumoAgora = function () {   // Leva 8.3
     if (Store.meta.modo === 'local' || !configurado() || !Auth.token()) return Promise.reject(new Error('Precisa da nuvem ligada.'));

@@ -437,7 +437,8 @@
   function telaMais() {
     var c = cfg();
     var html = '<main class="tela">' + cabecalho('Mais');
-    html += '<div class="lista">' + linha('Vida profissional', 'cadastro, rubricas, reajustes, holerite e carreira', '›', 'data-a="irVida" data-v="cadastro"') + linha('Buscar lançamentos', 'em todos os cartões e contas, por período, loja, categoria ou pessoa', '›', 'data-a="abrirBusca"') + linha('Últimos lançamentos', 'o que entrou por último, à mão ou importado · cancelar e desfazer importação', '›', 'data-a="abrirUltimos" id="maisUltimos"') + linha('Freio de gastos', 'teto por mês em cada categoria', '›', 'data-a="abrirTetos" id="maisTetos"') +
+    html += '<div class="lista">' + linha('Vida profissional', 'cadastro, rubricas, reajustes, holerite e carreira', '›', 'data-a="irVida" data-v="cadastro"') + linha('Buscar lançamentos', 'em todos os cartões e contas, por período, loja, categoria ou pessoa', '›', 'data-a="abrirBusca"') + linha('Últimos lançamentos', 'o que entrou por último, à mão ou importado · cancelar e desfazer importação', '›', 'data-a="abrirUltimos" id="maisUltimos"') + linha('✨ Pergunte à IA conselheira', 'pergunta livre, respondida com os seus números', '›', 'data-a="abrirConselho" id="maisConselho"') +
+      linha('Freio de gastos', 'teto por mês em cada categoria', '›', 'data-a="abrirTetos" id="maisTetos"') +
       linha('Resumo semanal por e-mail', 'toda segunda às 7h: o que entrou e saiu, maiores gastos, o que vence e o freio', String(cfg().resumo_semanal || 'sim') !== 'nao' ? '<span class="badge verde">ligado</span>' : '<span class="badge">desligado</span>', 'data-a="resumoLiga" id="maisResumo"') + linha('Importar extrato ou fatura', 'PDF, foto, CSV ou OFX do banco', '›', 'data-a="abrirImportar" id="maisImportar"') + linha('Repaginar cores', 'cartões e contas com a cor do banco ou da bandeira', '›', 'data-a="abrirCores"') + linha('Imposto de renda', 'despesas dedutíveis do ano, com prestador, CPF/CNPJ e recibos', '›', 'data-a="ir" data-t="ir"') + linha('Categorias de despesa', 'nomes, cores e lojas aprendidas', '›', 'data-a="ir" data-t="categorias"') + linha('Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
     var bs0 = E.dataBase(S.db);
     html += '<div class="cinza" style="display:flex;flex-direction:column;gap:10px" id="inicioControle"><span class="lbl">Início do controle</span><div class="lado">' +
@@ -1553,6 +1554,28 @@
     if (navigator.share) { navigator.share({ text: t }).catch(function () {}); return; }
     (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { toast('Resumo copiado — cole no WhatsApp'); }, function () { toast('Não consegui copiar'); });
   }
+  /* Leva 8.4: IA conselheira */
+  var SUGESTOES_IA = ['Posso fazer uma compra de R$ 1.500 em 10x?', 'Onde estou gastando mais do que devia?', 'Como saio das dívidas mais rápido?', 'Quanto vai sobrar nos próximos meses?', 'Que assinatura eu poderia cortar?'];
+  function mdIA(t) {   // texto da IA: escapa e aceita **negrito** e listas "- "
+    return esc(t).split('\n').map(function (l) {
+      l = l.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+      return /^\s*[-•*]\s+/.test(l) ? '<li>' + l.replace(/^\s*[-•*]\s+/, '') + '</li>' : l.trim() ? '<p>' + l + '</p>' : '';
+    }).join('').replace(/(<li>[\s\S]*?<\/li>)(?!<li>)/g, '$1</ul>').replace(/(^|<\/p>|<\/ul>)<li>/g, '$1<ul><li>');
+  }
+  function folhaConselho() {
+    var cv = st.conselho || (st.conselho = { itens: [], txt: '', carregando: false }), nuvem = S.meta.modo !== 'local' && S.configurado();
+    var h = cabFolha('IA conselheira');
+    if (!nuvem) h += '<div class="aviso ambar"><span>A IA conselheira precisa da nuvem ligada (ela lê os seus números no servidor).</span></div>';
+    h += '<div id="conversaIA" class="conversa-ia">' + (cv.itens.length ? cv.itens.map(function (x) {
+      return '<div class="ia-p">' + esc(x.p) + '</div>' + (x.r ? '<div class="ia-r">' + mdIA(x.r) + '</div>' : x.erro ? '<div class="ia-r erro">' + esc(x.erro) + '</div>' : '<div class="ia-r suave">Pensando com os seus números…</div>');
+    }).join('') : '<p class="suave" style="font-size:13px;line-height:1.5;margin:0">Pergunte qualquer coisa sobre o seu dinheiro. A resposta usa o que está no app: faturas, dívidas, tetos, recorrentes, saldos e os próximos meses.</p>' +
+      '<div class="chips" id="sugestoesIA" style="margin-top:10px">' + SUGESTOES_IA.map(function (q, i) { return '<button type="button" class="chip" data-a="conselhoSug" data-i="' + i + '">' + esc(q) + '</button>'; }).join('') + '</div>') + '</div>';
+    h += '<textarea id="perguntaIA" data-conselho="1" rows="3" maxlength="600" placeholder="Ex.: dá para trocar de carro no meio do ano?" style="width:100%;border:1px solid var(--linha2);border-radius:12px;padding:10px 12px;font:inherit;resize:vertical">' + esc(cv.txt || '') + '</textarea>';
+    h += '<button class="btn lin" data-a="conselhoPerguntar" id="btnPerguntarIA"' + (cv.carregando || !nuvem ? ' disabled' : '') + '>' + (cv.carregando ? 'Pensando…' : 'Perguntar') + '</button>';
+    if (cv.itens.length) h += '<button type="button" class="btn sec lin" data-a="conselhoLimpar">Nova conversa</button>';
+    h += '<span style="font-size:11.5px;color:var(--suave);line-height:1.45">Vai para a IA (Google Gemini) um resumo em números, sem nomes de pessoas nem números de cartão. Não é recomendação de investimento.</span>';
+    return h;
+  }
   function folhaResumo() {   // Leva 8.3
     var r = E.resumoSemanal(S.db, hoje());
     return cabFolha('Resumo semanal') + '<div class="calc" style="white-space:pre-wrap;font-size:13px;line-height:1.5" id="previaResumo">' + esc(r.corpo) + '</div>' +
@@ -2519,6 +2542,18 @@
       toast(x.origem === 'amigo' ? 'Pago: saiu da sua lista' : 'Quitada' + (q.compras.length > 1 ? ' · juros lançados à parte' : ''));
     },
     lembreteLiga: function () { var lig = String(cfg().lembrete_email || 'sim') !== 'nao'; S.salvar('config', { id: 'lembrete_email', valor: lig ? 'nao' : 'sim' }); toast(lig ? 'Lembrete por e-mail desligado' : 'Lembrete por e-mail ligado (todo dia às 7h, quando houver conta)'); },
+    abrirConselho: function () { abrirFolha('conselho', {}); },   // Leva 8.4
+    conselhoSug: function (d) { var cv = st.conselho || (st.conselho = { itens: [], txt: '' }); cv.txt = SUGESTOES_IA[+d.i] || ''; render(); var t = document.getElementById('perguntaIA'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } },
+    conselhoLimpar: function () { st.conselho = { itens: [], txt: '' }; render(); },
+    conselhoPerguntar: function () {
+      var cv = st.conselho || (st.conselho = { itens: [], txt: '' }), q = String(cv.txt || '').trim();
+      if (!q) { toast('Escreva a sua pergunta'); return; }
+      if (cv.carregando) return;
+      var hist = cv.itens.filter(function (x) { return x.r; }).slice(-4).map(function (x) { return { p: x.p, r: x.r }; });
+      var item = { p: q }; cv.itens.push(item); cv.txt = ''; cv.carregando = true; render();
+      S.conselho(q, hist).then(function (r) { item.r = r.resposta; }).catch(function (e) { item.erro = e.message || 'Não consegui falar com a IA.'; })
+        .then(function () { cv.carregando = false; if (st.folha === 'conselho') { render(); var c = document.getElementById('conversaIA'); if (c && c.lastElementChild) c.lastElementChild.scrollIntoView({ block: 'nearest' }); } });
+    },
     resumoLiga: function () {   // Leva 8.3
       var lig = String(cfg().resumo_semanal || 'sim') !== 'nao';
       if (lig && S.meta.modo !== 'local' && S.configurado()) { abrirFolha('resumo'); return; }   // ligado: mostra a prévia, enviar agora ou desligar
@@ -2831,6 +2866,7 @@
   });
   raiz.addEventListener('input', function (e) {
     var el = e.target;
+    if (el.dataset.conselho) { (st.conselho || (st.conselho = { itens: [], txt: '' })).txt = el.value; return; }   // Leva 8.4: guarda sem redesenhar
     if (el.dataset.sinal) {   // saldo da conta: "-" deixa negativo; tirar o "-" volta a positivo
       var neg = /[-−]/.test(el.value), mudou = !!st.f.negativo !== neg;
       st.f.negativo = neg; st.f.saldo_txt = E.mascara(el.value); el.value = (neg ? '-' : '') + st.f.saldo_txt;   // mantém o "-" mesmo antes dos números
@@ -2977,7 +3013,7 @@
       '<button class="mais" data-a="lancar" aria-label="Lançar">' + ic('lancar', 22, '#fff', 2) + '</button>' + b('dividas', 'dividas', 'Dívidas') + b('vida', 'salario', 'Vida profissional', 'so-desk') + b('mais', 'config', 'Mais') + '</nav>';
   }
   var TELAS = { ultimos: telaUltimos, mes: telaMes, vida: telaVida, salario: telaVida, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas, cartoes: telaCartoes, cartao: telaCartao, importar: telaImportar, extrato: telaExtrato, categorias: telaCategorias, ir: telaIR, busca: telaBusca };
-  var FOLHAS = { resumo: folhaResumo, cobrarTodos: folhaCobrarTodos, tetos: folhaTetos, usuario: folhaUsuario, importarArq: folhaImportarArq, cores: folhaCores, lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
+  var FOLHAS = { conselho: folhaConselho, resumo: folhaResumo, cobrarTodos: folhaCobrarTodos, tetos: folhaTetos, usuario: folhaUsuario, importarArq: folhaImportarArq, cores: folhaCores, lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
   function campoEmFoco() { var a = document.activeElement; return !!(a && raiz.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); }
   function render() {
     var html;

@@ -1366,6 +1366,61 @@
       corpo: linhas.join('\n') + '\nAbra o Minhas Finanças para ver tudo.' };
   }
 
+  /* ---------------- Leva 8.4: IA conselheira — resumo em números para a IA responder com os seus dados ---------------- */
+  /** Texto curto com os números do app (sem nomes de pessoas, sem número de cartão). Cada bloco é independente: se um falhar, segue. */
+  function contextoConselho(db, hoje) {
+    hoje = hoje || hojeISO();
+    var mes = mesDe(hoje), L = ['Hoje: ' + dataBR(hoje) + '. Valores em R$.'], cats = {};
+    (db.categorias && db.categorias.length ? db.categorias : CATEGORIAS_PADRAO).forEach(function (c) { cats[c.id] = c.nome; });
+    var bloco = function (fn) { try { fn(); } catch (e) { /* segue sem o bloco */ } };
+    bloco(function () {
+      L.push('', 'PRÓXIMOS MESES (entra / comprometido / sobra):');
+      projecao(db, mes, 4).forEach(function (p) { L.push('- ' + mesBR(p.mes) + ': ' + brl(p.entra) + ' / ' + brl(p.comprometido) + ' / ' + brl(p.sobra) + (p.terminam && p.terminam.length ? ' (terminam: ' + p.terminam.length + ' parcelas/dívidas)' : '')); });
+    });
+    bloco(function () {
+      var v = visaoMes(db, mes), c = v.comprometido;
+      L.push('', 'COMPROMETIDO EM ' + mesBR(mes).toUpperCase() + ': faturas ' + brl(c.totalFaturas) + ', empréstimos fora da folha ' + brl(c.foraDaFolha) + ', gastos nas contas ' + brl(c.contas) + ', recorrentes ' + brl(c.totalRecorrentes) + ', contas a pagar ' + brl(c.totalContasPagar || 0) + '.');
+      (c.faturas || []).forEach(function (f) { L.push('- fatura ' + (f.cartao.nome || 'cartão') + ': ' + brl(f.total) + ' (vence ' + dataBR(f.vencimento) + ', ' + f.status + ')'); });
+    });
+    bloco(function () {
+      var g = {}, n = 0;
+      [mesAdd(mes, -3), mesAdd(mes, -2), mesAdd(mes, -1)].forEach(function (m) { var x = gastosPorCategoria(db, m); Object.keys(x).forEach(function (k) { var r = raizCategoria(db, k) || k; g[r] = (g[r] || 0) + num(x[k]); }); n++; });
+      var top = Object.keys(g).filter(function (k) { return g[k] > 0.5; }).sort(function (a, b) { return g[b] - g[a]; }).slice(0, 10);
+      if (top.length) { L.push('', 'GASTO MÉDIO POR MÊS (últimos 3 meses), por categoria:'); top.forEach(function (k) { L.push('- ' + (cats[k] || 'Sem categoria') + ': ' + brl(r2(g[k] / n))); }); }
+      var a = gastosPorCategoria(db, mes), ga = {}; Object.keys(a).forEach(function (k) { var r = raizCategoria(db, k) || k; ga[r] = (ga[r] || 0) + num(a[k]); });
+      var ta = Object.keys(ga).filter(function (k) { return ga[k] > 0.5; }).sort(function (x, y) { return ga[y] - ga[x]; }).slice(0, 10);
+      if (ta.length) { L.push('', 'GASTO EM ' + mesBR(mes).toUpperCase() + ' ATÉ AGORA, por categoria:'); ta.forEach(function (k) { L.push('- ' + (cats[k] || 'Sem categoria') + ': ' + brl(r2(ga[k]))); }); }
+    });
+    bloco(function () {
+      var fr = freioMes(db, mes);
+      if (fr.length) { L.push('', 'TETOS DO MÊS (freio de gastos):'); fr.forEach(function (f) { L.push('- ' + f.cat.nome + ': gastou ' + brl(f.gasto) + ' de ' + brl(f.teto) + (f.resta < 0 ? ' (passou ' + brl(-f.resta) + ')' : ' (resta ' + brl(f.resta) + ')')); }); }
+    });
+    bloco(function () {
+      var pl = planoDividas(db, mes, {});
+      if (pl.dividas.length) {
+        L.push('', 'DÍVIDAS: saldo total ' + brl(pl.saldo) + ', parcelas/mês ' + brl(pl.parcelas) + ', livre de dívidas em ' + (pl.livreAntes === 'nunca' ? 'nunca (no ritmo atual alguma dívida não acaba: os juros comem o pagamento)' : mesBR(String(pl.livreAntes).slice(0, 7)) + ', juros até lá ' + brl(pl.jurosAntes)) + '.');
+        pl.dividas.forEach(function (d) { L.push('- ' + (d.nome || d.tipo || 'dívida') + ': saldo ' + brl(d.saldo) + ', parcela ' + brl(d.parcela) + (d.taxaConhecida ? ', juros ' + String(d.taxa).replace('.', ',') + '% a.m.' : ', juros desconhecidos')); });
+      }
+    });
+    bloco(function () {
+      var cp = contasAPagar(db, hoje, 15).filter(function (x) { return x.dias <= 15; });
+      if (cp.length) { L.push('', 'VENCE NOS PRÓXIMOS 15 DIAS:'); cp.slice(0, 12).forEach(function (x) { L.push('- ' + (x.dias < 0 ? 'VENCIDA ' : '') + dataBR(x.vencimento) + ' ' + x.descricao + ': ' + brl(x.valor)); }); }
+    });
+    bloco(function () { var r = resumoRecorrentes(db, mes); if (r.ativas.length) L.push('', 'ASSINATURAS/RECORRENTES: ' + r.ativas.length + ', ' + brl(r.mensal) + ' por mês (' + brl(r.anual) + ' por ano): ' + r.ativas.slice(0, 12).map(function (x) { return (x.nome || x.loja) + ' ' + brl(valorRec(x, mes)); }).join('; ') + '.'); });
+    bloco(function () { var c = carteira(db); if (c.total > 0) L.push('', 'INVESTIMENTOS: total ' + brl(c.total) + ' (seu: ' + brl(c.meu) + '), rendimento acumulado ' + brl(c.rendimento) + '.'); });
+    bloco(function () {
+      var cs = (db.contas || []).filter(vivo).map(function (c) { var t = 0; saldosConta(c).forEach(function (x) { if (x.moeda === 'BRL') t += num(x.valor); }); return { n: c.apelido || c.banco, s: r2(t) }; });
+      if (cs.length) L.push('', 'SALDOS DAS CONTAS: ' + cs.map(function (c) { return c.n + ' ' + brl(c.s); }).join('; ') + '.');
+    });
+    var txt = L.join('\n');
+    (db.pessoas || []).forEach(function (pe) {   // nomes de pessoas não saem do app
+      String(pe.nome || '').split(/\s+/).concat([String(pe.nome || '')]).filter(function (n) { return n.length >= 3; }).sort(function (a, b) { return b.length - a.length; }).forEach(function (n) {
+        txt = txt.replace(new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), 'alguém');
+      });
+    });
+    return txt;
+  }
+
   /* ---------------- Leva 6: investimentos (Tesouro, CDB, títulos) — seu e de terceiros ---------------- */
   var TIPOS_INV = { tesouro_selic: 'Tesouro Selic', tesouro_ipca: 'Tesouro IPCA+', tesouro_pre: 'Tesouro Prefixado', cdb: 'CDB', lci_lca: 'LCI / LCA', lc: 'LC', poupanca: 'Poupança', caixinha: 'Caixinha / cofrinho', outro: 'Outro' };
   var TAXA_REF_PADRAO = 13.75;   // Selic em dez/2026; o usuário ajusta no plano
@@ -1564,7 +1619,7 @@
 
   return {
     pad: pad, num: num, bool: bool, vivo: vivo, r2: r2, json: json,
-    freioMes: freioMes, freioDaCompra: freioDaCompra, resumoSemanal: resumoSemanal, planoDividas: planoDividas, dividasParaPlano: dividasParaPlano,
+    freioMes: freioMes, freioDaCompra: freioDaCompra, resumoSemanal: resumoSemanal, contextoConselho: contextoConselho, planoDividas: planoDividas, dividasParaPlano: dividasParaPlano,
     hojeISO: hojeISO, mesDe: mesDe, mesAdd: mesAdd, mesesEntre: mesesEntre, mesBR: mesBR, dataBR: dataBR, valida: valida,
     brl: brl, lerBRL: lerBRL, mascara: mascara, pct: pct, configObj: configObj,
     tabelaVigente: tabelaVigente, progressiva: progressiva, previdencia: previdencia, irpf: irpf, redutor: redutor,

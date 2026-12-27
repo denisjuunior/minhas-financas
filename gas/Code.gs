@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.22.0';
+var VERSAO_API = '1.23.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -114,6 +114,7 @@ function doPost(e) {
     else if (req.acao === 'cotacoes') r = cotacoes_(req.moedas || []);
     else if (req.acao === 'milhas_sync') r = milhasSync_();
     else if (req.acao === 'ia_ler') r = iaLer_(req);
+    else if (req.acao === 'ia_conselho') r = iaConselho_(req);   // Leva 8.4
     else if (req.acao === 'tarefa_google') r = tarefaGoogle_(req);
     else if (req.acao === 'lembrete_agora') r = lembretesDiarios();
     else throw erro_('acao_invalida', 'Ação desconhecida: ' + req.acao + '. O servidor pode estar desatualizado.');
@@ -671,6 +672,38 @@ function iaLer_(req) {
   if (cod !== 200) throw erro_('ia_falhou', 'A IA não respondeu (' + cod + ')' + (corpo.error && corpo.error.message ? ': ' + String(corpo.error.message).slice(0, 200) : '') + (cod === 404 ? ' — confira o GEMINI_MODEL.' : ''));
   var txt = ((((corpo.candidates || [])[0] || {}).content || {}).parts || []).map(function (p) { return p.text || ''; }).join('');
   return { leitura: jsonIA_(txt), modelo: modelo };
+}
+// ---------------------------------------------------------------- Leva 8.4: IA conselheira (pergunta livre, resposta com os seus números)
+function promptConselho_() {
+  return ['Você é a conselheira financeira pessoal dentro do app Minhas Finanças. Responda em português do Brasil, direto e prático.',
+    'Use SÓ os números do RESUMO abaixo (são os dados reais do usuário). Não invente valores; se faltar informação, diga o que falta e onde lançar no app.',
+    'Faça contas quando ajudar (mostre a conta curta). Dê no máximo 3 sugestões concretas, em ordem de impacto. Seja honesta: se a compra não cabe, diga.',
+    'Formato: texto curto (até ~180 palavras), pode usar listas com "- " e **negrito**. Sem tabelas, sem títulos.',
+    'Não recomende produtos de investimento específicos nem ações de empresas; fale de princípios (reserva de emergência, pagar juros caros primeiro etc.).'].join('\n');
+}
+function iaConselho_(req) {
+  var props = PropertiesService.getScriptProperties(), chave = props.getProperty('GEMINI_KEY');
+  if (!chave) throw erro_('sem_ia', 'A IA conselheira precisa da chave GEMINI_KEY em Propriedades do Script (Configurações do projeto › Propriedades do script).');
+  var pergunta = String(req.pergunta || '').trim().slice(0, 600);
+  if (!pergunta) throw erro_('pergunta_vazia', 'Escreva a sua pergunta.');
+  var hoje = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
+  var contexto = MFEngine.contextoConselho(pull_('').dados, hoje);
+  var conversa = [];
+  (Array.isArray(req.historico) ? req.historico : []).slice(-4).forEach(function (h) {
+    if (h && h.p && h.r) { conversa.push({ role: 'user', parts: [{ text: String(h.p).slice(0, 600) }] }); conversa.push({ role: 'model', parts: [{ text: String(h.r).slice(0, 2000) }] }); }
+  });
+  conversa.push({ role: 'user', parts: [{ text: 'RESUMO DAS MINHAS FINANÇAS:\n' + contexto + '\n\nPERGUNTA: ' + pergunta }] });
+  var modelo = props.getProperty('GEMINI_MODEL') || IA_MODELO_PADRAO_;
+  var resp = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelo) + ':generateContent', {
+    method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': chave }, muteHttpExceptions: true,
+    payload: JSON.stringify({ system_instruction: { parts: [{ text: promptConselho_() }] }, contents: conversa, generationConfig: { temperature: 0.4, maxOutputTokens: 1200 } })
+  });
+  var cod = resp.getResponseCode(), corpo = {};
+  try { corpo = JSON.parse(resp.getContentText() || '{}'); } catch (e) { corpo = {}; }
+  if (cod !== 200) throw erro_('ia_falhou', 'A IA não respondeu (' + cod + ')' + (corpo.error && corpo.error.message ? ': ' + String(corpo.error.message).slice(0, 200) : '') + (cod === 404 ? ' — confira o GEMINI_MODEL.' : ''));
+  var txt = ((((corpo.candidates || [])[0] || {}).content || {}).parts || []).map(function (p) { return p.text || ''; }).join('').trim();
+  if (!txt) throw erro_('ia_falhou', 'A IA não trouxe resposta. Tente de novo.');
+  return { resposta: txt.slice(0, 4000), modelo: modelo };
 }
 function jsonIA_(txt) {
   var t = String(txt || '').replace(/^\s*```(?:json)?/i, '').replace(/```\s*$/, '').trim();
