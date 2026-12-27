@@ -1507,6 +1507,37 @@
     return h;
   }
 
+  /* Leva 8.2: envio da cobrança (PDF ou texto) — usado na pessoa e no "Cobrar todos" */
+  function enviarPdfCobranca(cb) {
+    toast('Gerando o PDF…');
+    return pdfCobranca(cb).then(function (r) {
+      st.ultimoPdf = r.nome;
+      var arq = typeof File === 'function' ? new File([r.blob], r.nome, { type: 'application/pdf' }) : null;
+      if (arq && navigator.canShare && navigator.canShare({ files: [arq] })) return navigator.share({ files: [arq], title: r.nome }).catch(function () {});
+      var a = document.createElement('a'); a.href = URL.createObjectURL(r.blob); a.download = r.nome; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      toast('PDF baixado: ' + r.nome);
+    }).catch(function (e) { toast(e.message || 'Não gerou o PDF'); });
+  }
+  function enviarTextoCobranca(cb) {
+    var t = textoCobranca(cb);
+    if (navigator.share) { navigator.share({ text: t }).catch(function () {}); return; }
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { toast('Resumo copiado — cole no WhatsApp'); }, function () { toast('Não consegui copiar'); });
+  }
+  function folhaCobrarTodos() {
+    var f = st.f, l = vivos('pessoas').map(function (p) { return E.cobrancaMes(S.db, p.id, f.cobMes, hoje()); }).filter(function (cb) { return cb && cb.aPagar > 0.004; })
+      .sort(function (a, b) { return String(a.pessoa.nome).localeCompare(String(b.pessoa.nome), 'pt-BR'); });
+    var tot = l.reduce(function (t, cb) { return t + cb.aPagar; }, 0);
+    var h = cabFolha('Cobrar todos') + '<div class="mesnav"><button data-a="cobTodosMes" data-d="-1" aria-label="Mês anterior">' + ic('ant', 18) + '</button><b id="cobTodosMesTit">' + esc(E.mesBR(f.cobMes, true)) + '</b><button data-a="cobTodosMes" data-d="1" aria-label="Próximo mês">' + ic('seta', 18) + '</button></div>';
+    if (!l.length) return h + '<div class="vazio">Ninguém tem valor a pagar em ' + esc(E.mesBR(f.cobMes)) + '.</div>';
+    h += '<div class="calc"><b class="num" style="font-size:20px">' + brl(tot) + '</b> a receber de ' + l.length + ' pessoa' + (l.length > 1 ? 's' : '') + '</div>';
+    h += '<div class="lista" id="listaCobrarTodos">' + l.map(function (cb) {
+      var ok0 = f.enviados && f.enviados[cb.pessoa.id];
+      return '<div class="linha" style="gap:8px"><span class="meio"><span class="n">' + (ok0 ? '✓ ' : '') + esc(cb.pessoa.nome) + '</span><span class="s">' + [cb.grupos.length ? 'cartão' + (cb.grupos.length > 1 ? 's (' + cb.grupos.length + ')' : '') : '', cb.emprestimos.length ? 'empréstimo' + (cb.emprestimos.length > 1 ? 's' : '') : '', cb.anterior > 0.004 ? brl(cb.anterior) + ' de antes' : '', cb.recebidoMes > 0.004 ? 'já pagou ' + brl(cb.recebidoMes) : ''].filter(Boolean).join(' · ') + '</span></span>' +
+        '<span class="v num" style="margin-right:6px">' + brl(cb.aPagar) + '</span><button class="btn sec peq" data-a="cobPdfDe" data-id="' + esc(cb.pessoa.id) + '">PDF</button><button class="btn sec peq" data-a="cobTextoDe" data-id="' + esc(cb.pessoa.id) + '">Texto</button></div>';
+    }).join('') + '</div>';
+    return h;
+  }
+
   /* ---- o que me devem ---- */
   function abaMeDevem() {
     var ds = E.devedores(S.db, hoje()), saldo = 0, aVencer = 0, total = 0;
@@ -1514,7 +1545,8 @@
     var html = '<section class="total"><div><div class="k">Me devem hoje</div><div class="v num" id="totalMeDevem">' + brl(saldo) + '</div></div>' +
       '<div class="mini"><div><small>A vencer</small><b class="num">' + brl(aVencer) + '</b></div><div><small>Total em aberto</small><b class="num">' + brl(total) + '</b></div></div></section>';
     html += blocoBoloes() + blocoRodizios();
-    html += '<div class="sec-t" style="margin-top:6px"><b>Pessoas</b></div><button class="btn sec peq" data-a="novaPessoa" style="align-self:flex-start">+ Pessoa</button>';
+    var nCob = vivos('pessoas').filter(function (p) { var cb = E.cobrancaMes(S.db, p.id, E.mesDe(hoje()), hoje()); return cb && cb.aPagar > 0.004; }).length;   // Leva 8.2
+    html += '<div class="sec-t" style="margin-top:6px"><b>Pessoas</b></div><div class="acoes"><button class="btn sec peq" data-a="novaPessoa">+ Pessoa</button>' + (nCob ? '<button class="btn sec peq" data-a="cobrarTodos" id="btnCobrarTodos">Cobrar todos (' + nCob + ')</button>' : '') + '</div>';
     if (!ds.length) html += '<div class="vazio">Ninguém ainda. Marque de quem é cada lançamento ao importar uma fatura, ou cadastre a pessoa aqui.</div>';
     html += '<div class="lista" id="listaPessoas">' + ds.map(function (d) {
       var cbm = E.cobrancaMes(S.db, d.pessoa.id, E.mesDe(hoje()), hoje());
@@ -2532,23 +2564,13 @@
     naoCobrar: function (d) { var f = st.f; f.lanc = 'perdoei'; f.lanc_valor = brl(+d.v); f.lanc_data = hoje(); f.lanc_obs = 'Cobrança de ' + E.mesBR(f.cobMes || E.mesDe(hoje()), true) + ' — não cobrei'; f.lanc_cat = 'cat-presentes'; render(); var fl = document.getElementById('formLanc'); if (fl) fl.scrollIntoView({ block: 'center' }); },
     tirarLanc: function (d) { S.excluir('pessoa_lanc', String(d.id).split('#')[0]); toast('Lançamento apagado'); render(); },
     cobMes: function (d) { st.f.cobMes = E.mesAdd(st.f.cobMes || E.mesDe(hoje()), Number(d.d)); render(); },
-    pdfCobranca: function () {
-      var cb = E.cobrancaMes(S.db, st.f.id, st.f.cobMes || E.mesDe(hoje()), hoje()); if (!cb) return;
-      toast('Gerando o PDF…');
-      pdfCobranca(cb).then(function (r) {
-        st.ultimoPdf = r.nome;
-        var arq = typeof File === 'function' ? new File([r.blob], r.nome, { type: 'application/pdf' }) : null;
-        if (arq && navigator.canShare && navigator.canShare({ files: [arq] })) return navigator.share({ files: [arq], title: r.nome }).catch(function () {});
-        var a = document.createElement('a'); a.href = URL.createObjectURL(r.blob); a.download = r.nome; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-        toast('PDF baixado: ' + r.nome);
-      }).catch(function (e) { toast(e.message || 'Não gerou o PDF'); });
-    },
-    copiarResumo: function () {
-      var cb = E.cobrancaMes(S.db, st.f.id, st.f.cobMes || E.mesDe(hoje()), hoje()); if (!cb) return;
-      var t = textoCobranca(cb);
-      if (navigator.share) { navigator.share({ text: t }).catch(function () {}); return; }
-      (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { toast('Resumo copiado — cole no WhatsApp'); }, function () { toast('Não consegui copiar'); });
-    },
+    pdfCobranca: function () { var cb = E.cobrancaMes(S.db, st.f.id, st.f.cobMes || E.mesDe(hoje()), hoje()); if (cb) enviarPdfCobranca(cb); },
+    copiarResumo: function () { var cb = E.cobrancaMes(S.db, st.f.id, st.f.cobMes || E.mesDe(hoje()), hoje()); if (cb) enviarTextoCobranca(cb); },
+    // Leva 8.2: cobrar todo mundo do mês de uma vez (um toque por pessoa: PDF ou texto)
+    cobrarTodos: function () { abrirFolha('cobrarTodos', { cobMes: E.mesDe(hoje()), enviados: {} }); },
+    cobTodosMes: function (d) { st.f.cobMes = E.mesAdd(st.f.cobMes, Number(d.d)); st.f.enviados = {}; render(); },
+    cobPdfDe: function (d) { var cb = E.cobrancaMes(S.db, d.id, st.f.cobMes, hoje()); if (!cb) return; st.f.enviados[d.id] = 1; enviarPdfCobranca(cb); render(); },
+    cobTextoDe: function (d) { var cb = E.cobrancaMes(S.db, d.id, st.f.cobMes, hoje()); if (!cb) return; st.f.enviados[d.id] = 1; enviarTextoCobranca(cb); render(); },
 
     fechar: fecharFolha,
     lancar: function () { abrirFolha('lancar'); },
@@ -2885,7 +2907,7 @@
       '<button class="mais" data-a="lancar" aria-label="Lançar">' + ic('lancar', 22, '#fff', 2) + '</button>' + b('dividas', 'dividas', 'Dívidas') + b('vida', 'salario', 'Vida profissional', 'so-desk') + b('mais', 'config', 'Mais') + '</nav>';
   }
   var TELAS = { ultimos: telaUltimos, mes: telaMes, vida: telaVida, salario: telaVida, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas, cartoes: telaCartoes, cartao: telaCartao, importar: telaImportar, extrato: telaExtrato, categorias: telaCategorias, ir: telaIR, busca: telaBusca };
-  var FOLHAS = { tetos: folhaTetos, usuario: folhaUsuario, importarArq: folhaImportarArq, cores: folhaCores, lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
+  var FOLHAS = { cobrarTodos: folhaCobrarTodos, tetos: folhaTetos, usuario: folhaUsuario, importarArq: folhaImportarArq, cores: folhaCores, lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
   function campoEmFoco() { var a = document.activeElement; return !!(a && raiz.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); }
   function render() {
     var html;
