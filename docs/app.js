@@ -425,7 +425,7 @@
   function telaMais() {
     var c = cfg();
     var html = '<main class="tela">' + cabecalho('Mais');
-    html += '<div class="lista">' + linha('Vida profissional', 'cadastro, rubricas, reajustes, holerite e carreira', '›', 'data-a="irVida" data-v="cadastro"') + linha('Buscar lançamentos', 'em todos os cartões e contas, por período, loja, categoria ou pessoa', '›', 'data-a="abrirBusca"') + linha('Imposto de renda', 'despesas dedutíveis do ano, com prestador, CPF/CNPJ e recibos', '›', 'data-a="ir" data-t="ir"') + linha('Categorias de despesa', 'nomes, cores e lojas aprendidas', '›', 'data-a="ir" data-t="categorias"') + linha('Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
+    html += '<div class="lista">' + linha('Vida profissional', 'cadastro, rubricas, reajustes, holerite e carreira', '›', 'data-a="irVida" data-v="cadastro"') + linha('Buscar lançamentos', 'em todos os cartões e contas, por período, loja, categoria ou pessoa', '›', 'data-a="abrirBusca"') + linha('Importar extrato ou fatura', 'PDF, foto, CSV ou OFX do banco', '›', 'data-a="abrirImportar" id="maisImportar"') + linha('Repaginar cores', 'cartões e contas com a cor do banco ou da bandeira', '›', 'data-a="abrirCores"') + linha('Imposto de renda', 'despesas dedutíveis do ano, com prestador, CPF/CNPJ e recibos', '›', 'data-a="ir" data-t="ir"') + linha('Categorias de despesa', 'nomes, cores e lojas aprendidas', '›', 'data-a="ir" data-t="categorias"') + linha('Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
     var bs0 = E.dataBase(S.db);
     html += '<div class="cinza" style="display:flex;flex-direction:column;gap:10px" id="inicioControle"><span class="lbl">Início do controle</span><div class="lado">' +
       campo('Mês inicial', '<input type="month" data-cfgtxt="data_base" value="' + esc(bs0) + '" min="2020-01" max="2035-12">') + campo('Chave PIX (nas cobranças)', '<input data-cfgtxt="chave_pix" placeholder="CPF, e-mail, telefone…" value="' + esc(c.chave_pix || '') + '" autocomplete="off">') + '</div>' +
@@ -516,6 +516,42 @@
     var ok = Math.max(S.meta.cotacoesEm || 0, ultima), tentou = S.meta.cotTentativa || 0;
     if (Date.now() - ok > 6 * 3600 * 1000 && Date.now() - tentou > 30 * 60 * 1000) atualizarCotacoes(true);
   }
+  /* Leva 6.2: cor sugerida pelo nome e banco (a regra mais específica primeiro). */
+  var REGRAS_COR = [
+    [/platinum card|centurion|\bamex\b|american express/, '#8A9099'], [/horizon/, '#1D2B4F'], [/aadvantage/, '#0A66B3'], [/latam/, '#2A1887'],
+    [/\bazul\b/, '#1673D1'], [/smiles/, '#E8590C'], [/ourocard.*infinite|infinite.*ourocard/, '#123F8C'], [/ourocard|banco do brasil|\bbb\b/, '#D4A600'],
+    [/unique|santander/, '#D40000'], [/caixa/, '#005CA9'], [/mercado ?pago/, '#009EE3'], [/bradesco/, '#B5102C'], [/ita[uú]|personnalit/, '#EC7000'],
+    [/nubank|\bnu\b/, '#820AD1'], [/\binter\b/, '#FF7A00'], [/\bc6\b/, '#2B2B2B'], [/\bxp\b/, '#1A1A1A'], [/btg/, '#0D2A5C'], [/porto/, '#0071CE'],
+    [/sicredi/, '#3FA110'], [/sicoob/, '#00A091'], [/wise/, '#3A6E12'], [/picpay/, '#11C76F'], [/neon/, '#0BB4E8'], [/black|preto/, '#141414']
+  ];
+  function corSugerida(reg) {
+    var t = (String(reg.nome || reg.apelido || '') + ' ' + String(reg.banco || '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    for (var i = 0; i < REGRAS_COR.length; i++) if (REGRAS_COR[i][0].test(t)) return REGRAS_COR[i][1];
+    return '';
+  }
+  function propostaCores() {
+    var l = [];
+    vivos('cartoes').forEach(function (c) { var n = corSugerida(c); if (n && n.toLowerCase() !== String(c.cor || '').toLowerCase()) l.push({ tabela: 'cartoes', reg: c, nome: c.nome + (c.final ? ' ' + c.final : ''), nova: n }); });
+    vivos('contas').forEach(function (c) { var n = corSugerida({ nome: c.apelido, banco: c.banco }); if (n && n.toLowerCase() !== String(c.cor || '').toLowerCase()) l.push({ tabela: 'contas', reg: c, nome: c.apelido || c.banco, nova: n }); });
+    return l;
+  }
+  function folhaCores() {
+    var l = propostaCores();
+    if (!st.coresSel) { st.coresSel = {}; l.forEach(function (x) { st.coresSel[x.tabela + ':' + x.reg.id] = true; }); }
+    var bola = function (cor) { return '<span style="width:30px;height:20px;border-radius:5px;flex:none;background:' + esc(cor || '#141414') + ';border:1px solid rgba(0,0,0,.08)"></span>'; };
+    var h = cabFolha('Repaginar cores');
+    if (!l.length) return h + '<div class="vazio">As cores já estão de acordo com os bancos e bandeiras.</div>';
+    var grupo = function (tab, titulo) {
+      var g = l.filter(function (x) { return x.tabela === tab; }); if (!g.length) return '';
+      return '<span class="lbl">' + titulo + '</span><div class="lista" id="cores_' + tab + '">' + g.map(function (x) {
+        var on = st.coresSel[x.tabela + ':' + x.reg.id];
+        return '<button class="linha" data-a="coresMarcar" data-t="' + x.tabela + '" data-id="' + esc(x.reg.id) + '" style="opacity:' + (on ? 1 : .5) + '"><span style="display:flex;gap:8px;align-items:center;flex:none">' + bola(x.reg.cor) + '<span style="color:var(--suave)">→</span>' + bola(x.nova) + '</span><span class="meio"><span class="n">' + esc(x.nome) + '</span></span><span class="v">' + (on ? '✓' : '') + '</span></button>';
+      }).join('') + '</div>';
+    };
+    var n = Object.keys(st.coresSel).filter(function (k) { return st.coresSel[k]; }).length;
+    return h + '<span style="font-size:12.5px;color:var(--suave)">Cor do banco ou da bandeira de cada um. Toque para deixar de fora. As cores dos cartões vão também para o Minhas Milhas.</span>' +
+      grupo('cartoes', 'Cartões') + grupo('contas', 'Contas') + '<button class="btn lin" data-a="coresAplicar" id="btnCoresAplicar"' + (n ? '' : ' disabled') + '>Aplicar ' + n + ' cor(es)</button>';
+  }
   function corCartao(c) { return '<span class="cor-cartao" style="background:' + esc(c.cor || '#141414') + '"></span>'; }
   function avisoMilhas() {
     var m = S.meta.milhas;
@@ -556,7 +592,8 @@
       (prox ? '<div class="k2">Próximo: <b>' + esc(prox.c.nome) + '</b> · ' + E.dataBR(prox.f.vencimento).slice(0, 5) + ' · ' + brl(prox.f.total) + '</div>' : '') + '</div>' +
       '<div class="mini tres"><div><small>Abertas</small><b class="num" id="totalAbertas">' + brl(abertas) + '</b></div><div><small>Limite usado</small><b class="num">' + brl(usado) + '</b></div><div><small>Disponível</small><b class="num">' + (total > 0 ? brl(total - usado) : '—') + '</b></div></div></section>';
     html += '<div class="acoes"><button class="btn sec peq" data-a="novoCartao">+ Cartão</button>' + (cs.length ? '<button class="btn sec peq" data-a="novaCompra">+ Compra</button>' : '') +
-      (S.meta.modo !== 'local' && S.configurado() ? '<button class="btn sec peq" data-a="trazerMilhas">Trazer do Minhas Milhas</button>' : '') + '</div>';
+      (S.meta.modo !== 'local' && S.configurado() ? '<button class="btn sec peq" data-a="trazerMilhas">Trazer do Minhas Milhas</button>' : '') +
+      (cs.length ? '<button class="btn sec peq" data-a="abrirImportar">Importar fatura</button><button class="btn sec peq" data-a="abrirCores">Repaginar cores</button>' : '') + '</div>';
     html += avisoMilhas();
     if (!cs.length) html += '<div class="vazio">Nenhum cartão. Cadastre aqui ou traga os que já estão no Minhas Milhas.</div>';
     var sec = function (t, l0, cls) { return l0.length ? '<div class="secao' + (cls ? ' ' + cls : '') + '"><span class="lbl">' + t + ' · ' + l0.length + '</span></div><div class="grade-cc">' + l0.join('') + '</div>' : ''; };
@@ -1653,7 +1690,20 @@
       '<button class="opcao" data-a="novaDespesa">' + ic('receita', 22, 'var(--pri)') + '<b>Despesa paga</b><span>PIX, boleto, dinheiro</span></button>' +
       '<button class="opcao" data-a="novaReceita">' + ic('receita', 22, 'var(--pri)') + '<b>Receita</b><span>Honorários, avulsos</span></button>' +
       '<button class="opcao" data-a="novoEmprestimo">' + ic('dividas', 22, 'var(--pri)') + '<b>Empréstimo</b><span>Consignado, maquininha…</span></button>' +
-      '<button class="opcao" data-a="novaConta">' + ic('banco', 22, 'var(--pri)') + '<b>Conta bancária</b><span>Saldo, limite e juros</span></button></div>';
+      '<button class="opcao" data-a="novaConta">' + ic('banco', 22, 'var(--pri)') + '<b>Conta bancária</b><span>Saldo, limite e juros</span></button>' +
+      '<button class="opcao" data-a="abrirImportar" id="opImportar">' + ic('compra', 22, 'var(--pri)') + '<b>Importar extrato ou fatura</b><span>PDF, foto, CSV ou OFX</span></button></div>';
+  }
+  /** Leva 6.2: um lugar só para importar — fatura do cartão (acha o cartão pelo final) ou extrato da conta. */
+  function folhaImportarArq() {
+    var temCartao = cartoesCredito().length, temConta = vivos('contas').length;
+    var opc = function (titulo, sub, attr, ok, falta) {
+      return '<label class="opcao" style="cursor:' + (ok ? 'pointer' : 'not-allowed') + ';opacity:' + (ok ? 1 : .55) + '">' + ic('compra', 22, 'var(--pri)') + '<span style="display:flex;flex-direction:column;gap:2px"><b>' + titulo + '</b><span>' + (ok ? sub : falta) + '</span></span>' +
+        (ok ? '<input type="file" accept="' + ACEITA_ARQ + '" ' + attr + ' hidden>' : '') + '</label>';
+    };
+    return cabFolha('Importar') + '<div class="opcoes" id="opcoesImportar">' +
+      opc('Fatura do cartão', 'Acho o cartão pelo final; se não achar, você escolhe', 'data-pdfqual="1"', temCartao, 'Cadastre um cartão primeiro') +
+      opc('Extrato da conta', 'Santander, Bradesco, BB, Caixa, Mercado Pago, Wise… (outros pela IA)', 'data-pdfext="1"', temConta, 'Cadastre uma conta primeiro') + '</div>' +
+      '<span style="font-size:12px;color:var(--suave)">Também dá para mandar o PDF pelo “Compartilhar” do app do banco direto para o Minhas Finanças.</span>';
   }
 
   // compra no cartão
@@ -1676,10 +1726,13 @@
     vivos('compras').forEach(function (k) { if (String(k.data) >= desde) uso[k.cartao_id] = (uso[k.cartao_id] || 0) + 1; });
     var bloq = function (c) { return c.bloqueado === true || c.bloqueado === 'true'; };
     var ordem = cs.slice().sort(function (a, b) { return (a.id === st.ultimoCartao ? -1 : 0) - (b.id === st.ultimoCartao ? -1 : 0) || (bloq(a) - bloq(b)) || (uso[b.id] || 0) - (uso[a.id] || 0) || String(a.nome).localeCompare(String(b.nome), 'pt-BR'); });
-    var mostra = f._todosCartoes || ordem.length <= 5 ? ordem : ordem.slice(0, 4);
-    if (f.cartao_id && mostra.indexOf(porId('cartoes', f.cartao_id)) < 0 && porId('cartoes', f.cartao_id)) mostra = mostra.concat([porId('cartoes', f.cartao_id)]);
-    h += '<div class="chips" id="chipsCartao">' + mostra.map(function (c) { return '<button type="button" class="chip ' + (f.cartao_id === c.id ? 'on' : '') + '" data-a="set" data-f="cartao_id" data-v="' + esc(c.id) + '">' + esc(c.nome) + (c.final ? ' ' + esc(c.final) : '') + '</button>'; }).join('') +
-      (ordem.length > 5 ? '<button type="button" class="chip mais" data-a="verTodosCartoes" id="verMaisCartoes">' + (f._todosCartoes ? 'Ver menos' : 'Ver mais (' + (ordem.length - 4) + ')') + '</button>' : '') + '</div>';
+    // Leva 6.2: escolheu o cartão → os outros recolhem (fica só ele + "Trocar")
+    var escolhido = f.cartao_id && porId('cartoes', f.cartao_id), recolhe = escolhido && !f._todosCartoes && ordem.length > 1;
+    var mostra = recolhe ? [escolhido] : (f._todosCartoes || ordem.length <= 5 ? ordem : ordem.slice(0, 4));
+    if (escolhido && mostra.indexOf(escolhido) < 0) mostra = mostra.concat([escolhido]);
+    h += '<div class="chips" id="chipsCartao">' + mostra.map(function (c) { return '<button type="button" class="chip ' + (f.cartao_id === c.id ? 'on' : '') + '" data-a="escolherCartaoCompra" data-v="' + esc(c.id) + '"><span class="cor-chip" style="background:' + esc(c.cor || '#141414') + '"></span>' + esc(c.nome) + (c.final ? ' ' + esc(c.final) : '') + '</button>'; }).join('') +
+      (recolhe ? '<button type="button" class="chip mais" data-a="verTodosCartoes" id="verMaisCartoes">Trocar cartão (' + (ordem.length - 1) + ')</button>'
+        : ordem.length > 5 ? '<button type="button" class="chip mais" data-a="verTodosCartoes" id="verMaisCartoes">' + (f._todosCartoes ? 'Ver menos' : 'Ver mais (' + (ordem.length - 4) + ')') + '</button>' : '') + '</div>';
     h += '<div class="lado">' + campo('Data da compra', inData('data')) + campo('Parcelas', '<span class="passo"><button type="button" data-a="parc" data-d="-1" aria-label="Menos">−</button><b id="nParcelas">' + (f.parcelas || 1) + '</b><button type="button" data-a="parc" data-d="1" aria-label="Mais">+</button></span>') + '</div>';
     h += '<div class="lado">' + campo('Categoria', '<select data-compracat="1" id="f_categoria">' + opcoesCat(f.categoria_id) + '</select>') +
       campo('De quem é', '<select data-comprapes="1" id="f_pessoa"><option value="">Minha</option>' + pessoasL().map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === f.pessoa_id ? ' selected' : '') + '>' + esc(p.nome) + '</option>'; }).join('') + '</select>') + '</div>';
@@ -2049,6 +2102,17 @@
     rtAdd: function (d) { listaRat(d.c).push({ categoria_id: '', valor_txt: '' }); render(); },
     rtTirar: function (d) { var l = listaRat(d.c); l.splice(+d.j, 1); if (l.length < 2) A.rtDesligar(d); else render(); },
     verTodosCartoes: function () { st.f._todosCartoes = !st.f._todosCartoes; render(); },
+    escolherCartaoCompra: function (d) { A.set({ f: 'cartao_id', v: d.v }); st.f._todosCartoes = false; render(); },   // Leva 6.2: recolhe os outros
+    // Leva 6.2: importar extrato ou fatura a partir de um lugar só (Lançar e Mais)
+    abrirImportar: function () { abrirFolha('importarArq'); },
+    // Leva 6.2: repaginar as cores dos cartões e das contas pelo banco/bandeira
+    abrirCores: function () { st.coresSel = null; abrirFolha('cores'); },
+    coresMarcar: function (d) { var k = d.t + ':' + d.id; st.coresSel[k] = !st.coresSel[k]; render(); },
+    coresAplicar: function () {
+      var n = 0;
+      propostaCores().forEach(function (x) { if (!st.coresSel[x.tabela + ':' + x.reg.id]) return; S.salvar(x.tabela, Object.assign({}, x.reg, { cor: x.nova })); n++; });
+      st.folha = null; try { history.back(); } catch (e) {} toast(n ? n + ' cor(es) atualizada(s)' : 'Nada mudou'); render();
+    },
     irAno: function (d) { st.irAno = String(Number(st.irAno || new Date().getFullYear()) + Number(d.d)); render(); },
     novaDespesa: function () { abrirFolha('despesa', { data: hoje(), anexos: [] }); },
     editDespesa: function (d) { var x = porId('despesas', d.id); if (x) abrirFolha('despesa', Object.assign({}, x, { valor_txt: brl(x.valor), anexos: E.json(x.ir_anexo, []) || [] })); },
@@ -2516,7 +2580,8 @@
     var el = e.target;
     if (el.dataset.outramoeda && el.value) { A.moedaCompra({ v: el.value }); return; }
     if (el.dataset.pdf && el.files && el.files[0]) { importarPdf(el.dataset.pdf, el.files[0]); el.value = ''; return; }
-    if (el.dataset.pdfext && el.files && el.files[0]) { importarExtrato(el.files[0]); el.value = ''; return; }
+    if (el.dataset.pdfqual && el.files && el.files[0]) { var c0 = cartoesCredito()[0]; st.folha = null; importarPdf(c0 ? c0.id : '', el.files[0], true); el.value = ''; return; }   // Leva 6.2
+    if (el.dataset.pdfext && el.files && el.files[0]) { st.folha = null; importarExtrato(el.files[0]); el.value = ''; return; }
     if (el.dataset.exttipo != null) { var et = st.ext.esc[+el.dataset.exttipo]; et.tipo = el.value; if (el.value !== 'gasto') et.ir_tipo = '';
       if (el.value === 'bolao') { var itb = st.ext.leitura.itens[+el.dataset.exttipo], ab = boloesAbertos(); if (!et.bolao_id && ab.length === 1) et.bolao_id = ab[0].id; if (!et.pessoa_id && itb.valor > 0) { var pn = E.pessoaPorNome(S.db, itb.detalhe); if (pn) et.pessoa_id = pn.id; } } render(); return; }
     if (el.dataset.f === 'lanc_parcelas') { st.f.lanc_parcelas = el.value; render(); return; }
@@ -2603,7 +2668,7 @@
       '<button class="mais" data-a="lancar" aria-label="Lançar">' + ic('lancar', 22, '#fff', 2) + '</button>' + b('dividas', 'dividas', 'Dívidas') + b('vida', 'salario', 'Vida profissional', 'so-desk') + b('mais', 'config', 'Mais') + '</nav>';
   }
   var TELAS = { mes: telaMes, vida: telaVida, salario: telaVida, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas, cartoes: telaCartoes, cartao: telaCartao, importar: telaImportar, extrato: telaExtrato, categorias: telaCategorias, ir: telaIR, busca: telaBusca };
-  var FOLHAS = { lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
+  var FOLHAS = { importarArq: folhaImportarArq, cores: folhaCores, lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
   function campoEmFoco() { var a = document.activeElement; return !!(a && raiz.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); }
   function render() {
     var html;

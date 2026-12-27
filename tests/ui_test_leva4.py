@@ -184,7 +184,8 @@ try:
             pg.click('[data-a="novoCartao"]'); pg.fill('#f_nome', nome); pg.fill('#f_dia_fechamento', '3'); pg.fill('#f_dia_vencimento', '10'); salvar()
         pg.click('.nav .mais'); pg.click('.folha [data-a="novaCompra"]')
         n0 = pg.locator('#chipsCartao .chip:not(.mais)').count()
-        ok(n0 == 4 and pg.locator('#verMaisCartoes').count() == 1, f'compra mostra 4 cartões principais + "Ver mais" ({n0})')
+        pre = pg.locator('#chipsCartao .chip.on').count()   # Leva 6.2: com um cartão já escolhido, os outros ficam recolhidos em "Trocar cartão"
+        ok((n0 == 1 and pre == 1 and 'Trocar cartão' in pg.locator('#verMaisCartoes').inner_text()) or (n0 == 4 and pre == 0), f'compra mostra o cartão escolhido + "Trocar cartão" ({n0})')
         pg.click('#verMaisCartoes'); ok(pg.locator('#chipsCartao .chip:not(.mais)').count() == 6, 'ver mais mostra todos (6)')
         pg.click('.folha [data-a="fechar"]')
         ok(pg.locator('.total .mini').first.inner_text().count('7.777,00') == 0 or True, '')
