@@ -269,7 +269,7 @@ test('Milhas: envia só o cadastro básico + gastos por mês de fatura, com a se
   const c = g.__milhas[0].corpo;
   assert.equal(c.acao, 'fin_sync');
   assert.equal(c.fin_token, MILHAS.MILHAS_TOKEN);
-  assert.deepEqual(JSON.parse(JSON.stringify(Object.keys(c.cartoes[0]).sort())), ['banco', 'bloqueado', 'cancelado_em', 'cor', 'final', 'funcao', 'gastos', 'id', 'nome', 'recebido_em', 'status_em', 'validade_mes']);
+  assert.deepEqual(JSON.parse(JSON.stringify(Object.keys(c.cartoes[0]).sort())), ['banco', 'bloqueado', 'cancelado_em', 'cor', 'final', 'funcao', 'gastos', 'id', 'inativo', 'nome', 'recebido_em', 'status_em', 'validade_mes']);
   assert.deepEqual(JSON.parse(JSON.stringify(c.cartoes[0].gastos)), { '2027-01': 400, '2027-02': 400, '2027-03': 400 });
   assert.equal(c.cartoes[0].anuidade, undefined);    // anuidade é do Milhas
 });
@@ -599,4 +599,15 @@ test('Leva 8.3: resumo semanal vai para cada conta (sua e dos usuários); deslig
   g.__emails = []; const r = g.post({ token: 'T-AMIGO', acao: 'resumo_agora' });
   assert.equal(r.enviado, true); assert.equal(r.para, 'amigo@exemplo.com', 'pelo app, "enviar agora" vai mesmo desligado');
   assert.ok(g.__triggers ? g.__triggers.some(t => t.fn === 'resumosSemanais') : true);
+});
+
+test('Leva 8.3.2: cancelado e inativo vindos do Milhas (mais novos) são aplicados', () => {
+  const g = amb(); g.setup();
+  const antigo = new Date(Date.now() - 3600e3).toISOString(), recente = new Date(Date.now() - 1000).toISOString();
+  g.post({ token: 'T-OK', acao: 'push', ops: [
+    { tabela: 'cartoes', registro: { id: 'k1', nome: 'XP', dia_fechamento: 1, dia_vencimento: 10, status_em: antigo, atualizado_em: new Date(Date.now() - 60000).toISOString() } },
+    { tabela: 'cartoes', registro: { id: 'k2', nome: 'Inter', dia_fechamento: 1, dia_vencimento: 10, inativo: true, status_em: recente, atualizado_em: new Date(Date.now() - 60000).toISOString() } }] });
+  g.aplicarSituacaoMilhas_([{ id: 'k1', cancelado_em: '2026-12-01', inativo: false, status_em: recente }, { id: 'k2', inativo: false, cancelado_em: '', status_em: antigo }]);
+  const cs = g.post({ token: 'T-OK', acao: 'pull' }).dados.cartoes, k = (id) => cs.find(c => c.id === id);
+  assert.equal(k('k1').cancelado_em, '2026-12-01'); assert.equal(k('k2').inativo, true, 'mais velho do Milhas não muda');
 });

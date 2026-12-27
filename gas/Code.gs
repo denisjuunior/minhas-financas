@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.21.0';
+var VERSAO_API = '1.22.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -30,7 +30,7 @@ var TABELAS = {
   cartoes:           ['id', 'nome', 'banco', 'final', 'membro_id', 'adicionais', 'programa_id', 'pts_por_dolar', 'cobranded', 'cobrand_programa_id', 'anuidade', 'cor', 'obs', 'atualizado_em', 'excluido', 'foto', 'vip_programa', 'vip_acessos', 'vip_renova', 'vip_extras', 'vip_salas', 'link', 'anuidade_tipo', 'anuidade_desc', 'anuidade_cond', 'anuidade_ate', 'anuidade_inicio', 'cancelado_em', 'anuidade_mensal', 'anuidade_faixas', 'gastos',
                       'limite_total', 'dia_fechamento', 'dia_vencimento',
                       'bloqueado', 'recebido_em', 'validade_mes', 'status_em', 'funcao',
-                      'conta_id', 'sem_limite', 'limite_compartilhado', 'cotacao_pontos'],   // Leva 4: limite_compartilhado (Banco do Brasil: limite único)   // Leva 3.6: sem_limite = sem limite pré-definido (ex.: Amex Platinum) · Leva 3.5: cartão ligado a uma conta (ex.: cartão Wise → conta Wise)   // Leva 3.3 (+ funcao na 3.4): situação do cartão, igual nos dois apps
+                      'conta_id', 'sem_limite', 'limite_compartilhado', 'cotacao_pontos', 'inativo'],   // Leva 4: limite_compartilhado (Banco do Brasil: limite único)   // Leva 3.6: sem_limite = sem limite pré-definido (ex.: Amex Platinum) · Leva 3.5: cartão ligado a uma conta (ex.: cartão Wise → conta Wise)   // Leva 3.3 (+ funcao na 3.4): situação do cartão, igual nos dois apps
   compras:           ['id', 'data', 'descricao', 'valor', 'parcelas', 'cartao_id', 'origem', 'obs', 'atualizado_em', 'excluido',
                       'moeda', 'valor_moeda', 'cotacao', 'iof_pct',   // Leva 3.5: compra em moeda estrangeira (valor = em reais)
                       'fatura_mes', 'parcela_ini', 'parcela_total', 'tipo', 'categoria_id', 'pessoa_id', 'pessoa_valor', 'chave', 'final', 'importacao_id',
@@ -68,7 +68,7 @@ var TABELAS = {
 var NOMES_ABAS = { config: 'Config', tabelas_fiscais: 'Tabelas_Fiscais', rubricas: 'Rubricas', aumentos: 'Aumentos',
   receitas: 'Receitas_Avulsas', emprestimos: 'Emprestimos', emprestimo_pagtos: 'Emprestimo_Pagtos', cartoes: 'Cartoes', compras: 'Compras', faturas: 'Faturas', contas: 'Contas',
   categorias: 'Categorias', regras: 'Regras_Categoria', pessoas: 'Pessoas', pessoa_lanc: 'Pessoas_Lancamentos', importacoes: 'Importacoes', despesas: 'Despesas', movimentos: 'Movimentos', boloes: 'Boloes', rodizios: 'Rodizios', recorrentes: 'Recorrentes', investimentos: 'Investimentos', invest_movs: 'Investimentos_Movimentos', contas_pagar: 'Contas_a_Pagar' };
-var CAMPOS_BOOL = { bloqueado: 1, excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1, cobranded: 1, paga: 1, sem_limite: 1, encerrado: 1, ativo: 1 };
+var CAMPOS_BOOL = { inativo: 1, bloqueado: 1, excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1, cobranded: 1, paga: 1, sem_limite: 1, encerrado: 1, ativo: 1 };
 var CAMPOS_NUM = { valor: 1, pct: 1, parte_pct: 1, livro_caixa: 1, parcelas: 1, parcela_valor: 1, taxa_am: 1, cet_am: 1,
   pts_por_dolar: 1, anuidade: 1, anuidade_desc: 1, anuidade_mensal: 1, vip_acessos: 1, limite_total: 1, dia_fechamento: 1, dia_vencimento: 1, pago_valor: 1, quantidade: 1,
   limite_especial: 1, valor_moeda: 1, cotacao: 1, iof_pct: 1, juros_am: 1, dia_cobranca: 1, dias_sem_juros: 1, iof_dia: 1, iof_adicional: 1, saldo: 1,
@@ -379,10 +379,10 @@ function push_(ops) {
 /* O Finanças é a fonte do cadastro básico do cartão (nome, banco, final, cor, cancelado) e do gasto mensal.
    O Milhas continua dono dos campos dele (programa, pontos, anuidade, sala VIP). A conversa é servidor → servidor,
    com uma senha própria (MILHAS_TOKEN aqui = FIN_TOKEN lá). Nada disso passa pelo celular. */
-var CAMPOS_MILHAS_ = ['id', 'nome', 'banco', 'final', 'cor', 'cancelado_em', 'bloqueado', 'recebido_em', 'validade_mes', 'status_em', 'funcao'];
+var CAMPOS_MILHAS_ = ['id', 'nome', 'banco', 'final', 'cor', 'cancelado_em', 'bloqueado', 'recebido_em', 'validade_mes', 'status_em', 'funcao', 'inativo'];
 /* Leva 3.3: a situação do cartão (bloqueado, recebido em, validade) vai e volta entre os dois apps.
    Cada lado marca status_em quando muda; vale a mais nova. Aqui aplicamos o que veio do Milhas e for mais novo. */
-var SITUACAO_ = ['bloqueado', 'recebido_em', 'validade_mes', 'funcao'];
+var SITUACAO_ = ['bloqueado', 'recebido_em', 'validade_mes', 'funcao', 'cancelado_em', 'inativo'];   // Leva 8.3.2: cancelado e inativo também
 function aplicarSituacaoMilhas_(lista) {
   var d = pull_('').dados, porId = {}, agora = agoraISO_(), ops = [];
   d.cartoes.forEach(function (c) { porId[c.id] = c; });
@@ -396,6 +396,8 @@ function aplicarSituacaoMilhas_(lista) {
     r.recebido_em = b && /^\d{4}-\d{2}-\d{2}$/.test(String(m.recebido_em || '')) ? String(m.recebido_em) : '';
     r.validade_mes = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m.validade_mes || '')) ? String(m.validade_mes) : '';
     r.funcao = /^(credito|debito|multiplo)$/.test(String(m.funcao || '')) ? String(m.funcao) : '';   // Leva 3.4
+    if (m.cancelado_em !== undefined) r.cancelado_em = /^\d{4}-\d{2}-\d{2}$/.test(String(m.cancelado_em || '')) ? String(m.cancelado_em) : '';   // Leva 8.3.2
+    if (m.inativo !== undefined) r.inativo = m.inativo === true || m.inativo === 'true' || m.inativo === 'TRUE';
     r.status_em = veio; r.atualizado_em = agora;
     ops.push({ tabela: 'cartoes', registro: r });
   });

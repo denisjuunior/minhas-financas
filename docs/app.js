@@ -596,7 +596,7 @@
   // ------------------------------------------------------------ CARTÕES (Leva 2)
   var STATUS_FAT = { aberta: 'aberta', fechada: 'fechada', paga: 'paga', vencida: 'venceu · não paga' };
   var BADGE_FAT = { aberta: '', fechada: 'ambar', paga: 'verde', vencida: '' };
-  function cartoesCredito() { return E.cartoesAtivos(S.db).filter(function (c) { return c.funcao !== 'debito'; }); }   // Leva 3.4: débito não tem fatura
+  function cartoesCredito() { var hj = hoje(); return E.cartoesAtivos(S.db).filter(function (c) { return c.funcao !== 'debito' && !E.cartaoForaDeUso(c, hj); }); }   // Leva 8.3.2: cancelado/inativo não aparece para lançar   // Leva 3.4: débito não tem fatura
   function validadeTxt(ym) { return /^\d{4}-\d{2}$/.test(String(ym || '')) ? ym.slice(5, 7) + '/' + ym.slice(2, 4) : ''; }
   function validadeMes(t) {
     var m = /^\s*(\d{1,2})\s*\/?\s*(\d{2}|\d{4})\s*$/.exec(String(t || '')); if (!m) return '';
@@ -605,7 +605,8 @@
   }
   function situacaoCartao(c, hj) {   // Leva 3.3: etiquetas de bloqueio e validade
     var cancel = E.valida && E.valida(c.cancelado_em) ? c.cancelado_em <= hj : !!c.cancelado_em && c.cancelado_em <= hj, t = '';
-    if (cancel) return '';
+    if (cancel) return ' <span class="badge verm etq-cancelado">cancelado</span>';   // Leva 8.3.2
+    if (c.inativo === true || c.inativo === 'true') return ' <span class="badge etq-inativo">inativo</span>';
     if (c.bloqueado === true || c.bloqueado === 'true') t += ' <span class="badge ambar">bloqueado</span>';
     var vm = /^\d{4}-\d{2}$/.test(String(c.validade_mes || '')) ? c.validade_mes : '', ym = hj.slice(0, 7);
     if (vm) { var lim = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) + 1, 1)).toISOString().slice(0, 7); if (vm < ym) t += ' <span class="badge verm">venceu ' + validadeTxt(vm) + '</span>'; else if (vm <= lim) t += ' <span class="badge verm">vence ' + validadeTxt(vm) + '</span>'; }
@@ -696,7 +697,14 @@
     if (aba === 'recorrentes') return html + secaoRecorrentes() + '</main>';
     if (aba === 'investimentos') return html + secaoInvestimentos() + '</main>';
     // Leva 4.4: cada cartão mostra a fatura que você precisa pagar (fechada e não paga) e, embaixo, a aberta
-    var usado = 0, total = 0, aPagar = 0, abertas = 0, vistos = {}, prox = null, grupos = { pagar: [], aberta: [], zerado: [], bloq: [], deb: [] };
+    var usado = 0, total = 0, aPagar = 0, abertas = 0, vistos = {}, prox = null, grupos = { pagar: [], aberta: [], zerado: [], bloq: [], deb: [], fora: [] };
+    // Leva 8.3.2: cancelados e inativos sem nada a pagar vão para "Inativos e cancelados", no fim
+    var foraL = vivos('cartoes').filter(function (c) { return E.cartaoForaDeUso(c, hj) && !E.itensCartao(S.db, c.id).some(function (i) { return i.fatura >= E.faturaDaData(c, hj); }); });
+    var foraIds = {}; foraL.forEach(function (c) { foraIds[c.id] = 1; });
+    foraL.sort(function (a, b) { return String(a.nome).localeCompare(String(b.nome), 'pt-BR'); }).forEach(function (c) {
+      grupos.fora.push('<button class="cc fora" data-a="editCartao" data-id="' + esc(c.id) + '">' + corCartao(c) + '<span class="corpo"><span class="lin1"><span class="nome"><b>' + esc(c.nome) + '</b>' + situacaoCartao(c, hj) + '<small>' + esc([c.final ? '•••• ' + c.final : '', E.valida(c.cancelado_em) ? 'cancelado em ' + E.dataBR(c.cancelado_em) : 'guardado, sem uso'].filter(Boolean).join(' · ')) + '</small></span></span></span></button>');
+    });
+    cs = cs.filter(function (c) { return !foraIds[c.id]; });
     cs.forEach(function (c) {
       var bloq = c.bloqueado === true || c.bloqueado === 'true';
       var info = '<span class="nome"><b>' + esc(c.nome) + '</b>' + situacaoCartao(c, hj) + '<small>' + esc([c.final ? '•••• ' + c.final : '', { debito: 'débito', multiplo: 'múltiplo' }[c.funcao] || '', validadeTxt(c.validade_mes) ? 'val. ' + validadeTxt(c.validade_mes) : '', bloq ? 'aguardando desbloqueio' + (c.recebido_em ? ' desde ' + E.dataBR(c.recebido_em).slice(0, 5) : '') : ''].filter(Boolean).join(' · ')) + '</small></span>';
@@ -721,9 +729,9 @@
       (S.meta.modo !== 'local' && S.configurado() && S.ehPrincipal() ? '<button class="btn sec peq" data-a="trazerMilhas">Trazer do Minhas Milhas</button>' : '') +
       (cs.length ? '<button class="btn sec peq" data-a="abrirImportar">Importar fatura</button><button class="btn sec peq" data-a="abrirCores">Repaginar cores</button>' : '') + '</div>';
     html += avisoMilhas();
-    if (!cs.length) html += '<div class="vazio">Nenhum cartão. Cadastre aqui ou traga os que já estão no Minhas Milhas.</div>';
+    if (!cs.length && !grupos.fora.length) html += '<div class="vazio">Nenhum cartão. Cadastre aqui ou traga os que já estão no Minhas Milhas.</div>';
     var sec = function (t, l0, cls) { return l0.length ? '<div class="secao' + (cls ? ' ' + cls : '') + '"><span class="lbl">' + t + ' · ' + l0.length + '</span></div><div class="grade-cc">' + l0.join('') + '</div>' : ''; };
-    html += '<div id="listaCartoes" style="display:flex;flex-direction:column;gap:10px">' + sec('A pagar', grupos.pagar, 'c-neg') + sec('Com fatura aberta', grupos.aberta, 'c-azul') + sec('Sem valor', grupos.zerado) + sec('Débito', grupos.deb) + sec('Bloqueados', grupos.bloq) + '</div>';
+    html += '<div id="listaCartoes" style="display:flex;flex-direction:column;gap:10px">' + sec('A pagar', grupos.pagar, 'c-neg') + sec('Com fatura aberta', grupos.aberta, 'c-azul') + sec('Sem valor', grupos.zerado) + sec('Débito', grupos.deb) + sec('Bloqueados', grupos.bloq) + sec('Inativos e cancelados', grupos.fora) + '</div>';
     return html + '</main>';
   }
 
@@ -1415,6 +1423,10 @@
     r.repetidas.forEach(function (x) { m[x.i] = x; });
     return m;
   }
+  function impAnterior(cartaoId, mes) {   // Leva 8.3.2: importação anterior (não desfeita) da mesma fatura
+    return vivos('importacoes').filter(function (x) { return x.cartao_id && x.cartao_id === cartaoId && x.mes === mes && !E.valida(String(x.estornada_em || '').slice(0, 10)) && E.num(x.novas) > 0; })
+      .sort(function (a, b) { return criadoEm(b) - criadoEm(a); })[0] || null;
+  }
   function telaImportar() {
     var im = st.imp;
     if (!im) { st.tela = 'cartoes'; return telaCartoes(); }
@@ -1423,6 +1435,7 @@
     html += '<section class="total" id="resumoImp"><div><div class="k">' + esc(l.bancoNome) + ' · vence ' + E.dataBR(l.vencimento) + ' · fatura ' + E.mesBR(l.mes) + '</div><div class="v num">' + brl(l.total) + '</div></div>' +
       '<div class="mini"><div><small>Soma das linhas</small><b class="num">' + brl(l.soma) + '</b></div><div><small>Cartões na fatura</small><b>' + (l.finais.length ? l.finais.join(', ') : '—') + '</b></div></div></section>';
     if (l.pagoAnterior > 0) html += '<div class="aviso" id="pagoAnterior"><span>Pagamento da fatura anterior: <b>' + brl(l.pagoAnterior) + '</b>' + (E.fatura(S.db, im.cartao_id, E.mesAdd(l.mes, -1), hoje()).total > 0 ? ' — a fatura de ' + E.mesBR(E.mesAdd(l.mes, -1)) + ' fica marcada como paga.' : ' (fica de fora: não é lançamento).') + '</span></div>';
+    html += '<!--jaImp-->';
     html += l.confere ? '<div class="aviso verde" id="confere"><span>Confere com o total da fatura.</span></div>'
       : '<div class="aviso vermelho" id="confere"><span>Diferença de <b>' + brl(l.diferenca) + '</b> entre a soma das linhas e o total. Confira antes de importar.</span></div>';
     if (im.compartilhado) html += '<div class="aviso ambar" id="escolhaCartao"><span>Não reconheci o cartão pelo final' + (l.finais.length ? ' (' + esc(l.finais.join(', ')) + ')' : '') + '. Escolha abaixo de qual cartão é esta fatura.</span></div>';
@@ -1484,7 +1497,11 @@
     });
     html += '</div>';
     var novas = l.itens.filter(function (it, i) { return !im.esc[i].ignorar && !rep[i]; }).length;
-    html += '<button class="btn lin" data-a="impSalvar" id="btnImportar">' + (novas ? 'Importar ' + novas + ' lançamento' + (novas > 1 ? 's' : '') : 'Nada novo · atualizar datas da fatura') + (l.confere || !novas ? '' : ' mesmo assim') + '</button>';
+    var ja = impAnterior(im.cartao_id, l.mes);   // Leva 8.3.2: essa fatura já foi importada? (aviso fica no topo)
+    if (ja) html = html.replace('<!--jaImp-->', '<div class="aviso vermelho" id="avisoJaImportada"><span><b>Esta fatura já foi importada</b> em ' + E.dataBR(diaLocal(criadoEm(ja))) + ' (' + (E.num(ja.novas) || 0) + ' lançamentos). ' +
+      (novas ? (novas > 1 ? 'Sobraram ' + novas + ' linhas que não batem' : 'Sobrou 1 linha que não bate') + ' com as de lá — confira se é mesmo novidade antes de importar.' : 'Tudo já está no app; nada vai ser duplicado.') + '</span></div>');
+    var conf = ja && novas && st.confirmar === 'reimp';
+    html += '<button class="btn lin" data-a="impSalvar" id="btnImportar">' + (novas ? (ja ? (conf ? 'Confirmar: importar ' + novas + ' de novo' : 'Já importada · importar ' + novas + ' mesmo assim') : 'Importar ' + novas + ' lançamento' + (novas > 1 ? 's' : '')) : 'Nada novo · atualizar datas da fatura') + (ja || l.confere || !novas ? '' : ' mesmo assim') + '</button>';
     return html + '</main>';
   }
 
@@ -2026,8 +2043,11 @@
     h += campo('Validade', inTxt('_validade', 'MM/AA', 'inputmode="numeric" maxlength="5" autocomplete="cc-exp"'));
     h += sw('bloqueado', !!f.bloqueado, 'Cartão bloqueado (novo, aguardando desbloqueio)');
     if (f.bloqueado) h += campo('Recebido em (opcional)', inData('recebido_em'));
-    h += campo('Cancelado em (opcional)', inData('cancelado_em'));
-    h += '<span style="font-size:12px;color:var(--suave);line-height:1.45">Bloqueio e validade ficam iguais no Minhas Milhas.</span>';
+    var sit = E.valida(f.cancelado_em) ? 'cancelado' : (f.inativo === true || f.inativo === 'true') ? 'inativo' : 'ativo';   // Leva 8.3.2
+    h += campo('Situação', '<div class="seg" id="segSituacao">' + [['ativo', 'Ativo'], ['inativo', 'Inativo'], ['cancelado', 'Cancelado']].map(function (o) { return '<button type="button" class="' + (sit === o[0] ? 'on' : '') + '" data-a="cartaoSituacao" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>',
+      sit === 'inativo' ? 'Guardado, sem uso: não aparece para lançar compra e vai para o fim da lista.' : sit === 'cancelado' ? 'Parcelas que faltam continuam nas faturas.' : '');
+    if (sit === 'cancelado') h += campo('Cancelado em', inData('cancelado_em'));
+    h += '<span style="font-size:12px;color:var(--suave);line-height:1.45">Bloqueio, validade e situação ficam iguais no Minhas Milhas.</span>';
     h += '<button class="btn lin" data-a="salvarCartao" id="btnSalvar">Salvar</button>' + botaoExcluir('cartoes');
     return h;
   }
@@ -2434,6 +2454,8 @@
     },
     impSalvar: function () {
       var im = st.imp, l = im.leitura, impId = S.novoId('im');
+      if (impAnterior(im.cartao_id, l.mes) && l.itens.some(function (it, i) { return !im.esc[i].ignorar && !repetidasImp()[i]; }) && st.confirmar !== 'reimp') { st.confirmar = 'reimp'; render(); toast('Essa fatura já foi importada — toque de novo para confirmar'); return; }   // Leva 8.3.2
+      st.confirmar = null;
       var escolhas = im.esc.map(function (e) { return Object.assign({}, e, { rateio: e.rateio ? partesRat(e.rateio) : null, extras: (e.extras || []).map(function (x) { return { pessoa_id: x.pessoa_id, valor: E.lerBRL(x.valor_txt) }; }) }); });
       var r = E.compraDaImportacao(S.db, im.cartao_id, l, escolhas, function () { return S.novoId('co'); });
       // Leva 4.1: guarda a data real de vencimento desta fatura e marca a anterior como paga (o pagamento aparece nesta)
@@ -2663,6 +2685,7 @@
     fatAberta: function () { st.fatMes = ''; render(); },
     novoCartao: function () { st.abaBancos = 'cartoes'; abrirFolha('cartao', { cor: CORES[0] }); },
     editCartao: function (d) { st.abaBancos = 'cartoes'; var c = porId('cartoes', d.id); if (c) abrirFolha('cartao', Object.assign({}, c, { pts_txt: E.num(c.pts_por_dolar) ? fmtNum(c.pts_por_dolar) : '', cot_pts_txt: E.num(c.cotacao_pontos) ? fmtNum(c.cotacao_pontos) : '', _validade: validadeTxt(c.validade_mes), sem_limite: c.sem_limite === true || c.sem_limite === 'true', bloqueado: c.bloqueado === true || c.bloqueado === 'true', limite_txt: E.num(c.limite_total) ? brl(c.limite_total) : '', dia_fechamento: c.dia_fechamento === '' ? '' : String(c.dia_fechamento), dia_vencimento: c.dia_vencimento === '' ? '' : String(c.dia_vencimento) })); },
+    cartaoSituacao: function (d) { var f = st.f; f.inativo = d.v === 'inativo'; if (d.v === 'cancelado') { if (!E.valida(f.cancelado_em)) f.cancelado_em = hoje(); } else f.cancelado_em = ''; render(); },   // Leva 8.3.2
     salvarCartao: function () {
       var f = st.f, df = Math.round(E.num(f.dia_fechamento)), dv = Math.round(E.num(f.dia_vencimento));
       var atual = f.id ? porId('cartoes', f.id) : null;
@@ -2674,9 +2697,10 @@
       if (String(f._validade || '').trim() && !vm) { toast('Validade inválida: use MM/AA (ex.: 08/31)'); return; }
       r.bloqueado = !!f.bloqueado; r.recebido_em = r.bloqueado ? (f.recebido_em || '') : ''; r.validade_mes = vm;
       r.funcao = /^(credito|debito|multiplo)$/.test(String(f.funcao || '')) ? f.funcao : (atual ? '' : 'credito');
+      r.cancelado_em = E.valida(f.cancelado_em) ? f.cancelado_em : ''; r.inativo = (f.inativo === true || f.inativo === 'true') && !r.cancelado_em;   // Leva 8.3.2
       var so_debito = r.funcao === 'debito';
       if (so_debito) { r.limite_total = ''; r.dia_fechamento = ''; r.dia_vencimento = ''; }
-      if (!atual ? (r.bloqueado || vm || r.funcao) : (!!(atual.bloqueado === true || atual.bloqueado === 'true') !== r.bloqueado || String(atual.recebido_em || '') !== r.recebido_em || String(atual.validade_mes || '') !== vm || String(atual.funcao || '') !== r.funcao)) r.status_em = new Date().toISOString();
+      if (!atual ? (r.bloqueado || vm || r.funcao || r.cancelado_em || r.inativo) : (!!(atual.bloqueado === true || atual.bloqueado === 'true') !== r.bloqueado || String(atual.recebido_em || '') !== r.recebido_em || String(atual.validade_mes || '') !== vm || String(atual.funcao || '') !== r.funcao || String(atual.cancelado_em || '') !== r.cancelado_em || !!(atual.inativo === true || atual.inativo === 'true') !== r.inativo)) r.status_em = new Date().toISOString();
       else if (!atual) r.status_em = '';
       salvarOuAvisar('cartoes', r, [[!r.nome, 'Informe o nome'], [!so_debito && !(df >= 1 && df <= 31), 'Dia do fechamento de 1 a 31'], [!so_debito && !(dv >= 1 && dv <= 31), 'Dia do vencimento de 1 a 31']], 'Cartão salvo');
     },

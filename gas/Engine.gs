@@ -560,6 +560,8 @@
     itensCartao(db, cartaoId).forEach(function (i) { if (i.tipo === 'compra') g[i.fatura] = r2((g[i.fatura] || 0) + i.valor); });
     return g;
   }
+  /** Leva 8.3.2: cancelado (até hoje) ou inativo (guardado, sem uso) — não aparece para lançar compra */
+  function cartaoForaDeUso(c, hoje) { return !!c && ((valida(c.cancelado_em) && c.cancelado_em <= (hoje || hojeISO())) || bool(c.inativo)); }
   function cartoesAtivos(db, mes) {
     return (db.cartoes || []).filter(function (c) { return vivo(c) && (!c.cancelado_em || !mes || mesDe(c.cancelado_em) >= mes || itensCartao(db, c.id).some(function (i) { return i.fatura >= mes; })); })   // cancelado com parcelas a vencer continua aparecendo
       .sort(function (a, b) { return String(a.nome).localeCompare(String(b.nome), 'pt-BR'); });
@@ -1570,7 +1572,7 @@
     tabelaSalarial: tabelaSalarial, carreira: carreira, truncar: truncar, dataNoMes: dataNoMes,
     rubricaNoMes: rubricaNoMes, fatorAumentos: fatorAumentos, parcelaNoMes: parcelaNoMes, holerite: holerite,
     chaveBanco: chaveBanco, bancoDivideLimite: bancoDivideLimite, grupoLimite: grupoLimite, faturaDaData: faturaDaData, datasFatura: datasFatura, parcelas: parcelas, itensCartao: itensCartao, fatura: fatura, limiteCartao: limiteCartao,
-    gastosPorMes: gastosPorMes, cartoesAtivos: cartoesAtivos, pagamentoFatura: pagamentoFatura,
+    gastosPorMes: gastosPorMes, cartoesAtivos: cartoesAtivos, cartaoForaDeUso: cartaoForaDeUso, pagamentoFatura: pagamentoFatura,
     alvoAumento: alvoAumento, aplicaNaRubrica: aplicaNaRubrica, ferias: ferias,
     MOEDAS: MOEDAS, IOF_CARTAO_EXTERIOR: IOF_CARTAO_EXTERIOR, moedaOk: moedaOk, fmtMoeda: fmtMoeda, cotacoes: cotacoes, cotacao: cotacao, emReais: emReais,
     saldosConta: saldosConta, totalContas: totalContas, valorCompraEmReais: valorCompraEmReais,
