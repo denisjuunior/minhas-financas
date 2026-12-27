@@ -468,3 +468,15 @@ button.link{background:none;border:none;color:var(--pri);font:inherit;font-weigh
 .grade-ir>div{background:#fff;border:1px solid var(--linha);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:3px} .grade-ir small{font-size:12px;color:var(--suave)} .grade-ir b{font-size:16px}
 .det-ir{background:#fff;border:1px solid var(--linha);border-radius:12px;padding:10px 12px;margin-bottom:8px} .det-ir summary{cursor:pointer;font-weight:600;font-size:14px}
 .tab-ir{display:flex;flex-direction:column;font-size:13px;margin-top:8px} .tab-ir>div{display:grid;grid-template-columns:1.1fr 1fr 0.8fr 0.9fr;gap:6px;padding:5px 0;border-top:1px solid var(--linha)} .tab-ir>div span:not(:first-child){text-align:right} .tab-ir .cab{color:var(--suave);font-size:11.5px;border-top:none}
+/* Leva 10.1: editor da linha importada em blocos */
+.ed2{display:flex;flex-direction:column;gap:10px;background:var(--fundo2);border-radius:14px;padding:12px;margin:4px 0 8px}
+.ed-sec{background:#fff;border:1px solid var(--linha);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.ed-tit{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:26px}
+.ed-tit>span{font-size:11.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--pri)}
+.ed-dica{font-size:11.5px;color:var(--suave)}
+.seg.mini{display:inline-flex;width:auto} .seg.mini button{padding:4px 12px;font-size:12.5px;min-height:0;height:28px}
+.rateio.compacto{border:none;padding:0;background:none;margin:0}
+.rateio .rt-auto{background:#F3F8F5;border-style:dashed}
+.ed-rod{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.btn.perigo{color:var(--neg);border-color:#F1C9C2}
+@media (min-width:900px){ .ed2{display:grid;grid-template-columns:1fr 1fr;align-items:start} .ed2 .ed-rod{grid-column:1/-1} .ed2 #secCatImp,.ed2 #secIrImp{grid-row:span 2} }

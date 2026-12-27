@@ -55,7 +55,7 @@ try:
         ok('Mãe' in pg.locator('.linha.imp:has-text("MP*ELITE")').inner_text(), 'linha marcada como da Mãe')
         # reembolso: muda a categoria (aprende)
         pg.click('.linha.imp:has-text("Reembolso")'); pg.select_option('#editorImp [data-impcat]', 'cat-outros')
-        pg.click('.linha.imp:has-text("AUTO POSTO")'); pg.click('#editorImp .maisopc summary'); pg.fill('#editorImp [data-impobs]', 'pneu do carro')
+        pg.click('.linha.imp:has-text("AUTO POSTO")'); pg.fill('#editorImp [data-impobs]', 'pneu do carro')
         # parte da pessoa em reais (padrão): 160,00 de 199,25
         pg.select_option('#editorImp [data-imppes]', label='Mãe')
         ok(pg.locator('#editorImp [data-impval]').count() == 1, 'parte da pessoa vem em R$ (pode trocar para %)')
@@ -68,10 +68,9 @@ try:
         ok(abs(float(pg.input_value('#editorImp [data-imppct]').replace(',', '.')) - 80.30) < 0.01, 'em %: 80,30%')
         pg.select_option('#editorImp [data-imppes]', '')   # volta a ser minha
         # dividir em categorias: ChatGPT 41,39 = 30,00 assinaturas + o resto trabalho
-        pg.click('.linha.imp:has-text("OPENAI")'); pg.click('#editorImp .maisopc summary'); pg.click('#editorImp [data-a="rtLigar"]')
+        pg.click('.linha.imp:has-text("OPENAI")'); pg.click('#editorImp [data-a="rtLigar"]')
         pg.click('[data-rtval$=":0"]'); pg.keyboard.type('3000'); pg.select_option('[data-rtcat$=":1"]', 'cat-trabalho')
-        ok('Falta dividir 11,39' in pg.locator('.rtfalta').inner_text(), 'mostra quanto falta dividir')
-        pg.click('[data-rtval$=":1"]'); pg.keyboard.type('1139')
+        ok(pg.locator('[data-rtval$=":1"]').input_value() == '11,39', 'a última categoria recebe a diferença sozinha (Leva 10.1)')
         ok('Confere' in pg.locator('.rtfalta').inner_text(), 'divisão confere com o valor da linha')
         pg.click('.linha.imp:has-text("OPENAI")')
         ok('Trabalho' in pg.locator('.linha.imp:has-text("OPENAI")').inner_text() and 'Assinaturas' in pg.locator('.linha.imp:has-text("OPENAI")').inner_text(), 'linha mostra as duas categorias')

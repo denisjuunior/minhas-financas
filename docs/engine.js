@@ -826,7 +826,7 @@
       var somaDiv = r2(div.reduce(function (s0, x) { return s0 + x.valor; }, 0));
       novas.push({ id: idNovo ? idNovo() : 'imp-' + i, data: it.data, descricao: it.descricao, valor: total, parcelas: rest, cartao_id: cartaoId, origem: 'importacao',
         fatura_mes: leitura.mes, parcela_ini: rest > 1 || de > 1 ? n : 1, parcela_total: rest > 1 || de > 1 ? de : 1, tipo: it.tipo || 'compra',
-        ir_tipo: e.ir_tipo || '', ir_prestador: e.ir_tipo ? e.ir_prestador || '' : '', ir_doc: e.ir_tipo ? e.ir_doc || '' : '', ir_beneficiario: e.ir_tipo ? e.ir_beneficiario || '' : '',
+        ir_tipo: e.ir_tipo || '', ir_cat: e.ir_tipo && rat && e.ir_cat !== 'tudo' ? (e.ir_cat && rat.some(function (p) { return p.categoria_id === e.ir_cat; }) ? e.ir_cat : ((e.rateio || [])[0] || {}).categoria_id || '') : '', ir_prestador: e.ir_tipo ? e.ir_prestador || '' : '', ir_doc: e.ir_tipo ? e.ir_doc || '' : '', ir_beneficiario: e.ir_tipo ? e.ir_beneficiario || '' : '',
         categoria_id: rat ? rat[0].categoria_id : (e.categoria_id || ''), rateio: rat ? JSON.stringify(rat) : '', pessoa_id: div.length ? div[0].pessoa_id : '', pessoa_valor: div.length ? somaDiv : '', divisao: div.length > 1 ? JSON.stringify(div) : '', fantasia: String(e.fantasia || '').trim(), chave: ch, final: it.final || '', obs: String(e.obs || '').trim(),
         moeda: it.moeda || '', valor_moeda: it.valor_moeda ? r2(it.valor_moeda * rest) : '', cotacao: it.cotacao || '' });
     });
@@ -1057,6 +1057,13 @@
   /** Relatório do IR de um ano-calendário: o que você pagou no ano em cada tipo de dedução.
       Compra no cartão conta quando a fatura vence (é quando você paga); a parte de outra pessoa fica de fora.
       Despesa paga fora do cartão (PIX, boleto) conta na data. */
+  /** Leva 10.1: compra dividida em categorias com "ir_cat": só a fração daquela categoria vai para o IR. */
+  function fracaoIR(k) {
+    if (!k || !k.ir_cat || !k.rateio) return 1;
+    var rt = json(k.rateio, null); if (!rt || !rt.length) return 1;
+    var tot = rt.reduce(function (s0, p) { return s0 + num(p.valor); }, 0), parte = rt.filter(function (p) { return p.categoria_id === k.ir_cat; }).reduce(function (s0, p) { return s0 + num(p.valor); }, 0);
+    return tot > 0 && parte > 0 ? parte / tot : 1;
+  }
   function relatorioIR(db, ano) {
     ano = String(ano);
     var por = {}, linhas = [];
@@ -1067,6 +1074,7 @@
         var venc = datasFatura(c, i.fatura, db).vencimento; if (venc.slice(0, 4) !== ano) return;
         var v = i.valor;
         if (k.pessoa_id && num(k.pessoa_valor)) v = r2(v - (parcelas(num(k.pessoa_valor), k.parcelas)[i.n - (num(k.parcela_ini) || 1)] || 0));
+        v = r2(v * fracaoIR(k));   // Leva 10.1: dividida em categorias → só a parte escolhida vai para o IR
         var a = agg[k.id] || (agg[k.id] = { origem: 'cartao', id: k.id, cartao: c.nome, data: k.data, descricao: k.descricao, obs: k.obs || '', tipo: k.ir_tipo, prestador: k.ir_prestador || '', doc: k.ir_doc || '',
           beneficiario: k.ir_beneficiario || '', anexos: k.ir_anexo || '', valor: 0, parcelas: [] });
         a.valor = r2(a.valor + v); if (i.total > 1) a.parcelas.push(i.n + '/' + i.total);
@@ -1405,7 +1413,7 @@
         var f = fatura(db, c.id, m, hoje), pg = pagamentoFatura(db, c.id, m);
         if (!(f.total > 0) || (pg && bool(pg.paga))) return;
         var venc = datasFatura(c, m, db).vencimento; if (venc > ateIso) return;
-        out.push({ origem: 'fatura', id: c.id + '|' + m, cartao_id: c.id, mes: m, descricao: 'Fatura ' + c.nome + ' · ' + mesBR(m), valor: f.total, vencimento: venc, categoria_id: '' });
+        out.push({ origem: 'fatura', id: c.id + '|' + m, cartao_id: c.id, mes: m, descricao: 'Fatura ' + c.nome + ' · ' + mesBR(m), valor: f.total, vencimento: venc, categoria_id: '', tarefa_id: (f.pagamento && f.pagamento.tarefa_id) || '' });
       });
     });
     out = out.filter(function (x) { return x.vencimento && x.vencimento <= ateIso; });
@@ -1816,7 +1824,7 @@
     taxaImplicita: taxaImplicita, parcelaPrice: parcelaPrice, situacaoEmprestimo: situacaoEmprestimo, TIPOS_EMP: TIPOS_EMP,
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
     CATEGORIAS_PADRAO: CATEGORIAS_PADRAO, chaveLoja: chaveLoja, categorias: categorias, chaveNomeCat: chaveNomeCat, categoriaDuplicada: categoriaDuplicada, categoriasDuplicadas: categoriasDuplicadas, juntarCategorias: juntarCategorias, usosCategoria: usosCategoria, sugerir: sugerir, chaveCompra: chaveCompra, compraDaImportacao: compraDaImportacao,
-    rateioValido: rateioValido, rateioDe: rateioDe, TIPOS_MOV: TIPOS_MOV, contasAPagar: contasAPagar, jurosContasCartao: jurosContasCartao, quitacao: quitacao, textoLembrete: textoLembrete, TIPOS_INV: TIPOS_INV, TAXA_REF_PADRAO: TAXA_REF_PADRAO, taxaRef: taxaRef, situacaoInvest: situacaoInvest, carteira: carteira, previsaoInvest: previsaoInvest, recorrenteAtiva: recorrenteAtiva, recorrenteDaCompra: recorrenteDaCompra, valorRec: valorRec, recorrenteLancada: recorrenteLancada, recorrentesPrevistas: recorrentesPrevistas, recorrenteDe: recorrenteDe, compraDaRecorrente: compraDaRecorrente, resumoRecorrentes: resumoRecorrentes, parcelasEmprestimo: parcelasEmprestimo, turnoRodizio: turnoRodizio, rodizioDaCompra: rodizioDaCompra, rodizioLancado: rodizioLancado, compraDoRodizio: compraDoRodizio, resumoBolao: resumoBolao, boloes: boloes, catBolao: catBolao, participantesBolao: participantesBolao, pessoaPorNome: pessoaPorNome, chaveMov: chaveMov, valorMovBRL: valorMovBRL, sugerirMov: sugerirMov, movimentosDaImportacao: movimentosDaImportacao, gastosContasMes: gastosContasMes, dataBase: dataBase, dividasCartao: dividasCartao, partesPessoas: partesPessoas, raizCategoria: raizCategoria, buscar: buscar, itensCategoria: itensCategoria, dicasMes: dicasMes, TIPOS_IR: TIPOS_IR, docOk: docOk, relatorioIR: relatorioIR, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
+    rateioValido: rateioValido, fracaoIR: fracaoIR, rateioDe: rateioDe, TIPOS_MOV: TIPOS_MOV, contasAPagar: contasAPagar, jurosContasCartao: jurosContasCartao, quitacao: quitacao, textoLembrete: textoLembrete, TIPOS_INV: TIPOS_INV, TAXA_REF_PADRAO: TAXA_REF_PADRAO, taxaRef: taxaRef, situacaoInvest: situacaoInvest, carteira: carteira, previsaoInvest: previsaoInvest, recorrenteAtiva: recorrenteAtiva, recorrenteDaCompra: recorrenteDaCompra, valorRec: valorRec, recorrenteLancada: recorrenteLancada, recorrentesPrevistas: recorrentesPrevistas, recorrenteDe: recorrenteDe, compraDaRecorrente: compraDaRecorrente, resumoRecorrentes: resumoRecorrentes, parcelasEmprestimo: parcelasEmprestimo, turnoRodizio: turnoRodizio, rodizioDaCompra: rodizioDaCompra, rodizioLancado: rodizioLancado, compraDoRodizio: compraDoRodizio, resumoBolao: resumoBolao, boloes: boloes, catBolao: catBolao, participantesBolao: participantesBolao, pessoaPorNome: pessoaPorNome, chaveMov: chaveMov, valorMovBRL: valorMovBRL, sugerirMov: sugerirMov, movimentosDaImportacao: movimentosDaImportacao, gastosContasMes: gastosContasMes, dataBase: dataBase, dividasCartao: dividasCartao, partesPessoas: partesPessoas, raizCategoria: raizCategoria, buscar: buscar, itensCategoria: itensCategoria, dicasMes: dicasMes, TIPOS_IR: TIPOS_IR, docOk: docOk, relatorioIR: relatorioIR, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
     TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, informeIR: informeIR, selicAtual: selicAtual, lerTabelaIRPF: lerTabelaIRPF, compararIRPF: compararIRPF, registrosIRPF: registrosIRPF, faixasValidas: faixasValidas, impostoTabela: impostoTabela, cmpVersao: cmpVersao
   };
 });

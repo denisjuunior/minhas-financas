@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.25.0';
+var VERSAO_API = '1.26.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -36,9 +36,9 @@ var TABELAS = {
                       'fatura_mes', 'parcela_ini', 'parcela_total', 'tipo', 'categoria_id', 'pessoa_id', 'pessoa_valor', 'chave', 'final', 'importacao_id',
                       'rateio',   // Leva 4.1: compra dividida em categorias (JSON)
                       'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'ir_anexo',   // Leva 4.2: imposto de renda
-                      'divisao', 'fantasia', 'rodizio_id', 'recorrente_id', 'conta_pagar_id'],   // Leva 4.4: dividida entre várias pessoas (JSON) e nome fantasia   // Leva 4: importação de faturas, categoria e parte de outra pessoa
+                      'divisao', 'fantasia', 'rodizio_id', 'recorrente_id', 'conta_pagar_id', 'ir_cat'],   // Leva 4.4: dividida entre várias pessoas (JSON) e nome fantasia   // Leva 4: importação de faturas, categoria e parte de outra pessoa
   faturas:           ['id', 'cartao_id', 'mes', 'paga', 'pago_valor', 'pago_em', 'obs', 'atualizado_em', 'excluido',
-                      'vencimento', 'fechamento', 'pontos_creditados'],   // Leva 4.1 (+ pontos creditados pelo programa): datas reais (lidas do PDF), quando o dia do cartão mudou
+                      'vencimento', 'fechamento', 'pontos_creditados', 'tarefa_id'],   // Leva 4.1 (+ pontos creditados pelo programa): datas reais (lidas do PDF), quando o dia do cartão mudou
   // Leva 3.2 — contas correntes com cheque especial
   contas:            ['id', 'banco', 'apelido', 'agencia', 'numero', 'cor', 'limite_especial', 'juros_am', 'dia_cobranca', 'dias_sem_juros', 'iof_dia', 'iof_adicional',
                       'saldo', 'saldo_em', 'negativo_desde', 'obs', 'atualizado_em', 'excluido',
@@ -132,7 +132,10 @@ function doPost(e) {
     r.versao = VERSAO_API;   // o app compara com o API_MIN dele e avisa "Atualize o servidor"
     return json_(r);
   } catch (err) {
-    return json_({ ok: false, erro: err.codigo || 'erro', mensagem: err.mensagem || String(err && err.message || err), versao: VERSAO_API });
+    var msg = String(err && (err.mensagem || err.message) || err);
+    if (!err.codigo && /permiss|permission|autoriza|authoriz/i.test(msg) && /send_mail|tasks|MailApp|script\./i.test(msg))   // Leva 10.1: servidor publicado sem as permissões do appsscript.json
+      return json_({ ok: false, erro: 'sem_autorizacao', mensagem: 'O servidor ainda não tem permissão para ' + (/tasks/i.test(msg) ? 'o Google Tarefas' : 'enviar e-mail') + '. No Apps Script: atualize o appsscript.json, rode "setup", aceite as permissões e publique uma nova versão.', versao: VERSAO_API });
+    return json_({ ok: false, erro: err.codigo || 'erro', mensagem: err.mensagem || msg, versao: VERSAO_API });
   }
 }
 
