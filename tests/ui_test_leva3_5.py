@@ -56,7 +56,7 @@ try:
         valor('#f_limite_txt', '100000'); pg.fill('#f_dia_fechamento', '3'); pg.fill('#f_dia_vencimento', '10')
         pg.click('#contaCartao .chip:has-text("Wise")'); salvar()
         pg.click('#abasBancos [data-v="contas"]')
-        ok('Cartão ligado: Wise' in pg.locator('#listaContas').inner_text(), 'conta mostra o cartão ligado')
+        ok('Wise' in pg.locator('#listaContas .cc-chip').first.inner_text(), 'conta mostra o cartão ligado')
 
         # compra em dólar: US$ 50 × 5,50 + IOF 3,5% = R$ 284,63
         pg.click('.nav .mais'); pg.click('.folha [data-a="novaCompra"]')

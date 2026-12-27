@@ -151,8 +151,8 @@ try:
         lc = pg.locator('#listaComprometido').inner_text()
         ok('1/3' in lc and 'Banco X' not in lc, 'Mês não mistura consignado; parcela da maquininha 1/3')
         ok('Salário líquido' in pg.locator('#listaEntra').inner_text(), 'Mês mostra só o crédito do líquido')
-        ok(pg.locator('#projecao .linha').count() == 12, 'projeção de 12 meses')
-        ok('acaba: Maquininha Stone' in pg.locator('#projecao').inner_text(), 'projeção mostra quando a maquininha acaba')
+        ok(pg.locator('#projecao .hz-col').count() == 12, 'projeção de 12 meses')
+        ok('Maquininha Stone termina em' in pg.locator('#projecao').inner_text(), 'projeção mostra quando a maquininha acaba')
         pg.screenshot(path=f'{OUT}/06-mes.png', full_page=True)
         # navegação de mês
         pg.click('[data-a="mes"][data-d="1"]')

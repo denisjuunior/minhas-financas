@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.12.0';
+var VERSAO_API = '1.14.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -36,7 +36,7 @@ var TABELAS = {
                       'fatura_mes', 'parcela_ini', 'parcela_total', 'tipo', 'categoria_id', 'pessoa_id', 'pessoa_valor', 'chave', 'final', 'importacao_id',
                       'rateio',   // Leva 4.1: compra dividida em categorias (JSON)
                       'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'ir_anexo',   // Leva 4.2: imposto de renda
-                      'divisao', 'fantasia'],   // Leva 4.4: dividida entre várias pessoas (JSON) e nome fantasia   // Leva 4: importação de faturas, categoria e parte de outra pessoa
+                      'divisao', 'fantasia', 'rodizio_id'],   // Leva 4.4: dividida entre várias pessoas (JSON) e nome fantasia   // Leva 4: importação de faturas, categoria e parte de outra pessoa
   faturas:           ['id', 'cartao_id', 'mes', 'paga', 'pago_valor', 'pago_em', 'obs', 'atualizado_em', 'excluido',
                       'vencimento', 'fechamento', 'pontos_creditados'],   // Leva 4.1 (+ pontos creditados pelo programa): datas reais (lidas do PDF), quando o dia do cartão mudou
   // Leva 3.2 — contas correntes com cheque especial
@@ -47,21 +47,25 @@ var TABELAS = {
   categorias:        ['id', 'nome', 'cor', 'ordem', 'atualizado_em', 'excluido', 'pai_id'],   // Leva 4.4: subcategoria
   regras:            ['id', 'loja', 'categoria_id', 'pessoa_id', 'atualizado_em', 'excluido', 'ir_tipo', 'ir_prestador', 'ir_doc', 'fantasia', 'mov_tipo'],   // aprendizado: loja → categoria (e pessoa)
   pessoas:           ['id', 'nome', 'relacao', 'telefone', 'obs', 'atualizado_em', 'excluido', 'saldo_inicial', 'saldo_inicial_em', 'saldo_inicial_obs'],   // Leva 4.3: saldo antes do início do controle
-  pessoa_lanc:       ['id', 'pessoa_id', 'data', 'tipo', 'valor', 'conta_id', 'obs', 'atualizado_em', 'excluido'],   // tipo: recebi | emprestei
+  pessoa_lanc:       ['id', 'pessoa_id', 'data', 'tipo', 'valor', 'conta_id', 'obs', 'atualizado_em', 'excluido', 'parcelas', 'primeira'],   // tipo: recebi | emprestei
   // Leva 4.2 — despesas pagas fora do cartão (PIX, boleto, dinheiro)
   despesas:          ['id', 'data', 'descricao', 'valor', 'categoria_id', 'conta_id', 'obs', 'atualizado_em', 'excluido', 'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'ir_anexo', 'fantasia'],
   importacoes:       ['id', 'cartao_id', 'mes', 'banco', 'vencimento', 'total', 'soma', 'linhas', 'novas', 'repetidas', 'arquivo', 'atualizado_em', 'excluido', 'conta_id'],
   // Leva 5 — lançamentos dos extratos das contas (valor com sinal: + entrou, - saiu)
-  movimentos:        ['id', 'conta_id', 'data', 'descricao', 'detalhe', 'valor', 'tipo', 'categoria_id', 'pessoa_id', 'cartao_id', 'fatura_mes', 'fantasia', 'obs', 'chave', 'importacao_id', 'lanc_id', 'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'atualizado_em', 'excluido', 'moeda']
+  movimentos:        ['id', 'conta_id', 'data', 'descricao', 'detalhe', 'valor', 'tipo', 'categoria_id', 'pessoa_id', 'cartao_id', 'fatura_mes', 'fantasia', 'obs', 'chave', 'importacao_id', 'lanc_id', 'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'atualizado_em', 'excluido', 'moeda', 'bolao_id'],
+  // Leva 5.2 — bolão / vaquinha (participantes: JSON [{ pessoa_id, valor }])
+  boloes:            ['id', 'nome', 'data', 'categoria_id', 'participantes', 'obs', 'encerrado', 'atualizado_em', 'excluido'],
+  // Leva 5.2 — rodízio (assinatura dividida: cada mês um paga; sequencia: JSON ['eu', pessoa_id, …])
+  rodizios:          ['id', 'nome', 'valor', 'dia', 'mes_inicio', 'sequencia', 'cartao_id', 'loja', 'categoria_id', 'ativo', 'obs', 'atualizado_em', 'excluido']
 };
 var NOMES_ABAS = { config: 'Config', tabelas_fiscais: 'Tabelas_Fiscais', rubricas: 'Rubricas', aumentos: 'Aumentos',
   receitas: 'Receitas_Avulsas', emprestimos: 'Emprestimos', emprestimo_pagtos: 'Emprestimo_Pagtos', cartoes: 'Cartoes', compras: 'Compras', faturas: 'Faturas', contas: 'Contas',
-  categorias: 'Categorias', regras: 'Regras_Categoria', pessoas: 'Pessoas', pessoa_lanc: 'Pessoas_Lancamentos', importacoes: 'Importacoes', despesas: 'Despesas', movimentos: 'Movimentos' };
-var CAMPOS_BOOL = { bloqueado: 1, excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1, cobranded: 1, paga: 1, sem_limite: 1 };
+  categorias: 'Categorias', regras: 'Regras_Categoria', pessoas: 'Pessoas', pessoa_lanc: 'Pessoas_Lancamentos', importacoes: 'Importacoes', despesas: 'Despesas', movimentos: 'Movimentos', boloes: 'Boloes', rodizios: 'Rodizios' };
+var CAMPOS_BOOL = { bloqueado: 1, excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1, cobranded: 1, paga: 1, sem_limite: 1, encerrado: 1, ativo: 1 };
 var CAMPOS_NUM = { valor: 1, pct: 1, parte_pct: 1, livro_caixa: 1, parcelas: 1, parcela_valor: 1, taxa_am: 1, cet_am: 1,
   pts_por_dolar: 1, anuidade: 1, anuidade_desc: 1, anuidade_mensal: 1, vip_acessos: 1, limite_total: 1, dia_fechamento: 1, dia_vencimento: 1, pago_valor: 1, quantidade: 1,
   limite_especial: 1, valor_moeda: 1, cotacao: 1, iof_pct: 1, juros_am: 1, dia_cobranca: 1, dias_sem_juros: 1, iof_dia: 1, iof_adicional: 1, saldo: 1,
-  parcela_ini: 1, parcela_total: 1, pessoa_valor: 1, pontos_creditados: 1, cotacao_pontos: 1, saldo_inicial: 1, ordem: 1, total: 1, soma: 1, linhas: 1, novas: 1, repetidas: 1 };
+  parcela_ini: 1, parcela_total: 1, pessoa_valor: 1, pontos_creditados: 1, cotacao_pontos: 1, saldo_inicial: 1, ordem: 1, total: 1, soma: 1, linhas: 1, novas: 1, repetidas: 1, dia: 1 };
 var CAMPOS_DATA = { recebido_em: 1, vigencia: 1, inicio: 1, fim: 1, data: 1, primeira: 1, quitado_em: 1, anuidade_ate: 1, anuidade_inicio: 1, cancelado_em: 1, pago_em: 1, saldo_em: 1, negativo_desde: 1, vencimento: 1, fechamento: 1, saldo_inicial_em: 1 };
 var TIPOS_VALIDOS = {
   tabelas_fiscais: { tipo: { irpf: 1, irpf_redutor: 1, prev_rpps: 1, prev_inss: 1, salarial: 1 } },
@@ -71,7 +75,7 @@ var TIPOS_VALIDOS = {
   compras: { tipo: { compra: 1, credito: 1, encargo: 1, anuidade: 1, saldo: 1 }, ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } },
   pessoa_lanc: { tipo: { recebi: 1, emprestei: 1 } },
   despesas: { ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } },
-  movimentos: { tipo: { gasto: 1, fatura: 1, transferencia: 1, pessoa: 1, emprestimo: 1, receita: 1, salario: 1, estorno: 1, ignorar: 1 }, ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } }
+  movimentos: { tipo: { gasto: 1, fatura: 1, transferencia: 1, pessoa: 1, emprestimo: 1, receita: 1, salario: 1, estorno: 1, bolao: 1, ignorar: 1 }, ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } }
 };
 var LIMITE_CELULA_ = 48000;   // o Sheets aceita no máximo 50.000 caracteres por célula
 
@@ -93,6 +97,7 @@ function doPost(e) {
     else if (req.acao === 'upload') r = upload_(req);
     else if (req.acao === 'cotacoes') r = cotacoes_(req.moedas || []);
     else if (req.acao === 'milhas_sync') r = milhasSync_();
+    else if (req.acao === 'ia_ler') r = iaLer_(req);
     else throw erro_('acao_invalida', 'Ação desconhecida: ' + req.acao + '. O servidor pode estar desatualizado.');
     r.ok = true;
     r.agora = agoraISO_();
@@ -508,4 +513,57 @@ function diagnostico() {
   try { Logger.log('Pasta do Drive: ' + pastaPai_().getName()); } catch (e) { Logger.log('Pasta do Drive: ' + e.mensagem); }
   var p = pull_('');
   Object.keys(p.dados).forEach(function (t) { Logger.log(t + ': ' + p.dados[t].length + ' registros'); });
+}
+
+// ---------------------------------------------------------------- Leva 5.2: leitura de arquivos pela IA (Gemini)
+// A chave fica só em Propriedades do Script: GEMINI_KEY (e, se quiser, GEMINI_MODEL).
+var IA_MIMES_ = { 'application/pdf': 1, 'image/jpeg': 1, 'image/png': 1, 'image/webp': 1, 'image/heic': 1, 'image/heif': 1 };
+var IA_MODELO_PADRAO_ = 'gemini-flash-latest';
+function promptIA_(tipo) {
+  return [
+    'Você lê documentos financeiros brasileiros (extrato de conta corrente ou digital, ou fatura de cartão de crédito) e devolve SÓ um JSON, sem texto fora dele.',
+    tipo === 'extrato' ? 'O usuário espera um EXTRATO DE CONTA.' : tipo === 'fatura' ? 'O usuário espera uma FATURA DE CARTÃO.' : 'Descubra se é extrato de conta ou fatura de cartão.',
+    'Formato:',
+    '{"tipo":"extrato"|"fatura"|"desconhecido","motivo":"se desconhecido, por quê","banco":"nome do banco","moeda":"BRL",',
+    ' "agencia":"","conta":"","de":"AAAA-MM-DD","ate":"AAAA-MM-DD","saldoInicial":numero|null,"saldoFinal":numero|null,',
+    ' "vencimento":"AAAA-MM-DD","total":numero|null,"final":"4 últimos dígitos do cartão",',
+    ' "itens":[{"data":"AAAA-MM-DD","descricao":"","detalhe":"nome de quem pagou/recebeu ou outra informação","valor":numero,"saldo":numero|null,"parcela":1,"parcelas":1,"tipo":"compra|credito|encargo|anuidade","final":""}],',
+    ' "pagamentos":[{"data":"AAAA-MM-DD","valor":numero}]}',
+    'Regras:',
+    '- Números com ponto decimal (1234.56), sem "R$".',
+    '- Extrato: valor positivo = entrou na conta; negativo = saiu. Não inclua linhas de saldo (saldo anterior, saldo do dia, saldo final) como itens: use saldoInicial e saldoFinal.',
+    '- Fatura: compras e encargos positivos; estornos e créditos negativos (tipo credito). O pagamento da fatura anterior NÃO entra em itens: vai em "pagamentos". Compra parcelada: valor da parcela desta fatura, com parcela e parcelas (ex.: 3 de 10).',
+    '- Datas sem ano: deduza o ano pelo período ou vencimento do documento.',
+    '- Não invente lançamentos; se não conseguir ler um valor, deixe a linha de fora.'
+  ].join('\n');
+}
+function iaLer_(req) {
+  var props = PropertiesService.getScriptProperties(), chave = props.getProperty('GEMINI_KEY');
+  if (!chave) throw erro_('sem_ia', 'A leitura por IA precisa da chave GEMINI_KEY em Propriedades do Script (Configurações do projeto › Propriedades do script).');
+  var modelo = props.getProperty('GEMINI_MODEL') || IA_MODELO_PADRAO_, partes = [], nome = String(req.nome || 'arquivo').slice(0, 120);
+  if (req.texto) partes.push({ text: 'Conteúdo do arquivo "' + nome + '":\n' + String(req.texto).slice(0, 300000) });
+  else {
+    if (!IA_MIMES_[req.mime]) throw erro_('ia_formato', 'A IA lê PDF, foto (JPG, PNG, WEBP, HEIC) ou texto (CSV, OFX, TXT).');
+    var b64 = String(req.base64 || '').replace(/^data:[^,]*,/, '');
+    if (!b64) throw erro_('ia_formato', 'Arquivo vazio.');
+    if (b64.length > 14 * 1024 * 1024) throw erro_('anexo_grande', 'Arquivo maior que 10 MB.');
+    partes.push({ inline_data: { mime_type: req.mime, data: b64 } });
+  }
+  partes.push({ text: promptIA_(req.tipo) });
+  var resp = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelo) + ':generateContent', {
+    method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': chave }, muteHttpExceptions: true,
+    payload: JSON.stringify({ contents: [{ role: 'user', parts: partes }], generationConfig: { responseMimeType: 'application/json' } })
+  });
+  var cod = resp.getResponseCode(), corpo = {};
+  try { corpo = JSON.parse(resp.getContentText() || '{}'); } catch (e) { corpo = {}; }
+  if (cod !== 200) throw erro_('ia_falhou', 'A IA não respondeu (' + cod + ')' + (corpo.error && corpo.error.message ? ': ' + String(corpo.error.message).slice(0, 200) : '') + (cod === 404 ? ' — confira o GEMINI_MODEL.' : ''));
+  var txt = ((((corpo.candidates || [])[0] || {}).content || {}).parts || []).map(function (p) { return p.text || ''; }).join('');
+  return { leitura: jsonIA_(txt), modelo: modelo };
+}
+function jsonIA_(txt) {
+  var t = String(txt || '').replace(/^\s*```(?:json)?/i, '').replace(/```\s*$/, '').trim();
+  try { return JSON.parse(t); } catch (e) {}
+  var a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch (e2) {} }
+  throw erro_('ia_falhou', 'A IA respondeu num formato que não consegui ler. Tente de novo.');
 }

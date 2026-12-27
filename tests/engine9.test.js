@@ -1,0 +1,90 @@
+// Leva 5.2: bolão / vaquinha, reembolso no comprometido e leitura pela IA (dados fictícios).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const E = require('../docs/engine.js');
+const I = require('../docs/importar.js');
+
+const base = () => ({
+  pessoas: [{ id: 'pa', nome: 'Ana Exemplo' }, { id: 'pb', nome: 'Beto Exemplo' }, { id: 'pc', nome: 'Caio Exemplo' }],
+  boloes: [{ id: 'b1', nome: 'Mega da Virada', data: '2026-12-16', categoria_id: 'cat-apostas', participantes: JSON.stringify([{ pessoa_id: 'pa', valor: 15 }, { pessoa_id: 'pb', valor: 15 }, { pessoa_id: 'pc', valor: 15 }]) }],
+  movimentos: [
+    { id: 'm1', tipo: 'bolao', bolao_id: 'b1', data: '2026-12-16', valor: 15, pessoa_id: 'pa', descricao: 'PIX RECEBIDO' },
+    { id: 'm2', tipo: 'bolao', bolao_id: 'b1', data: '2026-12-17', valor: 15, pessoa_id: 'pb', descricao: 'PIX RECEBIDO' },
+    { id: 'm3', tipo: 'bolao', bolao_id: 'b1', data: '2026-12-18', valor: -60, descricao: 'PIX ENVIADO', detalhe: 'Loterica exemplo' }
+  ]
+});
+
+test('bolão: arrecadou, pagou, sua cota e quem falta pagar', () => {
+  const r = E.resumoBolao(base(), 'b1');
+  assert.equal(r.arrecadado, 30); assert.equal(r.pago, 60); assert.equal(r.cota, 30);
+  assert.deepEqual(r.faltam.map(p => p.pessoa_id), ['pc']); assert.equal(r.aReceber, 15); assert.equal(r.combinado, 45);
+});
+
+test('bolão no mês: só a cota conta (comprometido e categoria)', () => {
+  const db = base();
+  assert.equal(E.gastosContasMes(db, '2026-12').total, 30);
+  assert.equal(E.gastosPorCategoria(db, '2026-12')['cat-apostas'], 30);
+  assert.equal(E.itensCategoria(db, '2026-12', 'cat-apostas').length, 3);
+});
+
+test('bolão em Me devem: Caio deve 15; Ana e Beto quitaram', () => {
+  const ds = E.devedores(base(), '2026-12-27'), por = Object.fromEntries(ds.map(d => [d.pessoa.id, d.total]));
+  assert.equal(por.pa, 0); assert.equal(por.pb, 0); assert.equal(por.pc, 15);
+  const cb = E.cobrancaMes(base(), 'pc', '2026-12', '2026-12-27');
+  assert.equal(cb.aPagar, 15); assert.match(cb.emprestimos[0].obs, /Bolão · Mega da Virada/);
+});
+
+test('reembolso com categoria abate também do comprometido', () => {
+  const db = { movimentos: [{ id: 'g', tipo: 'gasto', data: '2026-12-05', valor: -100, categoria_id: 'cat-apostas' }, { id: 'e', tipo: 'estorno', data: '2026-12-06', valor: 40, categoria_id: 'cat-apostas' }, { id: 'e2', tipo: 'estorno', data: '2026-12-06', valor: 5 }] };
+  assert.equal(E.gastosContasMes(db, '2026-12').total, 60);
+  assert.equal(E.gastosPorCategoria(db, '2026-12')['cat-apostas'], 60);
+});
+
+test('importação marca o movimento no bolão com quem mandou', () => {
+  const l = { itens: [{ data: '2026-12-16', descricao: 'PIX RECEBIDO', detalhe: 'Ana exemplo', valor: 15 }] };
+  const m = E.movimentosDaImportacao({ movimentos: [] }, 'cc', l, [{ tipo: 'bolao', bolao_id: 'b1', pessoa_id: 'pa', categoria_id: 'cat-x' }]);
+  assert.equal(m.novos[0].bolao_id, 'b1'); assert.equal(m.novos[0].pessoa_id, 'pa'); assert.equal(m.novos[0].categoria_id, '');
+  assert.equal(E.pessoaPorNome(base(), 'REM: ANA EXEMPLO 16/12').id, 'pa');
+});
+
+test('IA: extrato vira leitura com trava, confere e ordem por data', () => {
+  const r = I.daIA({ tipo: 'extrato', banco: 'Banco X', conta: '123', saldoInicial: 100, saldoFinal: 70, itens: [
+    { data: '2026-12-05', descricao: 'Pix enviado', detalhe: 'Loja', valor: -50 }, { data: '28/11/2026', descricao: 'Pix recebido', valor: '20,00' }, { data: 'x', valor: 3 }] }, '2026-12-01');
+  assert.equal(r.ia, true); assert.equal(r.itens.length, 2); assert.equal(r.itens[0].data, '2026-11-28'); assert.ok(r.itens[0].antes);
+  assert.ok(r.confere); assert.equal(r.itens[1].descricao, 'PIX ENVIADO'); assert.equal(r.de, '2026-11-28');
+});
+
+test('IA: fatura com parcelas, crédito negativo e pagamento anterior fora dos itens', () => {
+  const r = I.daIA({ tipo: 'fatura', banco: 'Cartão Y', vencimento: '2027-01-10', total: 280, final: '4321', itens: [
+    { data: '2026-12-02', descricao: 'Loja A', valor: 100, parcela: 3, parcelas: 10 }, { data: '2026-12-03', descricao: 'Estorno B', valor: 20, tipo: 'credito' }, { data: '2026-12-04', descricao: 'Mercado', valor: 200 }],
+    pagamentos: [{ data: '2026-12-10', valor: 500 }] });
+  assert.equal(r.vencimento, '2027-01-10'); assert.equal(r.mes, '2027-01'); assert.ok(r.confere);
+  assert.equal(r.itens[0].n, 3); assert.equal(r.itens[0].de, 10); assert.equal(r.itens[1].valor, -20); assert.equal(r.itens[0].final, '4321');
+  assert.equal(r.pagoAnterior, 500); assert.deepEqual(r.finais, ['4321']);
+  assert.ok(I.daIA({ tipo: 'fatura', itens: [] }).erro);
+  assert.match(I.daIA({ tipo: 'desconhecido', motivo: 'é um cardápio' }).erro, /cardápio/);
+});
+
+test('empréstimo de 250 para pagar em 5x: 50 por mês a partir da 1ª parcela, na cobrança de cada mês', () => {
+  const db = { pessoas: [{ id: 'pj', nome: 'Juliana Exemplo' }], pessoa_lanc: [{ id: 'l1', pessoa_id: 'pj', tipo: 'emprestei', valor: 250, data: '2026-12-27', parcelas: 5, primeira: '2027-01-27' }] };
+  const d = E.devedores(db, '2027-02-10').find(x => x.pessoa.id === 'pj');
+  assert.equal(d.total, 250); assert.equal(d.vencido, 50); assert.equal(d.aVencer, 200); assert.equal(d.saldo, 50);
+  const jan = E.cobrancaMes(db, 'pj', '2027-01', '2027-01-30');
+  assert.equal(jan.totalMes, 50); assert.match(jan.emprestimos[0].obs, /Parcela 1\/5 do empréstimo de 250,00/);
+  assert.equal(E.cobrancaMes(db, 'pj', '2027-05', '2027-05-30').totalMes, 50);
+  assert.equal(E.cobrancaMes(db, 'pj', '2027-06', '2027-06-30').totalMes, 0);
+  const sem = E.parcelasEmprestimo({ id: 'x', tipo: 'emprestei', valor: 100, data: '2026-12-10', parcelas: 3 });
+  assert.deepEqual(sem.map(l => l.data), ['2027-01-10', '2027-02-10', '2027-03-10']); assert.equal(sem.reduce((s, l) => s + l.valor, 0), 100);
+});
+
+test('rodízio do Spotify Família: cada mês um paga 40,90, em ordem, e recomeça', () => {
+  const r = { id: 'rz', nome: 'Spotify Família', valor: 40.9, dia: 5, mes_inicio: '2026-12', sequencia: JSON.stringify(['eu', 'pa', 'pb', 'pc', 'pd', 'pe']), cartao_id: 'c1', loja: 'SPOTIFY', categoria_id: 'cat-assinaturas' };
+  assert.equal(E.turnoRodizio(r, '2026-12'), 'eu'); assert.equal(E.turnoRodizio(r, '2027-01'), 'pa'); assert.equal(E.turnoRodizio(r, '2027-06'), 'eu'); assert.equal(E.turnoRodizio(r, '2026-11'), null);
+  const k = E.compraDoRodizio(r, '2027-01', 'k1');
+  assert.equal(k.pessoa_id, 'pa'); assert.equal(k.pessoa_valor, 40.9); assert.equal(k.data, '2027-01-05'); assert.equal(k.categoria_id, 'cat-assinaturas');
+  assert.equal(E.compraDoRodizio(r, '2026-12', 'k0').pessoa_id, '');
+  const db = { rodizios: [r], compras: [Object.assign({ cartao_id: 'c1' }, k)], cartoes: [{ id: 'c1', nome: 'Visa', dia_fechamento: 20, dia_vencimento: 10 }], pessoas: [{ id: 'pa', nome: 'Ana' }] };
+  assert.ok(E.rodizioLancado(db, r, '2027-01')); assert.ok(!E.rodizioLancado(db, r, '2027-02'));
+  const rz = E.rodizioDaCompra(db, 'PG *SPOTIFY BR', '2027-02-05'); assert.equal(rz.rodizio.id, 'rz'); assert.equal(rz.quem, 'pb');
+  assert.equal(E.devedores(db, '2027-03-01').find(d => d.pessoa.id === 'pa').total, 40.9);
+});

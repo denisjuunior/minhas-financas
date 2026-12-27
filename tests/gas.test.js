@@ -34,6 +34,8 @@ function criarAmbiente(opts = {}) {
     UrlFetchApp: { fetch: (url, o) => {
       if (/awesomeapi|frankfurter|er-api/.test(url)) { (ctx.__cot = ctx.__cot || []).push(url); const r = opts.cot ? opts.cot(url) : { USDBRL: { bid: '5.4321', create_date: '2026-12-26 10:00:00' }, EURBRL: { bid: '6.10', create_date: '2026-12-26 10:00:00' }, GBPBRL: { bid: '7.2', create_date: '2026-12-26' } };
         return { getResponseCode: () => r.__codigo || 200, getContentText: () => JSON.stringify(r) }; }
+      if (/generativelanguage/.test(url)) { const corpo = JSON.parse(o.payload); (ctx.__ia = ctx.__ia || []).push({ url, corpo, o }); const r = opts.ia ? opts.ia(corpo, url) : { candidates: [{ content: { parts: [{ text: '{"tipo":"extrato","itens":[]}' }] } }] };
+        return { getResponseCode: () => r.__codigo || 200, getContentText: () => r.__texto != null ? r.__texto : JSON.stringify(r) }; }
       if (/milhas/.test(url)) { const corpo = JSON.parse(o.payload); (ctx.__milhas = ctx.__milhas || []).push({ url, corpo, o }); const r = opts.milhas ? opts.milhas(corpo) : { ok: true };
         return { getResponseCode: () => r.__codigo || 200, getContentText: () => r.__texto != null ? r.__texto : JSON.stringify(r) }; }
       fetches.push(url); const tok = decodeURIComponent(url.split('id_token=')[1]); const info = opts.tokens && opts.tokens[tok];
@@ -81,7 +83,7 @@ test('Engine.gs é a mesma cópia do docs/engine.js', () => {
 test('setup cria as abas, cabeçalhos, tabelas fiscais e configuração; rodar de novo não duplica', () => {
   const g = amb();
   g.setup();
-  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Cartoes', 'Categorias', 'Compras', 'Config', 'Contas', 'Despesas', 'Emprestimo_Pagtos', 'Emprestimos', 'Faturas', 'Importacoes', 'Movimentos', 'Pessoas', 'Pessoas_Lancamentos', 'Receitas_Avulsas', 'Regras_Categoria', 'Rubricas', 'Tabelas_Fiscais']);
+  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Boloes', 'Cartoes', 'Categorias', 'Compras', 'Config', 'Contas', 'Despesas', 'Emprestimo_Pagtos', 'Emprestimos', 'Faturas', 'Importacoes', 'Movimentos', 'Pessoas', 'Pessoas_Lancamentos', 'Receitas_Avulsas', 'Regras_Categoria', 'Rodizios', 'Rubricas', 'Tabelas_Fiscais']);
   assert.equal(g.__props.PLANILHA_ID, 'ss1');
   const r = g.post({ token: 'T-OK', acao: 'pull' });
   assert.equal(r.ok, true);
@@ -458,4 +460,30 @@ test('Leva 4.2: despesa paga fora do cartão e compra com imposto de renda; tipo
   assert.equal(JSON.parse(d.despesas[0].ir_anexo).nome, 'recibo.pdf');
   assert.equal(d.compras[0].ir_tipo, 'saude');
   assert.equal(g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'despesas', registro: { id: 'd2', data: '2026-05-10', descricao: 'x', valor: 1, ir_tipo: 'academia', atualizado_em: ts() } }] }).ok, false);
+});
+
+test('Leva 5.2: leitura pela IA — chave só nas Propriedades, modelo configurável, JSON com cercas', () => {
+  const g = amb({ ia: () => ({ candidates: [{ content: { parts: [{ text: '```json\n{"tipo":"fatura","vencimento":"2027-01-10","itens":[]}\n```' }] } }] }) }); g.setup();
+  assert.match(g.post({ token: 'T-OK', acao: 'ia_ler', mime: 'application/pdf', base64: 'AAAA' }).mensagem, /GEMINI_KEY/);
+  g.__props.GEMINI_KEY = 'k-teste';
+  const r = g.post({ token: 'T-OK', acao: 'ia_ler', mime: 'application/pdf', base64: 'AAAA', nome: 'x.pdf', tipo: 'fatura' });
+  assert.equal(r.ok, true); assert.equal(r.leitura.tipo, 'fatura'); assert.equal(r.leitura.vencimento, '2027-01-10');
+  const chamada = g.__ia[0];
+  assert.match(chamada.url, /models\/gemini-flash-latest:generateContent/);
+  assert.equal(chamada.o.headers['x-goog-api-key'], 'k-teste'); assert.ok(!/k-teste/.test(chamada.url), 'a chave não vai na URL');
+  assert.equal(chamada.corpo.contents[0].parts[0].inline_data.mime_type, 'application/pdf');
+  assert.match(chamada.corpo.contents[0].parts[1].text, /FATURA DE CARTÃO/);
+  g.__props.GEMINI_MODEL = 'outro-modelo';
+  g.post({ token: 'T-OK', acao: 'ia_ler', texto: 'data;valor', nome: 'a.csv' });
+  assert.match(g.__ia[1].url, /outro-modelo/); assert.match(g.__ia[1].corpo.contents[0].parts[0].text, /data;valor/);
+  assert.match(g.post({ token: 'T-OK', acao: 'ia_ler', mime: 'application/zip', base64: 'AAAA' }).mensagem, /PDF, foto/);
+  const h = amb({ ia: () => ({ __codigo: 404, error: { message: 'model not found' } }) }); h.setup(); h.__props.GEMINI_KEY = 'k';
+  assert.match(h.post({ token: 'T-OK', acao: 'ia_ler', mime: 'image/png', base64: 'AAAA' }).mensagem, /404.*GEMINI_MODEL/);
+});
+
+test('Leva 5.2: bolões e movimento tipo bolão passam na validação', () => {
+  const g = amb(); g.setup();
+  const r = g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'boloes', registro: { id: 'b1', nome: 'Mega da Virada', data: '2026-12-18', participantes: '[]', encerrado: false, atualizado_em: ts() } },
+    { tabela: 'movimentos', registro: { id: 'm1', conta_id: 'c', data: '2026-12-18', descricao: 'PIX', valor: 15, tipo: 'bolao', bolao_id: 'b1', atualizado_em: ts() } }] });
+  assert.equal(r.ok, true, r.mensagem);
 });

@@ -1,6 +1,6 @@
 /* Minhas Finanças — service worker: abre na hora e funciona sem internet. Troque VERSAO e os ?v= a cada leva. */
-var VERSAO = 'mf-v27';
-var ARQUIVOS = ['./', 'index.html', 'app.css?v=27', 'config.js?v=27', 'engine.js?v=27', 'importar.js?v=27', 'store.js?v=27', 'app.js?v=27', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/favicon-32.png', 'icons/icon-512.png'];
+var VERSAO = 'mf-v29';
+var ARQUIVOS = ['./', 'index.html', 'app.css?v=29', 'config.js?v=29', 'engine.js?v=29', 'importar.js?v=29', 'store.js?v=29', 'app.js?v=29', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/favicon-32.png', 'icons/icon-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(VERSAO).then(function (c) { return c.addAll(ARQUIVOS); }).then(function () { return self.skipWaiting(); }));
 });
@@ -15,7 +15,7 @@ self.addEventListener('fetch', function (e) {
       var arq = fd.get('arquivo') || fd.getAll('arquivo')[0];
       if (!arq || !arq.size) return Response.redirect('./?compartilhado=vazio', 303);
       return caches.open('mf-compartilhado').then(function (c) {
-        return c.put('./compartilhado.pdf', new Response(arq, { headers: { 'Content-Type': 'application/pdf', 'X-Nome': encodeURIComponent(arq.name || 'fatura.pdf') } }));
+        return c.put('./compartilhado.pdf', new Response(arq, { headers: { 'Content-Type': arq.type || 'application/pdf', 'X-Nome': encodeURIComponent(arq.name || 'fatura.pdf') } }));
       }).then(function () { return Response.redirect('./?compartilhado=1', 303); });
     }).catch(function () { return Response.redirect('./?compartilhado=erro', 303); }));
     return;

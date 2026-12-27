@@ -38,7 +38,19 @@
           "name": "arquivo",
           "accept": [
             "application/pdf",
-            ".pdf"
+            ".pdf",
+            "image/*",
+            ".jpg",
+            ".jpeg",
+            ".png",
+            ".webp",
+            ".heic",
+            "text/csv",
+            ".csv",
+            "text/plain",
+            ".txt",
+            ".ofx",
+            "application/x-ofx"
           ]
         }
       ]

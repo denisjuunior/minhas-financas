@@ -40,3 +40,21 @@ def gerar_wise(caminho):
     t(42, 510, 'Tarifa de serviços dos Investimentos de GBP'); t(468, 510, '-0,02'); t(534, 510, '66,40')
     t(42, 523, '2 de dezembro de 2026 | Transação: ACCRUAL-1', 8)
     t(44, 600, 'Ativo'); t(81, 600, 'Empresa de investimento'); c.save()
+
+def gerar_bolao(caminho):
+    """Extrato fictício (layout do app Santander) com um bolão: 3 PIX de R$ 15 da galera e o jogo de R$ 60 na lotérica."""
+    c = canvas.Canvas(caminho, pagesize=A4); H = A4[1]
+    def t(x, y, s, tam=9): c.setFont('Helvetica', tam); c.drawString(x, H - y, s)
+    t(40, 40, 'EXTRATO DE CONTA', 14); t(40, 60, 'Agência: 0001 | Conta: 12.345678.9'); t(40, 72, 'Período: 01/12/2026 a 20/12/2026')
+    for x, s in [(48, 'Saldo inicial'), (177, 'Entradas'), (306, 'Saídas'), (434, 'Saldo final')]: t(x, 92, s)
+    for x, s in [(48, 'R$ 100,00'), (177, 'R$ 45,00'), (306, 'R$ 60,00'), (434, 'R$ 85,00')]: t(x, 104, s)
+    t(40, 124, 'DETALHE DOS MOVIMENTOS', 11)
+    movs = [('Pix enviado', '18/12/2026', '-R$ 60,00', 'R$ 85,00', 'Loterica exemplo'),
+            ('Pix recebido', '17/12/2026', 'R$ 15,00', 'R$ 145,00', 'Caio exemplo'),
+            ('Pix recebido', '16/12/2026', 'R$ 15,00', 'R$ 130,00', 'Beto exemplo'),
+            ('Pix recebido', '16/12/2026', 'R$ 15,00', 'R$ 115,00', 'Ana exemplo')]
+    y = 144
+    for desc, data, val, saldo, det in movs:
+        t(44, y, 'Dia ' + data, 10); y += 16
+        t(112, y, desc); y += 10; t(40, y, data); t(416, y, val); t(505, y, saldo); y += 10; t(112, y, det, 8); y += 16
+    t(542, 820, '1/1'); c.save()

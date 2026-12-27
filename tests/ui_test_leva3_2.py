@@ -44,11 +44,11 @@ try:
         salvar()
         ok(pg.evaluate("MFStore.db.contas[0].saldo") == -500, 'saldo gravado como -500')
         # reabrir: continua negativo; trocar pela opção também funciona
-        pg.click('.nav [data-t="cartoes"]'); pg.click('#listaContas .cc')
+        pg.click('.nav [data-t="cartoes"]'); pg.click('#listaContas .conta-card')
         ok(pg.input_value('#f_saldo_txt') == '-500,00', 'reaberta: saldo continua negativo')
         pg.click('.folha [data-f="negativo"][data-v="nao"]'); salvar()
         ok(pg.evaluate("MFStore.db.contas[0].saldo") == 500, 'opção "Positivo" volta o sinal')
-        pg.click('#listaContas .cc'); pg.click('.folha [data-f="negativo"][data-v="sim"]'); salvar()
+        pg.click('#listaContas .conta-card'); pg.click('.folha [data-f="negativo"][data-v="sim"]'); salvar()
         ok(pg.evaluate("MFStore.db.contas[0].saldo") == -500, 'opção "Negativo" deixa negativo')
         pg.click('.nav [data-t="cartoes"]')
         txt = pg.locator('#listaContas').inner_text()
@@ -65,7 +65,7 @@ try:
         salvar()
         ok('Conta salário' in pg.locator('#listaDividas').inner_text(), 'dívida mostra a conta')
         pg.click('.nav [data-t="cartoes"]')
-        ok('1 empréstimo(s) neste banco' in pg.locator('#listaContas').inner_text(), 'conta mostra os empréstimos do banco')
+        ok('1 empréstimo' in pg.locator('#listaContas').inner_text(), 'conta mostra os empréstimos do banco')
 
         # férias
         if os.path.exists(FIX):

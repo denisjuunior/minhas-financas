@@ -353,6 +353,40 @@
     else { r.saldoInicial = saldoAtual; r.saldoFinal = saldoAtual; r.confereExtra = !itens.length; }
     return r;
   }
+  /* ---------------- Leva 5.2: leitura pela IA (qualquer banco ou formato) ---------------- */
+  function dataIA(s) { s = String(s || '').trim(); var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s); if (m) return m[0]; m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(s); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; }
+  function numIA(v) { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number') return isFinite(v) ? r2(v) : null; var n = numBR(v); if (n != null) return n; var x = Number(String(v).replace(/[^\d.\-]/g, '')); return isFinite(x) && /\d/.test(String(v)) ? r2(x) : null; }
+  /** Transforma a resposta da IA (JSON) numa leitura igual à dos leitores próprios: extrato ou fatura. */
+  function daIA(j, desde) {
+    if (!j || typeof j !== 'object') return { erro: 'A IA não devolveu dados.' };
+    var itens0 = Array.isArray(j.itens) ? j.itens : [];
+    if (j.tipo === 'extrato') {
+      var its = itens0.map(function (it) { return { data: dataIA(it.data), descricao: String(it.descricao || 'Movimento').slice(0, 120), detalhe: String(it.detalhe || '').slice(0, 120), valor: numIA(it.valor), saldo: numIA(it.saldo) }; })
+        .filter(function (it) { return it.data && it.valor != null && it.valor !== 0; });
+      its = its.map(function (it, i) { it._i = i; return it; }).sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : a._i - b._i; });
+      its.forEach(function (it) { delete it._i; });
+      var r = { banco: 'ia', bancoNome: String(j.banco || 'Banco').slice(0, 40), modelo: 'lido pela IA', moeda: /^[A-Z]{3}$/.test(j.moeda || '') ? j.moeda : 'BRL', agencia: String(j.agencia || ''), conta: String(j.conta || ''),
+        de: dataIA(j.de) || (its[0] || {}).data || '', ate: dataIA(j.ate) || (its[its.length - 1] || {}).data || '', saldoInicial: numIA(j.saldoInicial), saldoFinal: numIA(j.saldoFinal), itens: its, ia: true };
+      return finalizarExtrato(r, desde);
+    }
+    if (j.tipo === 'fatura') {
+      var venc = dataIA(j.vencimento);
+      if (!venc) return { erro: 'A IA não achou o vencimento desta fatura.' };
+      var TIP = { compra: 1, credito: 1, encargo: 1, anuidade: 1 };
+      var fi = itens0.map(function (it) {
+        var v = numIA(it.valor), n = Math.max(1, Math.round(num0(it.parcela)) || 1), de = Math.max(n, Math.round(num0(it.parcelas)) || 1), tipo = TIP[it.tipo] ? it.tipo : (v < 0 ? 'credito' : 'compra');
+        if (tipo === 'credito' && v > 0) v = -v;
+        return { data: dataIA(it.data) || venc, descricao: String(it.descricao || 'Lançamento').replace(/\s+/g, ' ').trim().toLocaleUpperCase('pt-BR').slice(0, 120), valor: v, n: n, de: de, tipo: tipo, final: String(it.final || j.final || '').replace(/\D/g, '').slice(-4) };
+      }).filter(function (it) { return it.valor != null && it.valor !== 0; });
+      var total = numIA(j.total), soma = r2(fi.reduce(function (s0, it) { return s0 + it.valor; }, 0)), finais = [];
+      fi.forEach(function (it) { if (it.final && finais.indexOf(it.final) < 0) finais.push(it.final); });
+      var pags = (Array.isArray(j.pagamentos) ? j.pagamentos : []).map(function (p) { return { data: dataIA(p.data) || venc, valor: Math.abs(numIA(p.valor) || 0) }; }).filter(function (p) { return p.valor > 0; });
+      return { banco: 'ia', bancoNome: String(j.banco || 'Cartão').slice(0, 40), vencimento: venc, mes: venc.slice(0, 7), total: total, soma: soma, confere: total != null && Math.abs(soma - total) < 0.015, diferenca: total == null ? null : r2(total - soma),
+        finais: finais, itens: fi, pagamentos: pags, pagoAnterior: r2(pags.reduce(function (s0, p) { return s0 + p.valor; }, 0)), ia: true };
+    }
+    return { erro: 'A IA não reconheceu este arquivo como extrato nem como fatura' + (j.motivo ? ': ' + String(j.motivo).slice(0, 160) : '.') };
+  }
+  function num0(v) { var n = Number(v); return isFinite(n) ? n : 0; }
   /** Lê um extrato de conta em PDF. desde (AAAA-MM-DD): só devolve como "novos" os lançamentos a partir dessa data (trava do início do controle). */
   function lerExtrato(paginas, desde) {
     var ls = linhas(paginas), tudo = ls.map(function (l) { return l.texto; }).join('\n'), r = null;
@@ -364,6 +398,10 @@
     else if (/Bradesco/i.test(tudo) && /Extrato de:/i.test(tudo)) r = extratoBradesco(ls);
     else if (/EXTRATO DE CONTA/i.test(tudo) && /DETALHE DOS MOVIMENTOS/i.test(tudo)) r = extratoSantanderApp(ls);
     if (!r) return { erro: 'Não reconheci este extrato. Hoje leio Santander, Bradesco, Banco do Brasil, Mercado Pago e Wise.' };
+    return finalizarExtrato(r, desde);
+  }
+  /** Soma, entradas, saídas, confere e a trava do início do controle. */
+  function finalizarExtrato(r, desde) {
     r.moeda = r.moeda || 'BRL';
     var soma = r2(r.itens.reduce(function (s0, it) { return s0 + it.valor; }, 0));
     r.soma = soma; r.entradas = r2(r.itens.reduce(function (s0, it) { return s0 + (it.valor > 0 ? it.valor : 0); }, 0)); r.saidas = r2(r.itens.reduce(function (s0, it) { return s0 + (it.valor < 0 ? -it.valor : 0); }, 0));
@@ -386,5 +424,5 @@
       .replace(/\d+/g, ' ').replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 2).join(' ');
   }
 
-  return { ler: ler, lerExtrato: lerExtrato, linhas: linhas, chave: chave, loja: loja, parcelaDe: parcelaDe, BANCOS: BANCOS.map(function (b) { return b.nome; }) };
+  return { ler: ler, lerExtrato: lerExtrato, daIA: daIA, linhas: linhas, chave: chave, loja: loja, parcelaDe: parcelaDe, BANCOS: BANCOS.map(function (b) { return b.nome; }) };
 }));
