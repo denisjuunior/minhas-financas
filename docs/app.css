@@ -480,3 +480,6 @@ button.link{background:none;border:none;color:var(--pri);font:inherit;font-weigh
 .ed-rod{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .btn.perigo{color:var(--neg);border-color:#F1C9C2}
 @media (min-width:900px){ .ed2{display:grid;grid-template-columns:1fr 1fr;align-items:start} .ed2 .ed-rod{grid-column:1/-1} .ed2 #secCatImp,.ed2 #secIrImp{grid-row:span 2} }
+.parc-aj{border:1px solid var(--linha);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;background:#fff}
+.parc-grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px} .parc-grade label{display:flex;flex-direction:column;gap:2px} .parc-grade small{font-size:11px;color:var(--suave)}
+.parc-grade input{height:38px;border:1px solid var(--linha2);border-radius:10px;padding:0 8px;font-size:14px}

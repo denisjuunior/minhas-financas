@@ -466,13 +466,21 @@
     return out;
   }
   /** Todas as parcelas lançadas no cartão: compras (divididas) e empréstimos pagos na fatura (ex.: maquininha). */
+  /** Leva 10.2: parcelas ajustadas à mão (centavos do banco, taxa de embarque na 1ª…) — se somarem o total; senão, divisão normal. */
+  function valoresParcelas(k) {
+    var n = Math.max(1, Math.round(num(k.parcelas)) || 1), pv = json(k.parcelas_valores, null);
+    if (n > 1 && Array.isArray(pv) && pv.length === n && pv.every(function (x) { return num(x) > 0; }) && Math.abs(pv.reduce(function (t, x) { return t + num(x); }, 0) - Math.abs(num(k.valor))) < 0.015) {
+      var sg = num(k.valor) < 0 ? -1 : 1; return pv.map(function (x) { return r2(num(x) * sg); });
+    }
+    return parcelas(k.valor, k.parcelas);
+  }
   function itensCartao(db, cartaoId) {
     var c = (db.cartoes || []).find(function (x) { return x.id === cartaoId; }); if (!c) return [];
     var out = [];
     (db.compras || []).forEach(function (k) {
       if (!vivo(k) || k.cartao_id !== cartaoId || !valida(k.data)) return;
       // Leva 4: compra importada de fatura já vem com o mês da fatura e o número da parcela (ex.: 7/10 em dez/2026)
-      var ps = parcelas(k.valor, k.parcelas), forca = /^\d{4}-\d{2}$/.test(String(k.fatura_mes || '')), f0 = forca ? k.fatura_mes : faturaDaData(c, k.data);
+      var ps = valoresParcelas(k), forca = /^\d{4}-\d{2}$/.test(String(k.fatura_mes || '')), f0 = forca ? k.fatura_mes : faturaDaData(c, k.data);
       var ini = forca ? Math.max(1, Math.round(num(k.parcela_ini) || 1)) : 1, tot = forca ? Math.max(ps.length + ini - 1, Math.round(num(k.parcela_total) || 0)) : ps.length;
       ps.forEach(function (v, i) { out.push({ tipo: 'compra', id: k.id, descricao: k.descricao, data: k.data, valor: v, n: ini + i, total: tot, fatura: mesAdd(f0, i), compra: k }); });
     });
@@ -1608,6 +1616,72 @@
     return txt;
   }
 
+  /* ---------------- Leva 10.2: e-mails em HTML (lembrete diário e resumo semanal) e conta a pagar parcelada ---------------- */
+  var APP_URL_PADRAO = 'https://denisjuunior.github.io/minhas-financas/';
+  function h_(t) { return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  var MES_CURTO = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
+  var COR = { verde: '#1F5A45', verdeClaro: '#E8F1EC', verm: '#B3261E', vermClaro: '#FCEDEB', ambar: '#9A6A00', ambarClaro: '#FFF4D6', cinza: '#6B6B66', linha: '#ECE9E2', fundo: '#F3F1EC', azul: '#2F5D86', azulClaro: '#EAF1F8' };
+  function emailBase(o) {
+    // o: { preheader, titulo, destaque, sub, alerta:{texto,cor,fundo}, blocos:[html], botao:{texto,url}, rodape }
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head><body style="margin:0;padding:0;background:' + COR.fundo + ';font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1d1d1b">' +
+      '<span style="display:none;max-height:0;overflow:hidden;opacity:0">' + h_(o.preheader || '') + '</span>' +
+      '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:' + COR.fundo + '"><tr><td align="center" style="padding:20px 10px">' +
+      '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid ' + COR.linha + '">' +
+      '<tr><td style="background:' + COR.verde + ';padding:22px 24px 20px;color:#ffffff">' +
+        '<div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;opacity:.8">Minhas Finanças · ' + h_(o.titulo) + '</div>' +
+        '<div style="font-size:30px;font-weight:700;margin-top:6px;line-height:1.15">' + h_(o.destaque) + '</div>' +
+        (o.sub ? '<div style="font-size:14px;margin-top:6px;opacity:.9">' + h_(o.sub) + '</div>' : '') + '</td></tr>' +
+      (o.alerta ? '<tr><td style="padding:14px 24px 0"><div style="background:' + o.alerta.fundo + ';color:' + o.alerta.cor + ';border-radius:12px;padding:12px 14px;font-size:14px;font-weight:600">' + o.alerta.texto + '</div></td></tr>' : '') +
+      (o.blocos || []).map(function (b) { return '<tr><td style="padding:16px 24px 0">' + b + '</td></tr>'; }).join('') +
+      (o.botao ? '<tr><td align="center" style="padding:22px 24px 6px"><a href="' + h_(o.botao.url) + '" style="display:inline-block;background:' + COR.verde + ';color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:13px 26px;border-radius:12px">' + h_(o.botao.texto) + '</a></td></tr>' : '') +
+      '<tr><td style="padding:14px 24px 22px;font-size:11.5px;color:' + COR.cinza + ';line-height:1.5;text-align:center">' + (o.rodape || '') + '</td></tr>' +
+      '</table></td></tr></table></body></html>';
+  }
+  function tituloBloco(t, cor, total) { return '<div style="font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:' + cor + ';margin:0 0 8px">' + h_(t) + (total != null ? ' · R$ ' + brl(total) : '') + '</div>'; }
+  function linhaConta(x) {
+    var d = String(x.vencimento || ''), cor = x.dias < 0 ? COR.verm : x.dias === 0 ? COR.ambar : COR.verde, fundo = x.dias < 0 ? COR.vermClaro : x.dias === 0 ? COR.ambarClaro : COR.verdeClaro;
+    var quando = x.dias < 0 ? 'venceu há ' + (-x.dias) + ' dia' + (x.dias < -1 ? 's' : '') : x.dias === 0 ? 'vence hoje' : x.dias === 1 ? 'vence amanhã' : 'em ' + x.dias + ' dias';
+    var tag = { fatura: 'Fatura do cartão', recorrente: 'Recorrente', amigo: 'Devolver', conta: 'Conta' }[x.origem] || '';
+    return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ' + (x.dias < 0 ? '#F2C9C4' : COR.linha) + ';border-radius:12px;margin-bottom:8px"><tr>' +
+      '<td width="58" style="padding:10px 0 10px 10px"><div style="width:48px;background:' + fundo + ';color:' + cor + ';border-radius:10px;text-align:center;padding:6px 0"><div style="font-size:18px;font-weight:700;line-height:1">' + d.slice(8, 10) + '</div><div style="font-size:10px;font-weight:700">' + (MES_CURTO[+d.slice(5, 7) - 1] || '') + '</div></div></td>' +
+      '<td style="padding:10px 8px"><div style="font-size:14.5px;font-weight:600">' + h_(x.descricao) + '</div><div style="font-size:12px;color:' + (x.dias < 0 ? COR.verm : COR.cinza) + ';margin-top:2px">' + (tag ? '<span style="background:' + COR.azulClaro + ';color:' + COR.azul + ';border-radius:6px;padding:1px 6px;margin-right:6px">' + tag + '</span>' : '') + quando + '</div></td>' +
+      '<td align="right" style="padding:10px 12px;font-size:15px;font-weight:700;white-space:nowrap">R$ ' + brl(x.valor) + '</td></tr></table>';
+  }
+  /** E-mail diário: contas vencidas, de hoje e dos próximos dias + o que chegou do celular e espera lançamento. */
+  function emailLembrete(itens, pendentes, url) {
+    itens = itens || []; pendentes = pendentes || [];
+    var venc = itens.filter(function (x) { return x.dias < 0; }), hj = itens.filter(function (x) { return x.dias === 0; }), prox = itens.filter(function (x) { return x.dias > 0; });
+    var soma = function (l) { return r2(l.reduce(function (t, x) { return t + num(x.valor); }, 0)); }, tot = soma(itens), blocos = [];
+    if (venc.length) blocos.push(tituloBloco('Vencidas', COR.verm, soma(venc)) + venc.map(linhaConta).join(''));
+    if (hj.length) blocos.push(tituloBloco('Vencem hoje', COR.ambar, soma(hj)) + hj.map(linhaConta).join(''));
+    if (prox.length) blocos.push(tituloBloco('Próximos dias', COR.verde, soma(prox)) + prox.map(linhaConta).join(''));
+    if (pendentes.length) blocos.push(tituloBloco('📥 Esperando você lançar', COR.azul) + '<div style="background:' + COR.azulClaro + ';border-radius:12px;padding:10px 12px">' + pendentes.slice(0, 10).map(function (c) {
+      return '<div style="display:flex;justify-content:space-between;font-size:13.5px;padding:4px 0;border-bottom:1px solid #D9E5F1"><span>' + dataBR(c.data).slice(0, 5) + ' · ' + h_(c.loja || c.tipo) + '</span><b style="float:right">R$ ' + brl(c.valor) + '</b></div>'; }).join('') + '</div>');
+    var assunto = itens.length ? (venc.length ? '⚠ ' + venc.length + ' vencida' + (venc.length > 1 ? 's' : '') + ' · ' : '') + itens.length + ' conta' + (itens.length > 1 ? 's' : '') + ' a pagar · R$ ' + brl(tot) : '📥 ' + pendentes.length + ' lançamento' + (pendentes.length > 1 ? 's' : '') + ' esperando você';
+    return { assunto: 'Minhas Finanças: ' + assunto, html: emailBase({ preheader: assunto, titulo: 'contas a pagar', destaque: itens.length ? 'R$ ' + brl(tot) : pendentes.length + ' esperando', sub: itens.length ? itens.length + ' conta' + (itens.length > 1 ? 's' : '') + (venc.length ? ' · ' + venc.length + ' vencida' + (venc.length > 1 ? 's' : '') : '') + (hj.length ? ' · ' + hj.length + ' hoje' : '') : 'lançamentos que chegaram do celular',
+      alerta: venc.length ? { texto: '⚠ Você tem ' + venc.length + ' conta' + (venc.length > 1 ? 's vencidas' : ' vencida') + ' somando R$ ' + brl(soma(venc)) + '. Pague ou marque como paga para parar os juros e o aviso.', cor: COR.verm, fundo: COR.vermClaro } : null,
+      blocos: blocos, botao: { texto: 'Abrir o Minhas Finanças', url: url || APP_URL_PADRAO }, rodape: 'Você recebe este e-mail porque ligou o lembrete em Dívidas › A pagar.<br>Para desligar ou mudar os dias, toque em "Lembrete por e-mail" no app.' }) };
+  }
+  /** E-mail do resumo semanal (Leva 8.3) em HTML. */
+  function emailResumoSemanal(r, url) {
+    var tile = function (rot, v, cor) { return '<td width="50%" style="padding:0 4px"><div style="background:' + COR.fundo + ';border-radius:12px;padding:12px"><div style="font-size:12px;color:' + COR.cinza + '">' + rot + '</div><div style="font-size:20px;font-weight:700;color:' + cor + '">R$ ' + brl(v) + '</div></div></td>'; };
+    var blocos = ['<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>' + tile('Entrou', r.entra, COR.verde) + tile('Saiu (' + r.nSai + ')', r.sai, COR.verm) + '</tr></table>'];
+    if (r.maiores.length) blocos.push(tituloBloco('Maiores saídas', COR.cinza) + r.maiores.map(function (x) { return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-bottom:1px solid ' + COR.linha + '"><tr><td style="padding:8px 0;font-size:14px"><b>' + h_(x.desc) + '</b><div style="font-size:12px;color:' + COR.cinza + '">' + dataBR(x.data).slice(0, 5) + ' · ' + h_(x.onde) + '</div></td><td align="right" style="font-size:14.5px;font-weight:700;white-space:nowrap">R$ ' + brl(x.valor) + '</td></tr></table>'; }).join(''));
+    if (r.vencer.length) blocos.push(tituloBloco('Vence nos próximos 10 dias', COR.ambar) + r.vencer.map(linhaConta).join(''));
+    if (r.freio.length) blocos.push(tituloBloco('Freio de gastos do mês', COR.verde) + r.freio.map(function (f) {
+      var pct = Math.min(100, Math.round(num(f.gasto) / Math.max(1, num(f.teto)) * 100)), cor = f.nivel === 'estourou' ? COR.verm : pct >= 80 ? COR.ambar : COR.verde;
+      return '<div style="margin-bottom:10px"><div style="font-size:13.5px"><b>' + h_(f.cat.nome) + '</b><span style="float:right;color:' + cor + '">' + (f.resta < 0 ? 'passou R$ ' + brl(-f.resta) : 'resta R$ ' + brl(f.resta)) + '</span></div>' +
+        '<div style="background:' + COR.linha + ';border-radius:6px;height:8px;margin-top:5px"><div style="background:' + cor + ';width:' + pct + '%;height:8px;border-radius:6px"></div></div><div style="font-size:11.5px;color:' + COR.cinza + ';margin-top:3px">R$ ' + brl(f.gasto) + ' de R$ ' + brl(f.teto) + '</div></div>'; }).join(''));
+    return emailBase({ preheader: 'Saiu R$ ' + brl(r.sai) + ' na semana', titulo: 'sua semana', destaque: 'Saiu R$ ' + brl(r.sai), sub: 'Semana de ' + dataBR(r.de).slice(0, 5) + ' a ' + dataBR(r.ate).slice(0, 5), blocos: blocos, botao: { texto: 'Abrir o Minhas Finanças', url: url || APP_URL_PADRAO },
+      rodape: 'Resumo de toda segunda. Para desligar: Mais › Resumo semanal por e-mail.' });
+  }
+  /** Conta a pagar parcelada: valor total (dividido) ou de cada parcela; vencimentos mês a mês no mesmo dia. */
+  function parcelasConta(valor, n, modo, venc) {
+    n = Math.max(1, Math.min(60, Math.round(num(n)) || 1));
+    var vs = modo === 'parcela' ? Array.apply(null, Array(n)).map(function () { return r2(num(valor)); }) : parcelas(valor, n), dia = +String(venc).slice(8, 10) || 1, m0 = mesDe(venc);
+    return vs.map(function (v, i) { return { n: i + 1, de: n, valor: v, vencimento: dataNoMes(mesAdd(m0, i), dia) }; });
+  }
+
   /* ---------------- Leva 6: investimentos (Tesouro, CDB, títulos) — seu e de terceiros ---------------- */
   var TIPOS_INV = { tesouro_selic: 'Tesouro Selic', tesouro_ipca: 'Tesouro IPCA+', tesouro_pre: 'Tesouro Prefixado', cdb: 'CDB', lci_lca: 'LCI / LCA', lc: 'LC', poupanca: 'Poupança', caixinha: 'Caixinha / cofrinho', outro: 'Outro' };
   var TAXA_REF_PADRAO = 13.75;   // Selic em dez/2026; o usuário ajusta no plano
@@ -1808,14 +1882,14 @@
 
   return {
     pad: pad, num: num, bool: bool, vivo: vivo, r2: r2, json: json,
-    freioMes: freioMes, freioDaCompra: freioDaCompra, resumoSemanal: resumoSemanal, contextoConselho: contextoConselho, lerNotificacao: lerNotificacao, destinoCaptura: destinoCaptura, capturaRepetida: capturaRepetida, capturasPendentes: capturasPendentes, lancamentoParecido: lancamentoParecido, bancoDoTexto: bancoDoTexto, planoDividas: planoDividas, dividasParaPlano: dividasParaPlano,
+    freioMes: freioMes, freioDaCompra: freioDaCompra, resumoSemanal: resumoSemanal, contextoConselho: contextoConselho, emailLembrete: emailLembrete, emailResumoSemanal: emailResumoSemanal, parcelasConta: parcelasConta, APP_URL_PADRAO: APP_URL_PADRAO, lerNotificacao: lerNotificacao, destinoCaptura: destinoCaptura, capturaRepetida: capturaRepetida, capturasPendentes: capturasPendentes, lancamentoParecido: lancamentoParecido, bancoDoTexto: bancoDoTexto, planoDividas: planoDividas, dividasParaPlano: dividasParaPlano,
     hojeISO: hojeISO, mesDe: mesDe, mesAdd: mesAdd, mesesEntre: mesesEntre, mesBR: mesBR, dataBR: dataBR, valida: valida,
     brl: brl, lerBRL: lerBRL, mascara: mascara, pct: pct, configObj: configObj,
     tabelaVigente: tabelaVigente, progressiva: progressiva, previdencia: previdencia, irpf: irpf, redutor: redutor,
     BASES: BASES, incide: incide, funcional: funcional, anosCompletos: anosCompletos, quinqueniosNaData: quinqueniosNaData, refNoMes: refNoMes, refNum: refNum,
     tabelaSalarial: tabelaSalarial, carreira: carreira, truncar: truncar, dataNoMes: dataNoMes,
     rubricaNoMes: rubricaNoMes, fatorAumentos: fatorAumentos, parcelaNoMes: parcelaNoMes, holerite: holerite,
-    chaveBanco: chaveBanco, bancoDivideLimite: bancoDivideLimite, grupoLimite: grupoLimite, faturaDaData: faturaDaData, datasFatura: datasFatura, parcelas: parcelas, itensCartao: itensCartao, fatura: fatura, limiteCartao: limiteCartao,
+    chaveBanco: chaveBanco, bancoDivideLimite: bancoDivideLimite, grupoLimite: grupoLimite, faturaDaData: faturaDaData, datasFatura: datasFatura, parcelas: parcelas, valoresParcelas: valoresParcelas, itensCartao: itensCartao, fatura: fatura, limiteCartao: limiteCartao,
     gastosPorMes: gastosPorMes, cartoesAtivos: cartoesAtivos, cartaoForaDeUso: cartaoForaDeUso, pagamentoFatura: pagamentoFatura,
     alvoAumento: alvoAumento, aplicaNaRubrica: aplicaNaRubrica, ferias: ferias,
     MOEDAS: MOEDAS, IOF_CARTAO_EXTERIOR: IOF_CARTAO_EXTERIOR, moedaOk: moedaOk, fmtMoeda: fmtMoeda, cotacoes: cotacoes, cotacao: cotacao, emReais: emReais,

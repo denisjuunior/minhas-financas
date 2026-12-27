@@ -686,3 +686,12 @@ test('Leva 10: Selic do Banco Central e tabela do IRPF da Receita (verificar, ap
   const v3 = g.post({ token: 'T-OK', acao: 'irpf_verificar' });
   assert.equal(v3.lido, false); assert.match(v3.motivo, /sem tabela legível/);
 });
+
+test('Leva 10.2: lembrete vai em HTML e várias tarefas numa chamada', () => {
+  const g = amb(); g.setup();
+  g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'contas_pagar', registro: { id: 'cp1', descricao: 'IPVA (1/3)', valor: 300, vencimento: new Date().toISOString().slice(0, 10), paga: false, atualizado_em: new Date(Date.now() - 60000).toISOString() } }] });
+  g.__emails = []; const r = g.post({ token: 'T-OK', acao: 'lembrete_agora' });
+  assert.equal(r.enviado, true); assert.match(g.__emails[0].htmlBody, /Minhas Finanças/); assert.match(g.__emails[0].htmlBody, /IPVA \(1\/3\)/); assert.ok(g.__emails[0].body);
+  const t = g.post({ token: 'T-OK', acao: 'tarefas_google', itens: [{ titulo: 'Pagar 1/2', vencimento: '2027-01-10' }, { titulo: 'Pagar 2/2', vencimento: '2027-02-10' }] });
+  assert.equal(t.tarefas.length, 2); assert.equal(g.__tasks.length, 2); assert.equal(g.__tasks[1].corpo.due, '2027-02-10T12:00:00.000Z');
+});

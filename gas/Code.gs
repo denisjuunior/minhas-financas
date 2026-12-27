@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.26.0';
+var VERSAO_API = '1.27.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -36,7 +36,7 @@ var TABELAS = {
                       'fatura_mes', 'parcela_ini', 'parcela_total', 'tipo', 'categoria_id', 'pessoa_id', 'pessoa_valor', 'chave', 'final', 'importacao_id',
                       'rateio',   // Leva 4.1: compra dividida em categorias (JSON)
                       'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'ir_anexo',   // Leva 4.2: imposto de renda
-                      'divisao', 'fantasia', 'rodizio_id', 'recorrente_id', 'conta_pagar_id', 'ir_cat'],   // Leva 4.4: dividida entre várias pessoas (JSON) e nome fantasia   // Leva 4: importação de faturas, categoria e parte de outra pessoa
+                      'divisao', 'fantasia', 'rodizio_id', 'recorrente_id', 'conta_pagar_id', 'ir_cat', 'parcelas_valores'],   // Leva 4.4: dividida entre várias pessoas (JSON) e nome fantasia   // Leva 4: importação de faturas, categoria e parte de outra pessoa
   faturas:           ['id', 'cartao_id', 'mes', 'paga', 'pago_valor', 'pago_em', 'obs', 'atualizado_em', 'excluido',
                       'vencimento', 'fechamento', 'pontos_creditados', 'tarefa_id'],   // Leva 4.1 (+ pontos creditados pelo programa): datas reais (lidas do PDF), quando o dia do cartão mudou
   // Leva 3.2 — contas correntes com cheque especial
@@ -63,7 +63,7 @@ var TABELAS = {
   investimentos:     ['id', 'nome', 'tipo', 'instituicao', 'conta_id', 'indexador', 'taxa_aa', 'vencimento', 'liquidez', 'encerrado', 'obs', 'atualizado_em', 'excluido'],
   invest_movs:       ['id', 'investimento_id', 'data', 'tipo', 'valor', 'dono', 'obs', 'mov_id', 'atualizado_em', 'excluido'],
   // Leva 6.1 — contas a pagar (boletos, recorrentes por boleto, dívidas com amigos) e como foram quitadas
-  contas_pagar:      ['id', 'descricao', 'valor', 'vencimento', 'categoria_id', 'pessoa_id', 'recorrente_id', 'mes', 'paga', 'pago_em', 'forma', 'conta_id', 'cartao_id', 'valor_pago', 'parcelas', 'tarefa_id', 'obs', 'atualizado_em', 'excluido'],
+  contas_pagar:      ['id', 'descricao', 'valor', 'vencimento', 'categoria_id', 'pessoa_id', 'recorrente_id', 'mes', 'paga', 'pago_em', 'forma', 'conta_id', 'cartao_id', 'valor_pago', 'parcelas', 'tarefa_id', 'obs', 'atualizado_em', 'excluido', 'grupo_id', 'parcela_n', 'parcela_de'],
   // Leva 9: notificações do banco / SMS que chegam do celular e esperam você lançar
   capturas:          ['id', 'recebida_em', 'origem', 'app', 'titulo', 'texto', 'valor', 'moeda', 'tipo', 'final', 'loja', 'data', 'banco', 'cartao_id', 'conta_id', 'status', 'lancamento_id', 'atualizado_em', 'excluido']
 };
@@ -124,6 +124,7 @@ function doPost(e) {
     else if (req.acao === 'irpf_aplicar') r = irpfAplicar_(req);
     else if (req.acao === 'selic') r = selicDaConta_();
     else if (req.acao === 'tarefa_google') r = tarefaGoogle_(req);
+    else if (req.acao === 'tarefas_google') r = tarefasGoogle_(req);   // Leva 10.2
     else if (req.acao === 'lembrete_agora') r = lembretesDiarios();
     else throw erro_('acao_invalida', 'Ação desconhecida: ' + req.acao + '. O servidor pode estar desatualizado.');
     r.ok = true;
@@ -867,6 +868,8 @@ function lembretesDiarios() {
   var r = paraCadaConta_(function () { return lembreteDaConta_(); });
   return r[0] ? (r[0].r || { enviado: false, motivo: r[0].erro }) : { enviado: false };
 }
+/** Endereço do app nos botões dos e-mails (Propriedade APP_URL; senão o do GitHub Pages). */
+function appUrl_() { return PropertiesService.getScriptProperties().getProperty('APP_URL') || MFEngine.APP_URL_PADRAO; }
 function lembreteDaConta_() {
   var db = pull_('').dados, cfg = {};
   (db.config || []).forEach(function (c) { cfg[c.id] = c.valor; });
@@ -881,7 +884,8 @@ function lembreteDaConta_() {
   }
   if (!t) return { enviado: false, motivo: 'nada a pagar' };
   if (!para) throw erro_('sem_email', 'Falta a propriedade EMAILS_PERMITIDOS (seu e-mail).');
-  MailApp.sendEmail({ to: para, subject: t.assunto, body: t.corpo, name: 'Minhas Finanças' });
+  var em = MFEngine.emailLembrete(t.itens, pend, appUrl_());   // Leva 10.2: e-mail em HTML (o texto simples vai junto)
+  MailApp.sendEmail({ to: para, subject: em.assunto, body: t.corpo, htmlBody: em.html, name: 'Minhas Finanças' });
   return { enviado: true, para: para, itens: t.itens.length, total: t.total };
 }
 /** Leva 8.3: resumo da semana, toda segunda às 7h (gatilho), para a sua conta e a de cada usuário. Pelo app: "Enviar agora". */
@@ -898,7 +902,7 @@ function resumoDaConta_(pedido) {
   var t = MFEngine.resumoSemanal(db, hoje), para = CTX_ && !CTX_.principal ? CTX_.email : permitidos_()[0];
   if (t.vazio && !pedido) return { enviado: false, motivo: 'semana sem lançamentos' };
   if (!para) throw erro_('sem_email', 'Falta a propriedade EMAILS_PERMITIDOS (seu e-mail).');
-  MailApp.sendEmail({ to: para, subject: t.assunto, body: t.corpo, name: 'Minhas Finanças' });
+  MailApp.sendEmail({ to: para, subject: t.assunto, body: t.corpo, htmlBody: MFEngine.emailResumoSemanal(t, appUrl_()), name: 'Minhas Finanças' });   // Leva 10.2
   return { enviado: true, para: para };
 }
 function gatilhoResumo_() {
@@ -912,6 +916,14 @@ function gatilhoLembretes_() {
   if (!tem.length) ScriptApp.newTrigger('lembretesDiarios').timeBased().everyDays(1).atHour(7).inTimezone('America/Sao_Paulo').create();
 }
 /** Cria uma tarefa na sua lista padrão do Google Tasks (aparece no Gmail, Agenda e app Tarefas). */
+/** Leva 10.2: várias tarefas numa chamada (conta parcelada: uma por vencimento). */
+function tarefasGoogle_(req) {
+  soPrincipal_('A tarefa no Google');
+  var l = (Array.isArray(req.itens) ? req.itens : []).slice(0, 60), out = [];
+  l.forEach(function (it) { try { out.push(tarefaGoogle_(it).tarefa); } catch (e) { out.push({ erro: String(e.mensagem || e.message || e) }); } });
+  if (l.length && out.every(function (x) { return x.erro; })) throw erro_('tarefa_falhou', out[0].erro);
+  return { tarefas: out };
+}
 function tarefaGoogle_(req) {
   soPrincipal_('A tarefa no Google');   // a tarefa iria para o Google Tasks do dono do servidor
   var titulo = String(req.titulo || '').trim().slice(0, 200);
