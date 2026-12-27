@@ -1487,12 +1487,23 @@
     return html + '</main>';
   }
 
-  function telaCategorias() {
+  function telaCategorias() {   // Leva 8.5: árvore em ordem alfabética + aviso de duplicadas
     var html = '<main class="tela"><div class="titulo"><button class="icone" data-a="ir" data-t="mais" aria-label="Voltar">' + ic('voltar', 18) + '</button><h1>Categorias</h1></div>';
-    html += '<div class="lista" id="listaCategorias">' + catsL().map(function (c) {
+    var dup = E.categoriasDuplicadas(S.db);
+    if (dup.length) html += '<div class="aviso ambar" id="avisoDupCat"><b>Categorias repetidas</b><p class="suave" style="margin:4px 0 8px">Juntar passa os lançamentos e as lojas aprendidas para a que fica (a mais usada) e apaga as outras.</p>' +
+      dup.map(function (g, i) { var mae = g[0].cat.pai_id ? catPorId(g[0].cat.pai_id) : null;
+        return '<div class="duprow"><div><div class="n">' + (mae ? esc(mae.nome) + ' › ' : '') + esc(g[0].cat.nome) + ' <span class="suave">' + g.length + '×</span></div><div class="s">' + g.map(function (x) { return esc(x.cat.nome) + ' (' + x.usos + ' uso' + (x.usos === 1 ? '' : 's') + ')'; }).join(' · ') + '</div></div>' +
+          '<button class="btn sec peq" data-a="juntarCats" data-i="' + i + '">' + (st.confirmar === 'juntar' + i ? 'Confirmar' : 'Juntar') + '</button></div>'; }).join('') + '</div>';
+    var cs = catsL(), raizes = cs.filter(function (c) { return !c.sub; });
+    html += '<div class="lista arvore" id="listaCategorias">' + raizes.map(function (c) {
+      var subs = cs.filter(function (x) { return x.sub && x.pai_id === c.id; });
       var nr = vivos('regras').filter(function (r) { return r.categoria_id === c.id; }).length;
-      var nsub = catsL().filter(function (x) { return x.pai_id === c.id; }).length;
-      return linha((c.sub ? '<span class="sub-ind">›</span>' : '') + '<span class="ponto" style="background:' + c.cor + '"></span>' + esc(c.nome), [nsub ? nsub + ' subcategoria' + (nsub > 1 ? 's' : '') : '', nr ? nr + ' loja' + (nr > 1 ? 's' : '') + ' aprendida' + (nr > 1 ? 's' : '') : ''].filter(Boolean).join(' · '), '›', 'data-a="editCategoria" data-id="' + esc(c.id) + '"' + (c.sub ? ' style="padding-left:18px"' : ''));
+      var h = linha('<span class="ponto" style="background:' + c.cor + '"></span>' + esc(c.nome), [subs.length ? subs.length + ' subcategoria' + (subs.length > 1 ? 's' : '') : '', nr ? nr + ' loja' + (nr > 1 ? 's' : '') + ' aprendida' + (nr > 1 ? 's' : '') : ''].filter(Boolean).join(' · '), '›', 'data-a="editCategoria" data-id="' + esc(c.id) + '"');
+      subs.forEach(function (f, k) {
+        var nrs = vivos('regras').filter(function (r) { return r.categoria_id === f.id; }).length;
+        h += linha('<span class="galho">' + (k === subs.length - 1 ? '└' : '├') + '</span>' + esc(f.nome), nrs ? nrs + ' loja' + (nrs > 1 ? 's' : '') + ' aprendida' + (nrs > 1 ? 's' : '') : '', '›', 'data-a="editCategoria" data-id="' + esc(f.id) + '"').replace('class="linha', 'class="linha subcat');
+      });
+      return h;
     }).join('') + '</div><div class="acoes"><button class="btn sec peq" data-a="novaCategoria">+ Categoria</button></div>';
     return html + '</main>';
   }
@@ -2438,11 +2449,19 @@
     // categorias
     editCategoria: function (d) { var c = catPorId(d.id); if (c) abrirFolha('categoria', Object.assign({}, c)); },
     novaSubcategoria: function (d) { var pai = catPorId(d.id); garantirCategorias(); st.folha = null; abrirFolha('categoria', { pai_id: d.id, cor: pai ? pai.cor : CORES_CAT[0], ordem: catsL().length + 1 }); },
+    juntarCats: function (d) {   // Leva 8.5: dois toques
+      var i = Number(d.i); if (st.confirmar !== 'juntar' + i) { st.confirmar = 'juntar' + i; render(); return; }
+      st.confirmar = null; var g = E.categoriasDuplicadas(S.db)[i]; if (!g) { render(); return; }
+      var n = 0; g.slice(1).forEach(function (x) { E.juntarCategorias(S.db, g[0].cat.id, x.cat.id).forEach(function (op) { S.salvar(op.tabela, op.registro); n++; }); });
+      toast('Juntei em "' + g[0].cat.nome + '"'); render();
+    },
     novaCategoria: function () { abrirFolha('categoria', { cor: CORES_CAT[0], ordem: catsL().length + 1 }); },
     salvarCategoria: function () {
       var f = st.f; garantirCategorias();
       var pai = f.pai_id ? catPorId(f.pai_id) : null;
-      salvarOuAvisar('categorias', { id: f.id || S.novoId('cat'), nome: String(f.nome || '').trim(), cor: pai ? pai.cor : (f.cor || CORES_CAT[0]), ordem: E.num(f.ordem) || catsL().length + 1, pai_id: f.pai_id || '' }, [[!String(f.nome || '').trim(), 'Informe o nome']], 'Categoria salva');
+      var dupl = E.categoriaDuplicada(S.db, f.nome, f.pai_id, f.id);   // Leva 8.5: não deixa repetir
+      if (dupl) { toast(dupl.id === f.pai_id ? 'A subcategoria não pode ter o mesmo nome da categoria' : 'Já existe a categoria "' + dupl.nome + '"' + (f.pai_id ? ' aqui dentro' : '')); return; }
+      salvarOuAvisar('categorias', { id: f.id || S.novoId('cat'), nome: String(f.nome || '').trim().replace(/\s+/g, ' '), cor: pai ? pai.cor : (f.cor || CORES_CAT[0]), ordem: E.num(f.ordem) || catsL().length + 1, pai_id: f.pai_id || '' }, [[!String(f.nome || '').trim(), 'Informe o nome']], 'Categoria salva');
     },
     // pessoas
     abaDividas: function (d) { st.abaDiv = d.v; render(); },

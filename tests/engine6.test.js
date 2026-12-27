@@ -343,7 +343,8 @@ test('Leva 4.4: compra dividida entre várias pessoas; parcela seguinte mantém 
 test('Leva 4.4: subcategorias (Transporte › Pedágio/tag), ConectCar sugerida, busca por período/texto/pessoa', () => {
   const cs = E.categorias({});
   const i = cs.findIndex(c => c.id === 'cat-transporte');
-  assert.equal(cs[i + 1].id, 'cat-transporte-tag'); assert.equal(cs[i + 1].nomeCompleto, 'Transporte › Pedágio, tag e estacionamento');
+  const tag = cs.find(c => c.id === 'cat-transporte-tag'), j = cs.indexOf(tag);   // Leva 8.5: subs em ordem alfabética, logo abaixo da mãe
+  assert.ok(j > i && cs.slice(i + 1, j + 1).every(c => c.sub && c.pai_id === 'cat-transporte')); assert.equal(tag.nomeCompleto, 'Transporte › Pedágio, tag e estacionamento');
   assert.equal(E.sugerir({}, 'CONECTC*DENILSONJU').categoria_id, 'cat-transporte-tag');
   assert.equal(E.sugerir({}, '99APP *99APP').categoria_id, 'cat-transporte-app');
   const db = { categorias: E.CATEGORIAS_PADRAO, cartoes: [cartao], pessoas: [{ id: 'p', nome: 'Ana' }],

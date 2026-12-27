@@ -724,12 +724,45 @@
   function categorias(db) {
     var l = (db.categorias || []).filter(vivo);
     if (!l.length) l = CATEGORIAS_PADRAO.slice();
-    var ord = function (a, b) { return (num(a.ordem) || 999) - (num(b.ordem) || 999) || String(a.nome).localeCompare(String(b.nome), 'pt-BR'); };
+    // Leva 8.5: ordem alfabética (sem ligar para acento/maiúscula); "Outros" sempre por último
+    var ord = function (a, b) { var oa = /^outr[oa]s?\b/.test(chaveNomeCat(a.nome)) ? 1 : 0, ob = /^outr[oa]s?\b/.test(chaveNomeCat(b.nome)) ? 1 : 0;
+      return oa - ob || chaveNomeCat(a.nome).localeCompare(chaveNomeCat(b.nome), 'pt-BR') || String(a.id).localeCompare(String(b.id)); };
     var ids = {}; l.forEach(function (c) { ids[c.id] = c; });
     var raiz = l.filter(function (c) { return !c.pai_id || !ids[c.pai_id]; }).sort(ord), out = [];
     // Leva 4.4: subcategorias logo abaixo da categoria (ex.: Telecomunicação › Celular)
     raiz.forEach(function (c) { out.push(c); l.filter(function (f) { return f.pai_id === c.id; }).sort(ord).forEach(function (f) { out.push(Object.assign({}, f, { sub: true, nomeCompleto: c.nome + ' › ' + f.nome, cor: f.cor || c.cor })); }); });
     return out;
+  }
+  /* Leva 8.5: nomes iguais (sem acento, maiúscula ou espaço sobrando) não se repetem no mesmo nível */
+  function chaveNomeCat(n) { return String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+  /** A categoria que já tem esse nome no mesmo nível (principal × principal, ou irmãs dentro da mesma mãe); também barra a sub com o nome da mãe. */
+  function categoriaDuplicada(db, nome, paiId, id) {
+    var k = chaveNomeCat(nome); if (!k) return null; paiId = paiId || '';
+    var l = (db.categorias || []).filter(vivo); if (!l.length) l = CATEGORIAS_PADRAO.slice();
+    if (paiId) { var mae = l.find(function (c) { return c.id === paiId; }); if (mae && chaveNomeCat(mae.nome) === k) return mae; }
+    return l.find(function (c) { return c.id !== id && (c.pai_id || '') === paiId && chaveNomeCat(c.nome) === k; }) || null;
+  }
+  var TABELAS_COM_CATEGORIA = ['compras', 'despesas', 'movimentos', 'regras', 'boloes', 'rodizios', 'recorrentes', 'contas_pagar'];
+  /** Quantos lançamentos/regras usam a categoria. */
+  function usosCategoria(db, id) { var n = 0; TABELAS_COM_CATEGORIA.forEach(function (t) { (db[t] || []).forEach(function (r) { if (vivo(r) && r.categoria_id === id) n++; }); }); return n; }
+  /** Grupos de categorias já cadastradas em duplicidade (mesmo nível). A primeira de cada grupo é a que fica (a mais usada). */
+  function categoriasDuplicadas(db) {
+    var g = {}; (db.categorias || []).filter(vivo).forEach(function (c) { var k = (c.pai_id || '') + '|' + chaveNomeCat(c.nome); (g[k] = g[k] || []).push(c); });
+    return Object.keys(g).filter(function (k) { return g[k].length > 1; }).map(function (k) {
+      return g[k].map(function (c) { return { cat: c, usos: usosCategoria(db, c.id) }; }).sort(function (a, b) { return b.usos - a.usos || String(a.cat.id).localeCompare(String(b.cat.id)); });
+    }).sort(function (a, b) { return String(a[0].cat.nome).localeCompare(String(b[0].cat.nome), 'pt-BR'); });
+  }
+  /** O que gravar para juntar "sai" em "fica": lançamentos e regras trocam de categoria, subcategorias mudam de mãe, o teto passa se "fica" não tiver, e "sai" é excluída. */
+  function juntarCategorias(db, ficaId, saiId) {
+    var ops = [], fica = (db.categorias || []).find(function (c) { return c.id === ficaId; }), sai = (db.categorias || []).find(function (c) { return c.id === saiId; });
+    if (!fica || !sai || ficaId === saiId) return ops;
+    TABELAS_COM_CATEGORIA.forEach(function (t) { (db[t] || []).forEach(function (r) { if (vivo(r) && r.categoria_id === saiId) ops.push({ tabela: t, registro: { id: r.id, categoria_id: ficaId } }); }); });
+    (db.categorias || []).forEach(function (c) { if (vivo(c) && c.pai_id === saiId) ops.push({ tabela: 'categorias', registro: { id: c.id, pai_id: ficaId } }); });
+    if (!num(fica.teto) && num(sai.teto)) ops.push({ tabela: 'categorias', registro: { id: ficaId, teto: sai.teto } });
+    var nota = function (n) { n = String(n || '').trim(); return (/^[A-ZÀ-Ý]/.test(n) ? 2 : 0) + (/[à-ÿ]/.test(n) ? 1 : 0) - (n !== String(n).replace(/\s+/g, ' ') ? 1 : 0); };
+    if (nota(sai.nome) > nota(fica.nome)) ops.push({ tabela: 'categorias', registro: { id: ficaId, nome: String(sai.nome).trim() } });   // fica o nome mais bem escrito
+    ops.push({ tabela: 'categorias', registro: { id: saiId, excluido: true } });
+    return ops;
   }
   /** Categoria principal (a "mãe") de uma categoria ou subcategoria. */
   function raizCategoria(db, id) { var c = (db.categorias || []).find(function (x) { return x.id === id && vivo(x); }); return c && c.pai_id ? c.pai_id : id; }
@@ -1521,7 +1554,7 @@
     custoChequeEspecial: custoChequeEspecial, proximaCobranca: proximaCobranca, situacaoConta: situacaoConta, diasAte: diasAte, IOF_PADRAO: IOF_PADRAO,
     taxaImplicita: taxaImplicita, parcelaPrice: parcelaPrice, situacaoEmprestimo: situacaoEmprestimo, TIPOS_EMP: TIPOS_EMP,
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
-    CATEGORIAS_PADRAO: CATEGORIAS_PADRAO, chaveLoja: chaveLoja, categorias: categorias, sugerir: sugerir, chaveCompra: chaveCompra, compraDaImportacao: compraDaImportacao,
+    CATEGORIAS_PADRAO: CATEGORIAS_PADRAO, chaveLoja: chaveLoja, categorias: categorias, chaveNomeCat: chaveNomeCat, categoriaDuplicada: categoriaDuplicada, categoriasDuplicadas: categoriasDuplicadas, juntarCategorias: juntarCategorias, usosCategoria: usosCategoria, sugerir: sugerir, chaveCompra: chaveCompra, compraDaImportacao: compraDaImportacao,
     rateioValido: rateioValido, rateioDe: rateioDe, TIPOS_MOV: TIPOS_MOV, contasAPagar: contasAPagar, jurosContasCartao: jurosContasCartao, quitacao: quitacao, textoLembrete: textoLembrete, TIPOS_INV: TIPOS_INV, TAXA_REF_PADRAO: TAXA_REF_PADRAO, taxaRef: taxaRef, situacaoInvest: situacaoInvest, carteira: carteira, previsaoInvest: previsaoInvest, recorrenteAtiva: recorrenteAtiva, valorRec: valorRec, recorrenteLancada: recorrenteLancada, recorrentesPrevistas: recorrentesPrevistas, recorrenteDe: recorrenteDe, compraDaRecorrente: compraDaRecorrente, resumoRecorrentes: resumoRecorrentes, parcelasEmprestimo: parcelasEmprestimo, turnoRodizio: turnoRodizio, rodizioDaCompra: rodizioDaCompra, rodizioLancado: rodizioLancado, compraDoRodizio: compraDoRodizio, resumoBolao: resumoBolao, boloes: boloes, catBolao: catBolao, participantesBolao: participantesBolao, pessoaPorNome: pessoaPorNome, chaveMov: chaveMov, valorMovBRL: valorMovBRL, sugerirMov: sugerirMov, movimentosDaImportacao: movimentosDaImportacao, gastosContasMes: gastosContasMes, dataBase: dataBase, dividasCartao: dividasCartao, partesPessoas: partesPessoas, raizCategoria: raizCategoria, buscar: buscar, itensCategoria: itensCategoria, dicasMes: dicasMes, TIPOS_IR: TIPOS_IR, docOk: docOk, relatorioIR: relatorioIR, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
     TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, cmpVersao: cmpVersao
   };
