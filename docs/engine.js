@@ -693,6 +693,10 @@
       { ate: 2428.80, aliq: 0, deduzir: 0 }, { ate: 2826.65, aliq: 7.5, deduzir: 182.16 }, { ate: 3751.05, aliq: 15, deduzir: 394.16 },
       { ate: 4664.68, aliq: 22.5, deduzir: 675.49 }, { ate: null, aliq: 27.5, deduzir: 908.73 }], dependente: 189.59, simplificado: 607.20 } },
     { id: 'tf_red_2026_01', tipo: 'irpf_redutor', vigencia: '2026-01-01', obs: 'Lei 15.270/2025', dados: { isento_ate: 5000, reducao_max: 312.89, ate: 7350, a: 978.62, b: 0.133145 } },
+    { id: 'tf_irpf_anual_2026', tipo: 'irpf_anual', vigencia: '2026-01-01', obs: 'Receita Federal · exercício 2027 (ano-calendário 2026) · Lei 15.270/2025', dados: { faixas: [
+      { ate: 29145.60, aliq: 0, deduzir: 0 }, { ate: 33919.80, aliq: 7.5, deduzir: 2185.92 }, { ate: 45012.60, aliq: 15, deduzir: 4729.91 },
+      { ate: 55976.16, aliq: 22.5, deduzir: 8105.85 }, { ate: null, aliq: 27.5, deduzir: 10904.66 }], dependente: 2275.08, instrucao: 3561.50, simplificado: 17640.00,
+      redutor: { isento_ate: 60000, reducao_max: 2694.15, ate: 88200, a: 8429.73, b: 0.095575 } } },
     { id: 'tf_inss_2026_01', tipo: 'prev_inss', vigencia: '2026-01-01', obs: 'Portaria MPS/MF 13/2026', dados: { modo: 'progressiva', teto: 8475.55, faixas: [
       { ate: 1621.00, aliq: 7.5 }, { ate: 2902.84, aliq: 9 }, { ate: 4354.27, aliq: 12 }, { ate: 8475.55, aliq: 14 }] } },
     { id: 'tf_rpps_2020_01', tipo: 'prev_rpps', vigencia: '2020-01-01', obs: 'RioPretoPrev 14% (holerite corta os centavos)', dados: { modo: 'linear', aliquota: 14, teto: '', arred: 'truncar' } },
@@ -1085,6 +1089,116 @@
     });
     var grupos = Object.keys(TIPOS_IR).filter(function (t) { return por[t]; }).map(function (t) { return por[t]; });
     return { ano: ano, grupos: grupos, total: r2(grupos.reduce(function (s0, g) { return s0 + g.total; }, 0)), pendentes: grupos.reduce(function (s0, g) { return s0 + g.pendentes; }, 0) };
+  }
+
+  /* ---------------- Leva 10: informe do imposto de renda (rendimentos, retido, deduções e estimativa do ajuste) ---------------- */
+  function impostoTabela(base, faixas) {
+    var f = null; (faixas || []).forEach(function (x) { if (!f && (x.ate == null || x.ate === '' || base <= num(x.ate))) f = x; });
+    return f ? r2(Math.max(0, base * num(f.aliq) / 100 - num(f.deduzir))) : 0;
+  }
+  /** O ano inteiro: mês a mês do holerite (rendimento tributável, previdência oficial, IR retido), carnê-leão, despesas dedutíveis e uma estimativa do ajuste anual. */
+  function informeIR(db, ano, hoje) {
+    ano = String(ano); hoje = hoje || hojeISO();
+    var cfg = configObj(db.config), meses = [], ateMes = ano === hoje.slice(0, 4) ? +hoje.slice(5, 7) : 12;
+    var t = { tributavel: 0, prev: 0, irrf: 0, rendPF: 0, livro: 0, carneLeao: 0, outras: 0 }, deps = 0;
+    for (var i = 1; i <= ateMes; i++) {
+      var m = ano + '-' + pad(i), h = holerite(db, m), cl = carneLeao(db.receitas, m, db.tabelas_fiscais);
+      var x = { mes: m, tributavel: h.vazio ? 0 : r2(num(h.bases && h.bases.ir)), prev: h.vazio ? 0 : r2(num(h.prev && h.prev.valor)), irrf: h.vazio ? 0 : r2(num(h.ir && h.ir.valor)), rendPF: cl.base || 0, carneLeao: cl.valor || 0 };
+      if (!h.vazio) deps = Math.max(deps, num(h.dependentes));
+      ['tributavel', 'prev', 'irrf', 'rendPF', 'carneLeao'].forEach(function (k) { t[k] = r2(t[k] + x[k]); });
+      if (x.tributavel || x.rendPF || x.irrf) meses.push(x);
+    }
+    var outras = [];
+    (db.receitas || []).filter(vivo).forEach(function (r) {
+      if (String(r.data).slice(0, 4) !== ano) return;
+      if (bool(r.carne_leao)) t.livro = r2(t.livro + num(r.livro_caixa)); else { outras.push(r); t.outras = r2(t.outras + parteDe(r)); }
+    });
+    if (!deps) deps = num(cfg.dependentes);
+    var desp = relatorioIR(db, ano), g = {}; desp.grupos.forEach(function (x) { g[x.tipo] = x; });
+    var tab = tabelaVigente(db.tabelas_fiscais, 'irpf_anual', ano + '-12'), est = null;
+    var rend = r2(t.tributavel + t.rendPF);
+    if (tab && rend > 0) {
+      var d = tab.dados, lim = num(d.instrucao) || 0;
+      // educação: limite por pessoa (beneficiário); sem beneficiário informado conta como "Eu"
+      var porPessoa = {}; (g.educacao ? g.educacao.linhas : []).forEach(function (l) { var b = String(l.beneficiario || 'Eu').trim().toLowerCase() || 'eu'; porPessoa[b] = (porPessoa[b] || 0) + num(l.valor); });
+      var edu = r2(Object.keys(porPessoa).reduce(function (s0, k) { return s0 + (lim ? Math.min(lim, porPessoa[k]) : porPessoa[k]); }, 0));
+      var pgbl = r2(Math.min(g.previdencia ? g.previdencia.total : 0, rend * 0.12));
+      var livro = r2(Math.min((g.livro_caixa ? g.livro_caixa.total : 0) + t.livro, t.rendPF));
+      var dedC = { prev: t.prev, dependentes: r2(deps * num(d.dependente)), saude: g.saude ? g.saude.total : 0, educacao: edu, pgbl: pgbl, pensao: g.pensao ? g.pensao.total : 0, livro: livro };
+      var totC = r2(Object.keys(dedC).reduce(function (s0, k) { return s0 + dedC[k]; }, 0));
+      var calc = function (base) { var bruto = impostoTabela(Math.max(0, base), d.faixas), red = redutor(rend, bruto, { dados: d.redutor || {} }); return { base: r2(Math.max(0, base)), bruto: bruto, redutor: red, devido: r2(bruto - red) }; };
+      var completo = calc(rend - totC), descS = r2(Math.min(rend * 0.2, num(d.simplificado) || Infinity)), simples = calc(rend - descS);
+      var melhor = completo.devido <= simples.devido ? 'completo' : 'simplificado', devido = Math.min(completo.devido, simples.devido), pago = r2(t.irrf + t.carneLeao);
+      est = { rendimentos: rend, deducoes: dedC, totalDeducoes: totC, descontoSimplificado: descS, completo: completo, simplificado: simples, melhor: melhor, devido: r2(devido), pago: pago, saldo: r2(devido - pago), dependentes: deps, tabela: tab.vigencia, parcial: ateMes < 12 };
+    }
+    return { ano: ano, meses: meses, totais: t, outrasReceitas: outras, despesas: desp, estimativa: est, semTabelaAnual: !tab };
+  }
+
+  /* Leva 10: lê a página "Tributação de AAAA" da Receita Federal (texto da página). Devolve null se algo não bater. */
+  function numPT(t) { return Number(String(t).replace(/\./g, '').replace(',', '.')); }
+  function faixasDoTexto(txt) {
+    var re = /(at[ée]|acima\s+de|(?:[\d.]+,\d{2})\s+a)\s*(?:R\$\s*)?([\d.]+,\d{2})\s*(?:R\$\s*)?(?:(isento|zero|-|–|—)|(\d{1,2}(?:,\d{1,2})?)\s*%)\s*(?:(?:R\$\s*)?([\d.]+,\d{2})|-|–|—)?/gi, m, out = [];
+    while ((m = re.exec(txt)) && out.length < 8) {
+      var acima = /^acima/i.test(m[1]), aliq = m[4] ? numPT(m[4]) : 0;
+      out.push({ ate: acima ? null : numPT(m[2]), aliq: aliq, deduzir: m[5] ? numPT(m[5]) : 0 });
+      if (acima) break;
+    }
+    return out;
+  }
+  function faixasValidas(f) {
+    if (!f || f.length < 4 || f[0].aliq !== 0 || f[f.length - 1].ate !== null) return false;
+    for (var i = 1; i < f.length; i++) { if (!(f[i].aliq > f[i - 1].aliq) || (f[i].ate !== null && !(f[i].ate > f[i - 1].ate)) || !(f[i].deduzir > f[i - 1].deduzir)) return false; }
+    return f[f.length - 1].aliq <= 35;
+  }
+  function trecho(txt, de, ate) { var a = txt.search(de); if (a < 0) return ''; var resto = txt.slice(a + 1), b = ate ? resto.search(ate) : -1; return txt.slice(a, b < 0 ? a + 4000 : a + 1 + b); }
+  function redutorDoTexto(tr) {
+    var n = (tr.match(/\d[\d.]*,\d+/g) || []).map(numPT); if (n.length < 5) return null;
+    var bi = n.findIndex(function (x) { return x > 0 && x < 1; }); if (bi < 2) return null;
+    var r = { isento_ate: n[0], reducao_max: n[1], a: n[bi - 1], b: n[bi], ate: Math.max.apply(null, n) };
+    return r.ate > r.isento_ate && r.a > r.reducao_max && Math.abs(r.a - r.b * r.ate) < 2 && Math.abs((r.a - r.b * r.isento_ate) - r.reducao_max) < 2 ? r : null;
+  }
+  var MESES_PT = { janeiro: 1, fevereiro: 2, marco: 3, abril: 4, maio: 5, junho: 6, julho: 7, agosto: 8, setembro: 9, outubro: 10, novembro: 11, dezembro: 12 };
+  function lerTabelaIRPF(texto, ano) {
+    var t = String(texto || '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&[a-z]+;/g, ' ').replace(/\s+/g, ' ');
+    var sa = t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    var tM = trecho(sa, /incidencia mensal/i, /reducao mensal|incidencia anual|anual/i), tR = trecho(sa, /reducao mensal/i, /incidencia anual|anual/i);
+    var tA = trecho(sa, /incidencia anual/i, /reducao anual/i), tRA = trecho(sa, /reducao anual/i, null);
+    var fm = faixasDoTexto(tM); if (!faixasValidas(fm)) return null;
+    var dep = /dependente[^\d]{0,80}([\d.]+,\d{2})/i.exec(tM), simp = /simplificado[^\d]{0,80}([\d.]+,\d{2})/i.exec(tM);
+    var vm = /a partir d[eo]\s+(?:mes\s+de\s+)?(\w+)\s+de\s+(\d{4})/i.exec(tM), vig = (ano || new Date().getFullYear()) + '-01-01';
+    if (vm && MESES_PT[vm[1].toLowerCase()]) vig = vm[2] + '-' + pad(MESES_PT[vm[1].toLowerCase()]) + '-01';
+    var out = { vigencia: vig, mensal: { faixas: fm, dependente: dep ? numPT(dep[1]) : null, simplificado: simp ? numPT(simp[1]) : null }, redutor: tR ? redutorDoTexto(tR) : null, anual: null };
+    var fa = faixasDoTexto(tA);
+    if (faixasValidas(fa)) {
+      var da = /dependente[^\d]{0,80}([\d.]+,\d{2})/i.exec(tA + ' ' + tRA), ia = /instru[cç][aã]o[^\d]{0,80}([\d.]+,\d{2})/i.exec(sa), sia = /simplificado[^\d]{0,80}([\d.]+,\d{2})/i.exec(tA + ' ' + tRA);
+      out.anual = { faixas: fa, dependente: da ? numPT(da[1]) : null, instrucao: ia ? numPT(ia[1]) : null, simplificado: sia ? numPT(sia[1]) : null, redutor: tRA ? redutorDoTexto(tRA) : null };
+    }
+    return out;
+  }
+  /** O que mudou entre a tabela oficial lida e as tabelas do app (vigentes no mês). */
+  function compararIRPF(db, of, mes) {
+    var dif = [], eq = function (a, b) { return Math.abs(num(a) - num(b)) < 0.005; };
+    var cmpFaixas = function (nome, a, b) { if (!b) { dif.push(nome + ': não existe no app'); return; } if ((a || []).length !== (b || []).length || a.some(function (f, i) { return !eq(f.ate, b[i].ate) || !eq(f.aliq, b[i].aliq) || !eq(f.deduzir, b[i].deduzir); })) dif.push(nome + ': faixas diferentes'); };
+    var vm = tabelaVigente(db.tabelas_fiscais, 'irpf', mes), vr = tabelaVigente(db.tabelas_fiscais, 'irpf_redutor', mes), va = tabelaVigente(db.tabelas_fiscais, 'irpf_anual', mes);
+    cmpFaixas('Tabela mensal', of.mensal.faixas, vm && vm.dados.faixas);
+    if (vm && of.mensal.dependente != null && !eq(of.mensal.dependente, vm.dados.dependente)) dif.push('Dependente mensal: ' + brl(vm.dados.dependente) + ' → ' + brl(of.mensal.dependente));
+    if (vm && of.mensal.simplificado != null && !eq(of.mensal.simplificado, vm.dados.simplificado)) dif.push('Desconto simplificado mensal: ' + brl(vm.dados.simplificado) + ' → ' + brl(of.mensal.simplificado));
+    if (of.redutor) { if (!vr) dif.push('Redução mensal: não existe no app'); else ['isento_ate', 'reducao_max', 'ate', 'a', 'b'].forEach(function (k) { if (!eq(of.redutor[k], vr.dados[k])) dif.push('Redução mensal (' + k + '): ' + vr.dados[k] + ' → ' + of.redutor[k]); }); }
+    if (of.anual) { cmpFaixas('Tabela anual', of.anual.faixas, va && va.dados.faixas); if (va) ['dependente', 'instrucao', 'simplificado'].forEach(function (k) { if (of.anual[k] != null && !eq(of.anual[k], va.dados[k])) dif.push('Anual (' + k + '): ' + brl(va.dados[k]) + ' → ' + brl(of.anual[k])); }); }
+    return dif;
+  }
+  /** Registros de tabelas_fiscais para gravar a tabela oficial (completa os campos que a página não trouxe com os do app). */
+  function registrosIRPF(db, of, ano, fonte, agora) {
+    var mes = String(of.vigencia).slice(0, 7), vm = tabelaVigente(db.tabelas_fiscais, 'irpf', mes), va = tabelaVigente(db.tabelas_fiscais, 'irpf_anual', ano + '-12'), out = [];
+    var vigTag = String(of.vigencia).replace(/-/g, '').slice(0, 6);
+    out.push({ id: 'tf_irpf_' + vigTag, tipo: 'irpf', vigencia: of.vigencia, obs: fonte, atualizado_em: agora, dados: JSON.stringify({ faixas: of.mensal.faixas, dependente: of.mensal.dependente != null ? of.mensal.dependente : vm && vm.dados.dependente, simplificado: of.mensal.simplificado != null ? of.mensal.simplificado : vm && vm.dados.simplificado }) });
+    if (of.redutor) out.push({ id: 'tf_red_' + vigTag, tipo: 'irpf_redutor', vigencia: of.vigencia, obs: fonte, atualizado_em: agora, dados: JSON.stringify(of.redutor) });
+    if (of.anual) {
+      var ad = va ? va.dados : {};
+      out.push({ id: 'tf_irpf_anual_' + ano, tipo: 'irpf_anual', vigencia: ano + '-01-01', obs: fonte, atualizado_em: agora, dados: JSON.stringify({ faixas: of.anual.faixas, dependente: of.anual.dependente != null ? of.anual.dependente : ad.dependente,
+        instrucao: of.anual.instrucao != null ? of.anual.instrucao : ad.instrucao, simplificado: of.anual.simplificado != null ? of.anual.simplificado : ad.simplificado, redutor: of.anual.redutor || ad.redutor || null }) });
+    }
+    return out;
   }
 
   /* ---------------- Leva 4.3: tela do mês — lançamentos de uma categoria e dicas ---------------- */
@@ -1489,7 +1603,9 @@
   /* ---------------- Leva 6: investimentos (Tesouro, CDB, títulos) — seu e de terceiros ---------------- */
   var TIPOS_INV = { tesouro_selic: 'Tesouro Selic', tesouro_ipca: 'Tesouro IPCA+', tesouro_pre: 'Tesouro Prefixado', cdb: 'CDB', lci_lca: 'LCI / LCA', lc: 'LC', poupanca: 'Poupança', caixinha: 'Caixinha / cofrinho', outro: 'Outro' };
   var TAXA_REF_PADRAO = 13.75;   // Selic em dez/2026; o usuário ajusta no plano
-  function taxaRef(db) { var t = num(configObj(db.config).taxa_ref_aa); return t > 0 ? t : TAXA_REF_PADRAO; }
+  /** Leva 10: Selic automática (Banco Central) quando você não fixou uma taxa à mão. */
+  function selicAtual(db) { var c = json(configObj(db.config).selic, null); return c && num(c.valor) > 0 ? { valor: num(c.valor), data: c.data || '', em: c.em || '' } : null; }
+  function taxaRef(db) { var cf = configObj(db.config), t = num(cf.taxa_ref_aa), sel = selicAtual(db); if (cf.taxa_ref_modo !== 'auto' && t > 0 && (cf.taxa_ref_modo === 'manual' || !sel)) return t; return sel ? sel.valor : (t > 0 ? t : TAXA_REF_PADRAO); }
   function taxaInv(db, inv) { var t = num(inv && inv.taxa_aa); return t > 0 ? t : taxaRef(db); }
   function mensalDeAnual(aa) { return Math.pow(1 + aa / 100, 1 / 12) - 1; }
   /** Saldo, quanto foi aplicado, rendimento e quanto é de cada dono ('eu' ou a pessoa). A parte de cada um segue o quanto cada um aplicou (líquido). */
@@ -1701,6 +1817,6 @@
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
     CATEGORIAS_PADRAO: CATEGORIAS_PADRAO, chaveLoja: chaveLoja, categorias: categorias, chaveNomeCat: chaveNomeCat, categoriaDuplicada: categoriaDuplicada, categoriasDuplicadas: categoriasDuplicadas, juntarCategorias: juntarCategorias, usosCategoria: usosCategoria, sugerir: sugerir, chaveCompra: chaveCompra, compraDaImportacao: compraDaImportacao,
     rateioValido: rateioValido, rateioDe: rateioDe, TIPOS_MOV: TIPOS_MOV, contasAPagar: contasAPagar, jurosContasCartao: jurosContasCartao, quitacao: quitacao, textoLembrete: textoLembrete, TIPOS_INV: TIPOS_INV, TAXA_REF_PADRAO: TAXA_REF_PADRAO, taxaRef: taxaRef, situacaoInvest: situacaoInvest, carteira: carteira, previsaoInvest: previsaoInvest, recorrenteAtiva: recorrenteAtiva, recorrenteDaCompra: recorrenteDaCompra, valorRec: valorRec, recorrenteLancada: recorrenteLancada, recorrentesPrevistas: recorrentesPrevistas, recorrenteDe: recorrenteDe, compraDaRecorrente: compraDaRecorrente, resumoRecorrentes: resumoRecorrentes, parcelasEmprestimo: parcelasEmprestimo, turnoRodizio: turnoRodizio, rodizioDaCompra: rodizioDaCompra, rodizioLancado: rodizioLancado, compraDoRodizio: compraDoRodizio, resumoBolao: resumoBolao, boloes: boloes, catBolao: catBolao, participantesBolao: participantesBolao, pessoaPorNome: pessoaPorNome, chaveMov: chaveMov, valorMovBRL: valorMovBRL, sugerirMov: sugerirMov, movimentosDaImportacao: movimentosDaImportacao, gastosContasMes: gastosContasMes, dataBase: dataBase, dividasCartao: dividasCartao, partesPessoas: partesPessoas, raizCategoria: raizCategoria, buscar: buscar, itensCategoria: itensCategoria, dicasMes: dicasMes, TIPOS_IR: TIPOS_IR, docOk: docOk, relatorioIR: relatorioIR, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
-    TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, cmpVersao: cmpVersao
+    TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, informeIR: informeIR, selicAtual: selicAtual, lerTabelaIRPF: lerTabelaIRPF, compararIRPF: compararIRPF, registrosIRPF: registrosIRPF, faixasValidas: faixasValidas, impostoTabela: impostoTabela, cmpVersao: cmpVersao
   };
 });

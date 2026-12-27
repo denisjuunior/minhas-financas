@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var CFG = window.MF_CONFIG || {};
-  var API_MIN = '1.24.0';   // versão mínima do servidor que este app precisa
+  var API_MIN = '1.25.0';   // versão mínima do servidor que este app precisa
   var TABELAS = ['config', 'tabelas_fiscais', 'rubricas', 'aumentos', 'receitas', 'emprestimos', 'emprestimo_pagtos', 'cartoes', 'compras', 'faturas', 'contas', 'categorias', 'regras', 'pessoas', 'pessoa_lanc', 'importacoes', 'despesas', 'movimentos', 'boloes', 'rodizios', 'recorrentes', 'investimentos', 'invest_movs', 'contas_pagar', 'capturas'];
   var MARGEM_PULL_MS = 10 * 60 * 1000;
 
@@ -285,6 +285,11 @@
     if (!Auth.token()) { Auth.pedir(); return Promise.reject(new Error('Entre com o Google.')); }
     return api('tarefa_google', dados).then(function (j) { return j.tarefa; });
   };
+  // Leva 10: tabela do IRPF (Receita Federal) e Selic (Banco Central) — o servidor busca; o app só pede
+  var soNuvem = function () { if (Store.meta.modo === 'local' || !configurado()) return Promise.reject(new Error('Precisa da nuvem ligada.')); if (!Auth.token()) { Auth.pedir(); return Promise.reject(new Error('Entre com o Google.')); } return null; };
+  Store.irpfVerificar = function (ia) { return soNuvem() || api('irpf_verificar', { ia: !!ia }); };
+  Store.irpfAplicar = function (oficial) { return soNuvem() || api('irpf_aplicar', { oficial: oficial }); };
+  Store.selic = function () { return soNuvem() || api('selic'); };
   Store.capturaChave = function (nova) {   // Leva 9: a chave é gerada no servidor e só aparece no app
     if (Store.meta.modo === 'local' || !configurado()) return Promise.reject(new Error('Precisa da nuvem ligada.'));
     if (!Auth.token()) { Auth.pedir(); return Promise.reject(new Error('Entre com o Google.')); }

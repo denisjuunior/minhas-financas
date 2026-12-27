@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.24.0';
+var VERSAO_API = '1.25.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -77,7 +77,7 @@ var CAMPOS_NUM = { valor: 1, pct: 1, parte_pct: 1, livro_caixa: 1, parcelas: 1, 
   parcela_ini: 1, parcela_total: 1, pessoa_valor: 1, pontos_creditados: 1, cotacao_pontos: 1, saldo_inicial: 1, ordem: 1, total: 1, soma: 1, linhas: 1, novas: 1, repetidas: 1, dia: 1, taxa_aa: 1, valor_pago: 1 };
 var CAMPOS_DATA = { cancelada_em: 1, recebido_em: 1, vigencia: 1, inicio: 1, fim: 1, data: 1, primeira: 1, quitado_em: 1, anuidade_ate: 1, anuidade_inicio: 1, cancelado_em: 1, pago_em: 1, saldo_em: 1, negativo_desde: 1, vencimento: 1, fechamento: 1, saldo_inicial_em: 1 };
 var TIPOS_VALIDOS = {
-  tabelas_fiscais: { tipo: { irpf: 1, irpf_redutor: 1, prev_rpps: 1, prev_inss: 1, salarial: 1 } },
+  tabelas_fiscais: { tipo: { irpf: 1, irpf_redutor: 1, irpf_anual: 1, prev_rpps: 1, prev_inss: 1, salarial: 1 } },
   rubricas: { tipo: { provento: 1, desconto: 1 }, forma: { fixo: 1, pct: 1, tabela: 1, quinquenio: 1, hora_extra: 1 } },
   emprestimos: { tipo: { consignado: 1, maquininha: 1, pessoal: 1, rotativo: 1, parc_fatura: 1, outro: 1 } },
   cartoes: { funcao: { credito: 1, debito: 1, multiplo: 1 } },
@@ -120,6 +120,9 @@ function doPost(e) {
     else if (req.acao === 'ia_ler') r = iaLer_(req);
     else if (req.acao === 'ia_conselho') r = iaConselho_(req);   // Leva 8.4
     else if (req.acao === 'captura_chave') r = capturaChave_(req);   // Leva 9
+    else if (req.acao === 'irpf_verificar') r = irpfVerificar_(req);   // Leva 10
+    else if (req.acao === 'irpf_aplicar') r = irpfAplicar_(req);
+    else if (req.acao === 'selic') r = selicDaConta_();
     else if (req.acao === 'tarefa_google') r = tarefaGoogle_(req);
     else if (req.acao === 'lembrete_agora') r = lembretesDiarios();
     else throw erro_('acao_invalida', 'Ação desconhecida: ' + req.acao + '. O servidor pode estar desatualizado.');
@@ -564,8 +567,9 @@ function moedasEmUso_(d) {
   return Object.keys(m).filter(function (x) { return /^[A-Z]{3}$/.test(x); }).sort();
 }
 /** Roda sozinho a cada 6 horas (gatilho criado pelo setup): atualiza as cotações na planilha; o app recebe na próxima sincronização. */
-function atualizarCotacoesAgora() {
-  if (CTX_) return cotacoesDaConta_();
+function atualizarCotacoesAgora(ev) {
+  if (CTX_ && !ev) return cotacoesDaConta_();
+  try { verificacoesAuto_(); } catch (e) { Logger.log('Verificações automáticas: ' + (e.message || e)); }   // Leva 10: Selic e IRPF
   var r = paraCadaConta_(function () { return cotacoesDaConta_(); });
   return r[0] ? (r[0].r || { atualizadas: 0 }) : { atualizadas: 0 };
 }
@@ -579,6 +583,88 @@ function cotacoesDaConta_() {
   push_([{ tabela: 'config', registro: { id: 'cotacoes', valor: JSON.stringify(atual), atualizado_em: agoraISO_() } }]);
   Logger.log('Cotações atualizadas: ' + Object.keys(r.cotacoes).map(function (m) { return m + ' ' + r.cotacoes[m].valor + ' (' + r.cotacoes[m].fonte + ')'; }).join(', '));
   return { atualizadas: Object.keys(r.cotacoes).length };
+}
+// ---------------------------------------------------------------- Leva 10: Selic do Banco Central e tabela do IRPF da Receita
+/** Selic meta (série 432 do SGS/BCB). Uma busca por dia vale para todas as contas. */
+function buscarSelic_() {
+  var cache = CacheService.getScriptCache(), c = cache.get('selic_bcb');
+  if (c) { try { return JSON.parse(c); } catch (e) {} }
+  var resp = UrlFetchApp.fetch('https://api.bcb.gov.br/dados/serie/bcdata.sgs.432/dados/ultimos/1?formato=json', { muteHttpExceptions: true });
+  if (resp.getResponseCode() !== 200) return null;
+  var j = []; try { j = JSON.parse(resp.getContentText() || '[]'); } catch (e) { return null; }
+  var v = Number(String((j[0] || {}).valor || '').replace(',', '.')), d = String((j[0] || {}).data || '');
+  if (!(v > 0 && v < 100)) return null;
+  var o = { valor: v, data: /^\d{2}\/\d{2}\/\d{4}$/.test(d) ? d.slice(6) + '-' + d.slice(3, 5) + '-' + d.slice(0, 2) : '', em: agoraISO_(), fonte: 'Banco Central (SGS 432)' };
+  cache.put('selic_bcb', JSON.stringify(o), 6 * 3600);
+  return o;
+}
+function selicDaConta_() {
+  var s = buscarSelic_(); if (!s) return { selic: null };
+  var d = pull_('').dados, atual = null; d.config.forEach(function (c) { if (c.id === 'selic') { try { atual = JSON.parse(c.valor || 'null'); } catch (e) {} } });
+  if (!atual || Number(atual.valor) !== s.valor || atual.data !== s.data || String(atual.em || '').slice(0, 10) !== s.em.slice(0, 10)) push_([{ tabela: 'config', registro: { id: 'selic', valor: JSON.stringify(s), atualizado_em: agoraISO_() } }]);
+  return { selic: s };
+}
+var URL_TABELAS_RFB_ = 'https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/tabelas/';
+/** Lê a tabela oficial do ano (tenta o ano seguinte em dezembro). IA (com busca do Google) só se a página não puder ser lida e se pedirem pelo app. */
+function irpfOficial_(usarIA) {
+  var hoje = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd'), ano = Number(hoje.slice(0, 4)), anos = hoje.slice(5, 7) === '12' ? [ano + 1, ano] : [ano], falhas = [];
+  for (var i = 0; i < anos.length; i++) {
+    var url = URL_TABELAS_RFB_ + anos[i];
+    try {
+      var resp = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true, headers: { 'User-Agent': 'Mozilla/5.0 (MinhasFinancas)' } });
+      if (resp.getResponseCode() !== 200) { falhas.push(anos[i] + ': HTTP ' + resp.getResponseCode()); continue; }
+      var of = MFEngine.lerTabelaIRPF(resp.getContentText(), anos[i]);
+      if (of) { of.ano = String(anos[i]); of.fonte = 'Receita Federal'; of.url = url; return of; }
+      falhas.push(anos[i] + ': página sem tabela legível');
+    } catch (e) { falhas.push(anos[i] + ': ' + (e.message || e)); }
+  }
+  if (!usarIA) return { erro: falhas.join('; ') };
+  var chave = PropertiesService.getScriptProperties().getProperty('GEMINI_KEY');
+  if (!chave) return { erro: falhas.join('; ') + ' (e sem GEMINI_KEY para pesquisar)' };
+  var pedido = 'Pesquise a tabela OFICIAL vigente hoje (' + hoje + ') do IRPF no Brasil (Receita Federal) e devolva SÓ JSON: {"vigencia":"AAAA-MM-01","ano":"AAAA","mensal":{"faixas":[{"ate":numero|null,"aliq":numero,"deduzir":numero}],"dependente":numero,"simplificado":numero},' +
+    '"redutor":{"isento_ate":numero,"reducao_max":numero,"ate":numero,"a":numero,"b":numero}|null,"anual":{"faixas":[...],"dependente":numero,"instrucao":numero,"simplificado":numero,"redutor":{...}|null}|null,"fonte_url":"url oficial"}. A última faixa tem "ate": null. Não invente: se não achar algo, use null.';
+  var resp2 = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(PropertiesService.getScriptProperties().getProperty('GEMINI_MODEL') || IA_MODELO_PADRAO_) + ':generateContent', {
+    method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': chave }, muteHttpExceptions: true,
+    payload: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: pedido }] }], tools: [{ google_search: {} }], generationConfig: { temperature: 0 } }) });
+  if (resp2.getResponseCode() !== 200) return { erro: falhas.join('; ') + ' · IA: HTTP ' + resp2.getResponseCode() };
+  var corpo = {}; try { corpo = JSON.parse(resp2.getContentText() || '{}'); } catch (e) {}
+  var j = null; try { j = jsonIA_(((((corpo.candidates || [])[0] || {}).content || {}).parts || []).map(function (p) { return p.text || ''; }).join('')); } catch (e) { j = null; }
+  if (!j || !j.mensal || !MFEngine.faixasValidas(j.mensal.faixas)) return { erro: falhas.join('; ') + ' · a IA não trouxe uma tabela válida' };
+  if (j.anual && !MFEngine.faixasValidas(j.anual.faixas)) j.anual = null;
+  j.ano = String(j.ano || ano); j.vigencia = /^\d{4}-\d{2}-01$/.test(String(j.vigencia || '')) ? j.vigencia : j.ano + '-01-01'; j.fonte = 'IA com busca do Google (confira)'; j.url = j.fonte_url || '';
+  return j;
+}
+function irpfVerificar_(req) {
+  var of = irpfOficial_(!!req.ia);
+  if (of.erro) return { lido: false, motivo: of.erro };
+  var db = pull_('').dados, mes = String(of.vigencia).slice(0, 7) > Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM') ? String(of.vigencia).slice(0, 7) : Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM');
+  var dif = MFEngine.compararIRPF(db, of, mes);
+  return { lido: true, oficial: of, diferencas: dif, emDia: !dif.length };
+}
+function irpfAplicar_(req) {
+  var of = req.oficial;
+  if (!of || !of.mensal || !MFEngine.faixasValidas(of.mensal.faixas) || !/^\d{4}-\d{2}-01$/.test(String(of.vigencia || '')) || (of.anual && !MFEngine.faixasValidas(of.anual.faixas))) throw erro_('tabela_invalida', 'Tabela inválida.');
+  var db = pull_('').dados, regs = MFEngine.registrosIRPF(db, of, String(of.ano || of.vigencia.slice(0, 4)), (of.fonte || 'Receita Federal') + ' · atualizada em ' + Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'dd/MM/yyyy'), agoraISO_());
+  push_(regs.map(function (r) { return { tabela: 'tabelas_fiscais', registro: r }; }));
+  return { gravadas: regs.length };
+}
+/** Rotina (no gatilho das cotações): Selic 1×/dia; tabela do IRPF 1×/semana — atualiza sozinha só quando leu a página oficial e algo mudou, e avisa por e-mail. */
+function verificacoesAuto_() {
+  var p = PropertiesService.getScriptProperties(), hoje = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
+  if (p.getProperty('VERIF_SELIC') !== hoje) { paraCadaConta_(function () { return selicDaConta_(); }); p.setProperty('VERIF_SELIC', hoje); }
+  var ult = p.getProperty('VERIF_IRPF') || '';
+  if (ult && (new Date(hoje) - new Date(ult)) / 864e5 < 7) return;
+  p.setProperty('VERIF_IRPF', hoje);
+  var of = irpfOficial_(false); if (of.erro) { Logger.log('IRPF: ' + of.erro); return; }
+  paraCadaConta_(function () {
+    var dif = MFEngine.compararIRPF(pull_('').dados, of, String(of.vigencia).slice(0, 7));
+    if (!dif.length) return { emDia: true };
+    irpfAplicar_({ oficial: of });
+    var para = CTX_ && !CTX_.principal ? CTX_.email : permitidos_()[0];
+    if (para) MailApp.sendEmail({ to: para, name: 'Minhas Finanças', subject: 'Minhas Finanças: tabela do IRPF atualizada (' + of.ano + ')',
+      body: 'A Receita Federal publicou valores novos e o app já foi atualizado:\n\n- ' + dif.join('\n- ') + '\n\nFonte: ' + of.url + '\nConfira em Mais › Tabelas fiscais.' });
+    return { atualizada: dif.length };
+  });
 }
 /** Garante um (só um) gatilho de 6 em 6 horas para as cotações. */
 function gatilhoCotacoes_() {

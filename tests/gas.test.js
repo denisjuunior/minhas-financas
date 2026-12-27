@@ -37,6 +37,8 @@ function criarAmbiente(opts = {}) {
       if (/tasks\.googleapis/.test(url)) { const corpo = JSON.parse(o.payload); (ctx.__tasks = ctx.__tasks || []).push({ url, corpo, o }); return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ id: 'tk1', webViewLink: 'https://tasks.google.com/x' }) }; }
       if (/generativelanguage/.test(url)) { const corpo = JSON.parse(o.payload); (ctx.__ia = ctx.__ia || []).push({ url, corpo, o }); const r = opts.ia ? opts.ia(corpo, url) : { candidates: [{ content: { parts: [{ text: '{"tipo":"extrato","itens":[]}' }] } }] };
         return { getResponseCode: () => r.__codigo || 200, getContentText: () => r.__texto != null ? r.__texto : JSON.stringify(r) }; }
+      if (/api\.bcb\.gov\.br|gov\.br\/receitafederal/.test(url)) { (ctx.__web = ctx.__web || []).push(url); const r = opts.web ? opts.web(url) : { __codigo: 404, __texto: '' };   // Leva 10
+        return { getResponseCode: () => r.__codigo || 200, getContentText: () => r.__texto != null ? r.__texto : JSON.stringify(r) }; }
       if (/milhas/.test(url)) { const corpo = JSON.parse(o.payload); (ctx.__milhas = ctx.__milhas || []).push({ url, corpo, o }); const r = opts.milhas ? opts.milhas(corpo) : { ok: true };
         return { getResponseCode: () => r.__codigo || 200, getContentText: () => r.__texto != null ? r.__texto : JSON.stringify(r) }; }
       fetches.push(url); const tok = decodeURIComponent(url.split('id_token=')[1]); const info = opts.tokens && opts.tokens[tok];
@@ -100,13 +102,13 @@ test('setup cria as abas, cabeçalhos, tabelas fiscais e configuração; rodar d
   assert.equal(g.__props.PLANILHA_ID, 'ss1');
   const r = g.post({ token: 'T-OK', acao: 'pull' });
   assert.equal(r.ok, true);
-  assert.equal(r.dados.tabelas_fiscais.length, 5);
+  assert.equal(r.dados.tabelas_fiscais.length, 6);
   const ir = r.dados.tabelas_fiscais.find(t => t.tipo === 'irpf');
   assert.equal(JSON.parse(ir.dados).simplificado, 607.2);
   assert.equal(r.dados.config.find(c => c.id === 'regime_prev').valor, 'rpps');
   assert.equal(r.dados.config.find(c => c.id === 'margem_pct').valor, '35');   // config.valor fica como texto
   g.setup();
-  assert.equal(g.post({ token: 'T-OK', acao: 'pull' }).dados.tabelas_fiscais.length, 5);
+  assert.equal(g.post({ token: 'T-OK', acao: 'pull' }).dados.tabelas_fiscais.length, 6);
 });
 
 test('setup recusa planilha com colunas fora de ordem e aceita coluna nova no fim', () => {
@@ -529,7 +531,7 @@ test('Leva 7: cada usuário tem a sua planilha; só o dono inclui e bloqueia; ni
   g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'cartoes', registro: { id: 'c_dono', nome: 'Cartão do dono', dia_fechamento: 1, dia_vencimento: 10, atualizado_em: ts() } }] });
   const pa = g.post({ token: 'T-AMIGO', acao: 'pull' });
   assert.equal(pa.ok, true); assert.equal(pa.conta.dono, false); assert.equal(pa.conta.principal, false); assert.equal(pa.conta.nome, 'Amigo Exemplo');
-  assert.equal(pa.dados.tabelas_fiscais.length, 5); assert.ok(pa.dados.categorias.length > 0);
+  assert.equal(pa.dados.tabelas_fiscais.length, 6); assert.ok(pa.dados.categorias.length > 0);
   assert.equal(pa.dados.cartoes.length, 0, 'não vê o cartão do dono');
   // o que o amigo grava fica só na planilha dele
   g.post({ token: 'T-AMIGO', acao: 'push', ops: [{ tabela: 'cartoes', registro: { id: 'c_amigo', nome: 'Cartão do amigo', dia_fechamento: 2, dia_vencimento: 12, atualizado_em: ts() } }] });
@@ -653,4 +655,34 @@ test('Leva 9: notificação do celular entra na caixa de entrada da conta certa 
   // formulário (sem JSON) também vale
   const rf = JSON.parse(g.doPost({ postData: { contents: '' }, parameter: { acao: 'captura', chave: k3.chave, texto: 'Compra aprovada de R$ 12,00 em "BANCA"' } }).s);
   assert.equal(rf.ok, true); assert.equal(rf.valor, 12);
+});
+
+test('Leva 10: Selic do Banco Central e tabela do IRPF da Receita (verificar, aplicar, rotina semanal com e-mail)', () => {
+  const PAG = require('fs').readFileSync(__dirname + '/engine17.test.js', 'utf8').split('const PAGINA = `')[1].split('`;')[0];
+  let pagina = PAG;
+  const g = amb({ props: { GEMINI_KEY: 'k' }, web: (url) => /bcb/.test(url) ? { __texto: '[{"data":"27/01/2027","valor":"13.75"}]' } : /tabelas\/2026$/.test(url) ? { __texto: pagina } : { __codigo: 404, __texto: '' } });
+  g.setup();
+  const s1 = g.post({ token: 'T-OK', acao: 'selic' });
+  assert.equal(s1.selic.valor, 13.75); assert.equal(s1.selic.data, '2027-01-27');
+  const cfg = g.post({ token: 'T-OK', acao: 'pull' }).dados.config.find(c => c.id === 'selic');
+  assert.equal(JSON.parse(cfg.valor).valor, 13.75);
+  const v1 = g.post({ token: 'T-OK', acao: 'irpf_verificar' });
+  assert.equal(v1.lido, true); assert.equal(v1.emDia, true, JSON.stringify(v1.diferencas));
+  // a Receita muda o valor por dependente: aparece a diferença; aplicar grava; depois fica em dia
+  pagina = PAG.replace('189,59', '199,99');
+  const v2 = g.post({ token: 'T-OK', acao: 'irpf_verificar' });
+  assert.equal(v2.emDia, false); assert.ok(v2.diferencas.some(d => /Dependente/.test(d)));
+  assert.equal(g.post({ token: 'T-OK', acao: 'irpf_aplicar', oficial: { mensal: { faixas: [] }, vigencia: '2026-01-01' } }).erro, 'tabela_invalida');
+  assert.ok(g.post({ token: 'T-OK', acao: 'irpf_aplicar', oficial: v2.oficial }).gravadas >= 2);
+  assert.equal(g.post({ token: 'T-OK', acao: 'irpf_verificar' }).emDia, true);
+  // rotina automática (gatilho): muda de novo → atualiza sozinha e manda e-mail; Selic gravada para a conta
+  pagina = PAG.replace('189,59', '210,00');
+  g.__emails = []; g.PropertiesService.getScriptProperties().setProperty('VERIF_IRPF', '');
+  g.atualizarCotacoesAgora({ triggerUid: 'x' });
+  assert.ok((g.__emails || []).some(e => /tabela do IRPF atualizada/.test(e.subject)));
+  assert.equal(g.post({ token: 'T-OK', acao: 'irpf_verificar' }).emDia, true);
+  // página fora do ar e sem IA: diz o motivo
+  pagina = '<p>manutenção</p>';
+  const v3 = g.post({ token: 'T-OK', acao: 'irpf_verificar' });
+  assert.equal(v3.lido, false); assert.match(v3.motivo, /sem tabela legível/);
 });

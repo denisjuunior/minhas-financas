@@ -463,3 +463,8 @@ button.link{background:none;border:none;color:var(--pri);font:inherit;font-weigh
 .copia{display:flex;gap:8px;align-items:flex-start} .copia code{flex:1;font-size:11.5px;background:#F3F1EC;border-radius:8px;padding:8px;word-break:break-all;line-height:1.4}
 .cap-cfg{display:flex;flex-direction:column;gap:10px;margin-bottom:6px}
 .passos-cap{margin:0 0 8px;padding-left:20px;font-size:13.5px;line-height:1.55} .passos-cap li{margin-bottom:6px}
+/* Leva 10: informe do IR */
+.grade-ir{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+.grade-ir>div{background:#fff;border:1px solid var(--linha);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:3px} .grade-ir small{font-size:12px;color:var(--suave)} .grade-ir b{font-size:16px}
+.det-ir{background:#fff;border:1px solid var(--linha);border-radius:12px;padding:10px 12px;margin-bottom:8px} .det-ir summary{cursor:pointer;font-weight:600;font-size:14px}
+.tab-ir{display:flex;flex-direction:column;font-size:13px;margin-top:8px} .tab-ir>div{display:grid;grid-template-columns:1.1fr 1fr 0.8fr 0.9fr;gap:6px;padding:5px 0;border-top:1px solid var(--linha)} .tab-ir>div span:not(:first-child){text-align:right} .tab-ir .cab{color:var(--suave);font-size:11.5px;border-top:none}

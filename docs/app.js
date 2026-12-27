@@ -578,6 +578,11 @@
   // ------------------------------------------------------------ TABELAS FISCAIS
   function telaTabelas() {
     var html = '<main class="tela"><div class="titulo"><button class="icone" data-a="ir" data-t="mais" aria-label="Voltar">' + ic('voltar', 20) + '</button><h1>Tabelas fiscais</h1></div>' + avisosTopo();
+    var sel = E.selicAtual(S.db), anuais = vivos('tabelas_fiscais').filter(function (t) { return t.tipo === 'irpf_anual'; }).sort(function (a, b) { return a.vigencia < b.vigencia ? 1 : -1; });   // Leva 10
+    html += '<div class="acoes"><button class="btn peq" data-a="abrirIrpfTabela" id="btnVerificarIRPF2">Verificar tabela do IRPF na Receita</button>' + (S.meta.modo !== 'local' && S.configurado() ? '<button class="btn sec peq" data-a="selicAgora">Atualizar Selic</button>' : '') + '</div>';
+    html += '<div class="lista" id="selicInfo">' + linha('Selic meta (Banco Central)', sel ? 'atualiza sozinha todo dia' + (sel.em ? ' · conferida ' + E.dataBR(String(sel.em).slice(0, 10)) : '') : 'chega quando a nuvem estiver ligada', sel ? E.pct(sel.valor) + '% a.a.' : '—') +
+      linha('Moedas (dólar, euro…)', 'atualizam sozinhas a cada 6 horas', '<button class="link" data-a="ir" data-t="mais">ver</button>') + '</div>';
+    if (anuais.length) html += '<div class="secao"><span class="lbl">IRPF · tabela anual (declaração)</span></div><div class="lista">' + anuais.map(function (t) { var d = E.json(t.dados, {}); return linha('Ano-calendário ' + String(t.vigencia).slice(0, 4), (d.faixas || []).length + ' faixas · dependente ' + brl(d.dependente) + ' · instrução ' + brl(d.instrucao) + ' · simplificado ' + brl(d.simplificado) + (t.obs ? ' · ' + esc(t.obs) : ''), ''); }).join('') + '</div>';
     Object.keys(E.NOMES_TABELAS).forEach(function (tipo) {
       var lista = vivos('tabelas_fiscais').filter(function (t) { return t.tipo === tipo; }).sort(function (a, b) { return a.vigencia < b.vigencia ? -1 : 1; });
       var vig = E.tabelaVigente(S.db.tabelas_fiscais, tipo, E.mesDe(hoje()));
@@ -1174,7 +1179,10 @@
     h += campo('Meta de patrimônio (seu)', inDin('meta_txt'), 'Quanto quer ter investido');
     h += campo('Até', '<input type="month" data-f="meta_mes" value="' + esc(f.meta_mes || '2027-12') + '">');
     h += campo('Quanto da sobra de cada mês vai para os investimentos', '<select data-f="aporte_pct">' + [100, 90, 80, 70, 60, 50, 40, 30, 20, 10].map(function (n) { return '<option value="' + n + '"' + (String(f.aporte_pct || 100) === String(n) ? ' selected' : '') + '>' + n + '%</option>'; }).join('') + '</select>', 'Meses no vermelho não têm aporte');
-    h += campo('Taxa de referência (% ao ano)', '<input data-f="taxa_ref_txt" inputmode="decimal" value="' + esc(f.taxa_ref_txt || '') + '">', 'Selic de dez/2026: 13,75%. Vale para aplicações sem taxa própria');
+    var sel = E.selicAtual(S.db), auto = f.taxa_ref_modo !== 'manual';   // Leva 10: Selic do Banco Central
+    h += sw('_selic_auto', auto, 'Seguir a Selic automaticamente' + (sel ? ' (hoje ' + E.pct(sel.valor) + '% a.a.)' : '')).replace('data-a="tg"', 'data-a="selicAutoTg" id="swSelic"');
+    if (!auto) h += campo('Taxa de referência (% ao ano)', '<input data-f="taxa_ref_txt" inputmode="decimal" value="' + esc(f.taxa_ref_txt || '') + '">', 'Vale para aplicações sem taxa própria');
+    else h += '<small style="font-size:12px;color:var(--suave)">' + (sel ? 'Selic meta ' + E.pct(sel.valor) + '% a.a. · Banco Central' + (sel.em ? ' · conferida em ' + E.dataBR(String(sel.em).slice(0, 10)) : '') + '. Atualiza sozinha todo dia.' : 'A Selic chega do Banco Central quando a nuvem estiver ligada.') + '</small>';
     h += '<button class="btn lin" data-a="salvarPlano" id="btnSalvar">Salvar</button>';
     return h;
   }
@@ -1872,9 +1880,11 @@
     var ano = st.irAno || String(new Date().getFullYear()), r = E.relatorioIR(S.db, ano);
     var html = '<main class="tela"><div class="titulo"><button class="icone" data-a="ir" data-t="mais" aria-label="Voltar">' + ic('voltar', 18) + '</button><h1>Imposto de renda</h1></div>';
     html += '<div class="mesnav"><button data-a="irAno" data-d="-1" aria-label="Ano anterior">' + ic('ant', 18) + '</button><b id="irAnoTit">Ano-calendário ' + esc(ano) + '</b><button data-a="irAno" data-d="1" aria-label="Próximo ano">' + ic('seta', 18) + '</button></div>';
+    html += secaoInformeIR(ano);   // Leva 10
+    html += '<div class="secao"><span class="lbl">Despesas dedutíveis</span></div>';
     html += '<section class="total"><div><div class="k">Despesas para o IR em ' + esc(ano) + '</div><div class="v num" id="totalIR">' + brl(r.total) + '</div></div>' +
       (r.grupos.length ? '<div class="pormoeda">' + r.grupos.map(function (g) { return '<div><small>' + esc(g.nome) + '</small><b class="num">' + brl(g.total) + '</b>' + (g.pendentes ? '<span style="color:var(--neg)">' + g.pendentes + ' sem CPF/CNPJ</span>' : '') + '</div>'; }).join('') + '</div>' : '') + '</section>';
-    html += '<div class="acoes"><button class="btn sec peq" data-a="novaDespesa">+ Despesa paga fora do cartão</button>' + (r.grupos.length ? '<button class="btn peq" data-a="pdfIR" id="btnPdfIR">PDF do ano</button>' : '') + '</div>';
+    html += '<div class="acoes"><button class="btn sec peq" data-a="novaDespesa">+ Despesa paga fora do cartão</button>' + '<button class="btn peq" data-a="pdfIR" id="btnPdfIR">PDF do ano</button>' + '</div>';
     if (!r.grupos.length) html += '<div class="vazio">Nada marcado para o IR neste ano. Em cada compra (ou na importação da fatura) escolha "Vai para o IR".</div>';
     html += '<div id="listaIR" style="display:flex;flex-direction:column;gap:12px">' + r.grupos.map(function (g) {
       return '<div class="secao"><span class="lbl">' + esc(g.nome) + ' · ' + brl(g.total) + '</span></div><div class="lista">' + g.linhas.map(function (l) {
@@ -1884,6 +1894,48 @@
     }).join('') + '</div>';
     html += '<small style="color:var(--suave);font-size:12px">Organiza e soma o que você marcou. O que é dedutível quem confirma é você ou o seu contador.</small>';
     return html + '</main>';
+  }
+  /* Leva 10: informe do ano — rendimentos tributáveis, imposto retido, carnê-leão, deduções e estimativa do ajuste */
+  var NOMES_DED = { prev: 'Previdência oficial', dependentes: 'Dependentes', saude: 'Saúde', educacao: 'Educação (com limite por pessoa)', pgbl: 'Previdência privada (até 12%)', pensao: 'Pensão alimentícia', livro: 'Livro-caixa' };
+  function secaoInformeIR(ano) {
+    var inf = E.informeIR(S.db, ano, hoje()), t = inf.totais, e = inf.estimativa, h = '';
+    if (e) {
+      var rest = e.saldo < -0.004, pagar = e.saldo > 0.004;
+      h += '<section class="total' + (pagar ? ' neg' : '') + '" id="estimativaIR"><div><div class="k">Estimativa do ajuste · declaração ' + (Number(ano) + 1) + (e.parcial ? ' (até agora)' : '') + '</div>' +
+        '<div class="v num">' + (rest ? 'Restituir ' + brl(-e.saldo) : pagar ? 'Pagar ' + brl(e.saldo) : 'Nada a pagar') + '</div>' +
+        '<div class="k2">Melhor: declaração <b>' + (e.melhor === 'completo' ? 'completa' : 'simplificada') + '</b> · imposto do ano ' + brl(e.devido) + ' · já pago ' + brl(e.pago) + (e.pago > 0 ? ' (retido' + (inf.totais.carneLeao > 0 ? ' + carnê-leão, se recolhido' : '') + ')' : '') + '</div></div>' +
+        '<div class="mini"><div><small>Completa</small><b class="num">' + brl(e.completo.devido) + '</b></div><div><small>Simplificada</small><b class="num">' + brl(e.simplificado.devido) + '</b></div></div></section>';
+    } else if (inf.semTabelaAnual) h += '<div class="aviso ambar"><span>Falta a tabela anual do IRPF de ' + esc(ano) + ' para estimar o ajuste. Toque em "Verificar tabela do IRPF".</span></div>';
+    h += '<div class="grade-ir" id="informeIR">' + [['Salário (tributável)', t.tributavel], ['Recebido de pessoa física', t.rendPF], ['Previdência oficial', t.prev], ['IR retido na fonte', t.irrf], ['Carnê-leão do ano', t.carneLeao], ['Dependentes', e ? e.dependentes : null]]
+      .map(function (x) { return '<div><small>' + x[0] + '</small><b class="num">' + (x[0] === 'Dependentes' ? (x[1] == null ? '—' : x[1]) : brl(x[1])) + '</b></div>'; }).join('') + '</div>';
+    if (e) h += '<details class="det-ir"><summary>Deduções da declaração completa · ' + brl(e.totalDeducoes) + '</summary><div class="lista">' + Object.keys(NOMES_DED).filter(function (k) { return e.deducoes[k] > 0; }).map(function (k) { return linha(NOMES_DED[k], '', brl(e.deducoes[k])); }).join('') +
+      '</div><p class="suave" style="font-size:12px;margin:6px 0 0">Simplificada: desconto de ' + brl(e.descontoSimplificado) + ' (20%, com limite). Base completa ' + brl(e.completo.base) + ' · simplificada ' + brl(e.simplificado.base) + '.</p></details>';
+    if (inf.meses.length) h += '<details class="det-ir"><summary>Mês a mês</summary><div class="tab-ir"><div class="cab"><span>Mês</span><span>Tributável</span><span>Prev.</span><span>IR retido</span></div>' + inf.meses.map(function (m) {
+      return '<div><span>' + esc(E.mesBR(m.mes)) + '</span><span class="num">' + brl(m.tributavel + m.rendPF) + '</span><span class="num">' + brl(m.prev) + '</span><span class="num">' + brl(m.irrf + m.carneLeao) + '</span></div>'; }).join('') + '</div></details>';
+    if (inf.outrasReceitas.length) h += '<div class="aviso" id="outrasReceitasIR"><span>' + inf.outrasReceitas.length + ' receita(s) sem carnê-leão no ano (' + brl(t.outras) + '): confira se são tributáveis, isentas ou já tiveram imposto retido.</span></div>';
+    h += '<div class="acoes"><button class="btn sec peq" data-a="abrirIrpfTabela" id="btnVerificarIRPF">Verificar tabela do IRPF</button></div>';
+    h += '<small style="color:var(--suave);font-size:12px;display:block;margin-bottom:10px">Estimativa com o que está no app (holerite, receitas com carnê-leão e despesas marcadas). 13º salário e rendimentos de aplicações têm tributação exclusiva e não entram aqui. Quem confirma é você ou o seu contador.</small>';
+    return h;
+  }
+  function folhaIrpfTabela() {
+    var v = st.irpfV || {}, h = cabFolha('Tabela do IRPF'), nuvem = S.meta.modo !== 'local' && S.configurado();
+    var vm = E.tabelaVigente(S.db.tabelas_fiscais, 'irpf', E.mesDe(hoje())), va = E.tabelaVigente(S.db.tabelas_fiscais, 'irpf_anual', E.mesDe(hoje()));
+    h += '<p class="suave" style="font-size:13px;line-height:1.5;margin:0">No app: tabela mensal desde ' + (vm ? E.dataBR(vm.vigencia) : '—') + ' · anual ' + (va ? String(va.vigencia).slice(0, 4) : '—') + '. O servidor lê a página oficial da Receita Federal e compara. Toda semana ele confere sozinho e, se mudou, atualiza e avisa por e-mail.</p>';
+    if (!nuvem) return h + '<div class="aviso ambar"><span>Precisa da nuvem ligada (quem lê a página da Receita é o servidor).</span></div>';
+    if (v.carregando) return h + '<div class="vazio">Lendo a página da Receita Federal…</div>';
+    if (v.erro) h += '<div class="aviso vermelho"><span>' + esc(v.erro) + '</span></div>';
+    var r = v.r;
+    if (r && !r.lido) h += '<div class="aviso ambar" id="irpfNaoLido"><span>Não consegui ler a página oficial agora (' + esc(r.motivo || '') + ').</span></div><button class="btn sec lin" data-a="irpfVerificar" data-ia="1">Pesquisar com a IA (você confere antes de aplicar)</button>';
+    if (r && r.lido) {
+      var of = r.oficial;
+      h += r.emDia ? '<div class="aviso verde" id="irpfEmDia"><span>✓ Tabela em dia com a ' + esc(of.fonte) + ' (' + esc(of.ano) + ').</span></div>'
+        : '<div class="aviso ambar" id="irpfDif"><span><b>Desatualizada.</b> ' + esc(of.fonte) + ' (' + esc(of.ano) + ', vigência ' + E.dataBR(of.vigencia) + '):<br>' + r.diferencas.map(esc).join('<br>') + '</span></div>' +
+          '<div class="lista">' + of.mensal.faixas.map(function (f, i) { return linha((f.ate == null ? 'Acima de ' + brl(of.mensal.faixas[i - 1].ate) : 'Até ' + brl(f.ate)), f.aliq ? E.pct(f.aliq) + '% · deduzir ' + brl(f.deduzir) : 'isento', ''); }).join('') + '</div>' +
+          '<button class="btn lin" data-a="irpfAplicar" id="btnAplicarIRPF">Atualizar a tabela no app</button>';
+      if (of.url) h += '<small style="font-size:11.5px;color:var(--suave);word-break:break-all">Fonte: ' + esc(of.url) + '</small>';
+    }
+    if (!r || r.lido) h += '<button class="btn sec lin" data-a="irpfVerificar" id="btnIrpfDeNovo">' + (r ? 'Verificar de novo' : 'Verificar agora') + '</button>';
+    return h;
   }
   function pdfIR(r) {
     return carregarJsPdf().then(function (JsPDF) {
@@ -1895,6 +1947,17 @@
       doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.setTextColor(20); if (nomeDono()) { doc.text(nomeDono(), M, y); y += 6; }
       doc.setFontSize(10.5); r.grupos.forEach(function (g) { doc.text(g.nome + ': R$ ' + brl(g.total) + (g.pendentes ? '  (' + g.pendentes + ' sem CPF/CNPJ)' : ''), M, y); y += 5.5; });
       doc.setFont('helvetica', 'bold'); doc.text('Total: R$ ' + brl(r.total), M, y); doc.setFont('helvetica', 'normal'); y += 9;
+      var inf = r.informe;   // Leva 10: rendimentos, imposto retido e estimativa
+      if (inf) {
+        var t = inf.totais, e = inf.estimativa;
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor.apply(doc, VERDE); doc.text('Rendimentos e imposto retido', M, y); y += 6; doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.setTextColor(20);
+        [['Rendimentos tributáveis (salário)', t.tributavel], ['Recebido de pessoa física (carnê-leão)', t.rendPF], ['Previdência oficial', t.prev], ['Imposto retido na fonte', t.irrf], ['Carnê-leão do ano', t.carneLeao]].forEach(function (x) { doc.text(x[0] + ':', M, y); dir('R$ ' + brl(x[1]), M + 150, y); y += 5.5; });
+        if (e) {
+          y += 2; doc.setFont('helvetica', 'bold'); doc.text('Estimativa do ajuste (declaração ' + (Number(r.ano) + 1) + (e.parcial ? ', até agora' : '') + '): ' + (e.saldo < -0.004 ? 'restituir R$ ' + brl(-e.saldo) : e.saldo > 0.004 ? 'pagar R$ ' + brl(e.saldo) : 'nada a pagar'), M, y); doc.setFont('helvetica', 'normal'); y += 5.5;
+          doc.text('Completa: R$ ' + brl(e.completo.devido) + ' (deduções R$ ' + brl(e.totalDeducoes) + ')   ·   Simplificada: R$ ' + brl(e.simplificado.devido) + '   ·   Já pago: R$ ' + brl(e.pago), M, y); y += 5.5;
+        }
+        doc.setFontSize(8.5); doc.setTextColor.apply(doc, CINZA); doc.text('Estimativa com os dados do app; 13º e aplicações financeiras (tributação exclusiva) não entram. Confira com o seu contador.', M, y); y += 8; doc.setTextColor(20); doc.setFontSize(10.5);
+      }
       var col = [M, M + 22, M + 92, M + 152, M + 192, M + 228], cab = function () { doc.setFontSize(8); doc.setTextColor.apply(doc, CINZA); ['DATA', 'DESCRIÇÃO', 'PRESTADOR', 'CPF/CNPJ', 'PARA QUEM'].forEach(function (t, i) { doc.text(t, col[i], y); }); dir('VALOR', W - M, y); doc.setTextColor(20); y += 2; doc.setDrawColor(220); doc.line(M, y, W - M, y); y += 5; };
       r.grupos.forEach(function (g) {
         espaco(20); doc.setFont('helvetica', 'bold'); doc.setFontSize(11.5); doc.text(g.nome, M, y); dir('R$ ' + brl(g.total), W - M, y); doc.setFont('helvetica', 'normal'); y += 6; cab();
@@ -2516,7 +2579,7 @@
       if (r.ir_tipo && r.descricao) aprenderIR(r.descricao, r);
       salvarOuAvisar('despesas', r, [[!(r.valor > 0), 'Informe o valor'], [!E.valida(r.data), 'Informe a data'], [!r.descricao, 'Informe a descrição']], 'Despesa salva');
     },
-    pdfIR: function () { toast('Gerando o PDF…'); pdfIR(E.relatorioIR(S.db, st.irAno || String(new Date().getFullYear()))).then(compartilharPdf).catch(function (e) { toast(e.message || 'Não gerou o PDF'); }); },
+    pdfIR: function () { toast('Gerando o PDF…'); pdfIR(Object.assign(E.relatorioIR(S.db, st.irAno || String(new Date().getFullYear())), { informe: E.informeIR(S.db, st.irAno || String(new Date().getFullYear()), hoje()) })).then(compartilharPdf).catch(function (e) { toast(e.message || 'Não gerou o PDF'); }); },
     verCategoria: function (d) { abrirFolha('catmes', { cat: d.c }); },
     catTodas: function () { st.catTodas = !st.catTodas; render(); },
     dicaMes: function (d) {
@@ -2625,6 +2688,20 @@
     },
     lembreteLiga: function () { var lig = String(cfg().lembrete_email || 'sim') !== 'nao'; S.salvar('config', { id: 'lembrete_email', valor: lig ? 'nao' : 'sim' }); toast(lig ? 'Lembrete por e-mail desligado' : 'Lembrete por e-mail ligado (todo dia às 7h, quando houver conta)'); },
     abrirConselho: function () { abrirFolha('conselho', {}); },   // Leva 8.4
+    // Leva 10: tabela do IRPF
+    abrirIrpfTabela: function () { st.irpfV = {}; abrirFolha('irpfTabela', {}); A.irpfVerificar({}); },
+    irpfVerificar: function (d) {
+      if (S.meta.modo === 'local' || !S.configurado()) { render(); return; }
+      st.irpfV = { carregando: true }; render();
+      S.irpfVerificar(d && d.ia).then(function (r) { st.irpfV = { r: r }; }).catch(function (e) { st.irpfV = { erro: e.message || 'Não consegui verificar' }; }).then(function () { if (st.folha === 'irpfTabela') render(); });
+    },
+    irpfAplicar: function () {
+      var of = st.irpfV && st.irpfV.r && st.irpfV.r.oficial; if (!of) return;
+      toast('Atualizando…');
+      S.irpfAplicar(of).then(function (r) { toast('Tabela atualizada (' + r.gravadas + ')'); return S.sync ? S.sync() : null; }).then(function () { A.irpfVerificar({}); }).catch(function (e) { toast(e.message || 'Não consegui atualizar'); });
+    },
+    selicAutoTg: function () { var f = st.f; f.taxa_ref_modo = f.taxa_ref_modo === 'manual' ? 'auto' : 'manual'; if (f.taxa_ref_modo === 'manual' && !f.taxa_ref_txt) f.taxa_ref_txt = E.pct(E.taxaRef(S.db)); render(); },
+    selicAgora: function () { toast('Buscando a Selic…'); S.selic().then(function (r) { toast(r.selic ? 'Selic ' + E.pct(r.selic.valor) + '% a.a.' : 'Banco Central não respondeu'); return S.sync ? S.sync() : null; }).then(render).catch(function (e) { toast(e.message || 'Não consegui'); }); },
     // Leva 9: caixa de entrada
     abrirCaixa: function () { st.folha = null; ir('caixa'); },
     capLancar: function (d) {
@@ -2700,10 +2777,10 @@
       if (novo && v > 0 && vivos('investimentos').some(function (x) { return x.id === id; })) S.salvar('invest_movs', { id: S.novoId('im'), investimento_id: id, data: hoje(), tipo: 'aporte', valor: v, dono: f.inv_dono || 'eu', obs: 'valor inicial' });
       return ok0;
     },
-    editPlano: function () { var c = cfg(); abrirFolha('plano', { meta_txt: E.num(c.meta_invest_valor) ? brl(E.num(c.meta_invest_valor)) : '', meta_mes: c.meta_invest_mes || '2027-12', aporte_pct: c.aporte_pct || 100, taxa_ref_txt: E.pct(E.taxaRef(S.db)) }); },
+    editPlano: function () { var c = cfg(); abrirFolha('plano', { taxa_ref_modo: c.taxa_ref_modo === 'manual' ? 'manual' : 'auto', meta_txt: E.num(c.meta_invest_valor) ? brl(E.num(c.meta_invest_valor)) : '', meta_mes: c.meta_invest_mes || '2027-12', aporte_pct: c.aporte_pct || 100, taxa_ref_txt: E.pct(E.taxaRef(S.db)) }); },
     salvarPlano: function () {
-      var f = st.f, meta = E.lerBRL(f.meta_txt), tx = E.lerBRL(f.taxa_ref_txt);
-      [['meta_invest_valor', meta > 0 ? meta : ''], ['meta_invest_mes', /^\d{4}-\d{2}$/.test(f.meta_mes || '') ? f.meta_mes : '2027-12'], ['aporte_pct', String(f.aporte_pct || 100)], ['taxa_ref_aa', tx > 0 ? tx : '']].forEach(function (c) { S.salvar('config', { id: c[0], valor: c[1] }); });
+      var f = st.f, meta = E.lerBRL(f.meta_txt), tx = E.lerBRL(f.taxa_ref_txt), manual = f.taxa_ref_modo === 'manual';
+      [['meta_invest_valor', meta > 0 ? meta : ''], ['meta_invest_mes', /^\d{4}-\d{2}$/.test(f.meta_mes || '') ? f.meta_mes : '2027-12'], ['aporte_pct', String(f.aporte_pct || 100)], ['taxa_ref_aa', manual && tx > 0 ? tx : ''], ['taxa_ref_modo', manual ? 'manual' : 'auto']].forEach(function (c) { S.salvar('config', { id: c[0], valor: c[1] }); });
       st.folha = null; try { history.back(); } catch (e) {} toast('Plano salvo');
     },
     verRecorrentes: function () { st.abaBancos = 'recorrentes'; ir('cartoes'); },
@@ -3135,7 +3212,7 @@
       '<button class="mais" data-a="lancar" aria-label="Lançar">' + ic('lancar', 22, '#fff', 2) + (function () { var n = E.capturasPendentes(S.db).length; return n ? '<i class="bolinha" id="navCaixa">' + (n > 9 ? '9+' : n) + '</i>' : ''; })() + '</button>' + b('dividas', 'dividas', 'Dívidas') + b('vida', 'salario', 'Vida profissional', 'so-desk') + b('mais', 'config', 'Mais') + '</nav>';
   }
   var TELAS = { caixa: telaCaixa, captura: telaCaptura, ultimos: telaUltimos, mes: telaMes, vida: telaVida, salario: telaVida, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas, cartoes: telaCartoes, cartao: telaCartao, importar: telaImportar, extrato: telaExtrato, categorias: telaCategorias, ir: telaIR, busca: telaBusca };
-  var FOLHAS = { conselho: folhaConselho, resumo: folhaResumo, cobrarTodos: folhaCobrarTodos, tetos: folhaTetos, usuario: folhaUsuario, importarArq: folhaImportarArq, cores: folhaCores, lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
+  var FOLHAS = { irpfTabela: folhaIrpfTabela, conselho: folhaConselho, resumo: folhaResumo, cobrarTodos: folhaCobrarTodos, tetos: folhaTetos, usuario: folhaUsuario, importarArq: folhaImportarArq, cores: folhaCores, lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
   function campoEmFoco() { var a = document.activeElement; return !!(a && raiz.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); }
   function render() {
     var html;
