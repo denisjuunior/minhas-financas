@@ -425,6 +425,7 @@
         (e.conta_id && porId('contas', e.conta_id) ? ' · ' + esc(porId('contas', e.conta_id).apelido || porId('contas', e.conta_id).banco) : '');
       return linha(esc(x.nome), sub, brl(x.saldo), 'data-a="editEmprestimo" data-id="' + esc(e.id) + '"');
     }).join('') + '</div>';
+    if (mes === E.mesDe(hoje()) && !filtro) html += secaoPlano(mes);   // Leva 8.1: depois da lista
     if (quitados.length) html += '<details><summary class="lbl">Quitados (' + quitados.length + ')</summary><div class="lista">' + quitados.map(function (x) {
       return linha(esc(x.nome), 'quitado em ' + E.mesBR(x.quitacao), brl(x.e.valor), 'data-a="editEmprestimo" data-id="' + esc(x.e.id) + '"');
     }).join('') + '</div></details>';
@@ -1902,6 +1903,28 @@
     t += avisoFreio(k.categoria_id, mes, k.id ? 0 : k.valor, k.parcelas, k.tipo);
     return t;
   }
+  /* Leva 8.1: plano para sair das dívidas (o valor extra fica guardado neste aparelho) */
+  function lerPlano() { try { return JSON.parse(localStorage.getItem('mf_plano') || '{}') || {}; } catch (e) { return {}; } }
+  function gravarPlano(p) { try { localStorage.setItem('mf_plano', JSON.stringify(p)); } catch (e) {} }
+  function secaoPlano(mes) {
+    var cfg0 = lerPlano(), extra = E.num(cfg0.extra), ordem = cfg0.ordem === 'saldo' ? 'saldo' : 'juros', fora = cfg0.fora || {};
+    var p = E.planoDividas(S.db, mes, { extra: extra, ordem: ordem, fora: fora });
+    if (!p.dividas.length) return '';
+    var mb = function (m) { return m === 'nunca' ? '<b style="color:var(--neg)">não acaba</b>' : E.mesBR(m); };
+    var h = '<section class="cartao plano" id="planoDividas" style="display:flex;flex-direction:column;gap:10px"><div class="secao" style="margin:0"><span class="lbl">Plano para quitar</span></div>' +
+      '<div class="lado"><label class="campo"><span class="k">Dá para adiantar por mês</span><input class="din" data-din="1" data-planoextra="1" inputmode="numeric" placeholder="0,00" value="' + (extra ? brl(extra) : '') + '" id="planoExtra"></label>' +
+      '<div class="campo"><span class="k">Ordem</span>' + '<div class="seg" style="grid-template-columns:1fr 1fr">' + [['juros', 'Juros maior'], ['saldo', 'Menor saldo']].map(function (o) { return '<button class="' + (ordem === o[0] ? 'on' : '') + '" data-a="planoOrdem" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div></div></div>';
+    h += '<div class="mini" id="planoResumo"><div><small>Livre de tudo</small><b>' + mb(p.livreNovo) + (extra && p.livreNovo !== p.livreAntes ? '<small style="display:block;font-weight:500;color:var(--suave)">hoje: ' + (p.livreAntes === 'nunca' ? 'não acaba' : E.mesBR(p.livreAntes)) + '</small>' : '') + '</b></div>' +
+      (p.livreNovo === 'nunca' ? '<div><small>Juros</small><b style="color:var(--neg)">sem fim</b></div>' : '<div><small>Juros até o fim</small><b class="num">' + brl(p.jurosNovo) + '</b></div>') +
+      (extra && p.economia > 0 ? '<div><small>Você economiza</small><b class="num" style="color:var(--pri)">' + brl(p.economia) + '</b></div>' : extra && p.economia === null && p.livreNovo !== 'nunca' ? '<div><small>Com o plano</small><b style="color:var(--pri)">a dívida acaba</b></div>' : '') + '</div>';
+    h += '<div class="lista" id="planoLista">' + p.dividas.map(function (d) {
+      var sub = (d.taxaConhecida ? E.pct(d.taxa) + '% a.m.' : 'sem taxa informada') + ' · saldo ' + brl(d.saldo) + (d.parcela ? ' · ' + brl(d.parcela) + '/mês' : '');
+      var dir = d.fora ? '<span class="badge">fora do plano</span>' : '<span style="text-align:right;font-size:12.5px">' + mb(d.quitacaoNova) + (extra && d.quitacaoNova !== d.quitacaoAntes ? '<small style="display:block;color:var(--suave)">era ' + (d.quitacaoAntes === 'nunca' ? 'não acaba' : E.mesBR(d.quitacaoAntes)) + '</small>' : '') + '</span>';
+      return '<button class="linha" data-a="planoFora" data-id="' + esc(d.id) + '" style="' + (d.fora ? 'opacity:.55' : '') + '"><span class="meio"><span class="n">' + (d.fora ? '' : d.posicao + 'º · ') + esc(d.nome) + '</span><span class="s">' + sub + '</span></span>' + dir + '</button>';
+    }).join('') + '</div>';
+    if (p.semTaxa) h += '<small style="color:var(--suave);font-size:12px">Sem taxa informada, a dívida vai para o fim da fila. Toque numa dívida para deixá-la fora do plano.</small>';
+    return h + '</section>';
+  }
   /** Leva 8: na hora de lançar, quanto do teto da categoria resta com esta compra (e nas próximas faturas, se parcelada). */
   function avisoFreio(catId, mes, valor, parcelasN, tipo) {
     if (!catId || !(valor > 0) || tipo === 'credito') return '';
@@ -2255,6 +2278,9 @@
     escolherCartaoCompra: function (d) { A.set({ f: 'cartao_id', v: d.v }); st.f._todosCartoes = false; render(); },   // Leva 6.2: recolhe os outros
     // Leva 6.2: importar extrato ou fatura a partir de um lugar só (Lançar e Mais)
     abrirImportar: function () { abrirFolha('importarArq'); },
+    // Leva 8.1: plano das dívidas
+    planoOrdem: function (d) { var p = lerPlano(); p.ordem = d.v; gravarPlano(p); render(); },
+    planoFora: function (d) { var p = lerPlano(); p.fora = p.fora || {}; if (p.fora[d.id]) delete p.fora[d.id]; else p.fora[d.id] = true; gravarPlano(p); render(); },
     // Leva 8: freio de gastos
     abrirTetos: function () { garantirCategorias(); abrirFolha('tetos', {}); },
     salvarTetos: function () {
@@ -2721,6 +2747,7 @@
       atualizarPrevia(); return;
     }
     if (el.dataset.din) { var pos = el.value.length - el.selectionStart; el.value = E.mascara(el.value); try { var p = Math.max(0, el.value.length - pos); el.setSelectionRange(p, p); } catch (x) {} }
+    if (el.dataset.planoextra) { var pp = lerPlano(); pp.extra = E.lerBRL(el.value); gravarPlano(pp); clearTimeout(st.tPlano); st.tPlano = setTimeout(function () { var foco = document.activeElement && document.activeElement.dataset.planoextra; render(); if (foco) { var e2 = document.getElementById('planoExtra'); if (e2) { e2.focus(); try { e2.setSelectionRange(e2.value.length, e2.value.length); } catch (x) {} } } }, 500); return; }   // Leva 8.1
     if (el.dataset.teto && st.f.tetos) { st.f.tetos[el.dataset.teto] = el.value; return; }   // Leva 8
     if (el.dataset.f === '_validade') { var dg = el.value.replace(/\D/g, '').slice(0, 4), v = dg.length > 2 ? dg.slice(0, 2) + '/' + dg.slice(2) : dg; if (el.value !== v) el.value = v; }   // MM/AA
     if (el.dataset.f) { st.f[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value; atualizarPrevia(); }

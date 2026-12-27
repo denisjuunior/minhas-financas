@@ -925,6 +925,64 @@
     return { cat: c, meses: meses, estoura: meses.filter(function (x) { return x.nivel === 'estourou'; }).length };
   }
 
+  /* ---------------- Leva 8.1: plano para sair das dívidas ---------------- */
+  /** Simula mês a mês. Cada dívida paga a parcela de sempre; o "extra" vai para a dívida-alvo (juros mais alto primeiro, ou
+      menor saldo primeiro); quando uma acaba, a parcela dela passa a ajudar a próxima (bola de neve).
+      Sem extra e sem bola de neve = como está hoje. opts: { extra, ordem: 'juros' | 'saldo', fora: {id: true} } */
+  function dividasParaPlano(db, mes) {
+    var l = [];
+    (db.emprestimos || []).filter(vivo).forEach(function (e) {
+      if (e.primeira && mesDe(e.primeira) > mes) return;
+      var s0 = situacaoEmprestimo(e, mes); if (s0.quitado || s0.saldo <= 0.005) return;
+      l.push({ id: e.id, origem: 'emprestimo', nome: e.credor || TIPOS_EMP[e.tipo] || 'Empréstimo', tipo: e.tipo || 'outro', saldo: s0.saldo, taxa: s0.taxa, taxaConhecida: s0.taxa > 0, parcela: num(e.parcela_valor), quitacao: s0.quitacao });
+    });
+    dividasCartao(db, mes).forEach(function (x) {
+      var t = num(x.compra.taxa_am);
+      l.push({ id: x.id, origem: 'cartao', nome: x.nome, tipo: 'maquininha', saldo: x.saldo, taxa: t, taxaConhecida: t > 0, parcela: x.parcela, quitacao: x.quitacao });
+    });
+    (db.contas || []).filter(vivo).forEach(function (c) {
+      if (c.moeda && c.moeda !== 'BRL') return;
+      var sd = num(c.saldo); if (sd >= -0.005) return;
+      l.push({ id: 'conta:' + c.id, origem: 'conta', nome: 'Cheque especial · ' + (c.apelido || c.banco), tipo: 'cheque', saldo: r2(-sd), taxa: num(c.juros_am), taxaConhecida: num(c.juros_am) > 0, parcela: 0, quitacao: '' });
+    });
+    return l.filter(function (x) { return x.saldo > 0.005; });
+  }
+  function simularDividas(lista, mes, extra, ordem, fora, bolaDeNeve) {
+    var ds = lista.map(function (x) { return { x: x, b: x.saldo, juros: 0, fim: '', i: num(x.taxa) / 100 }; });
+    var livres = 0, m = mes, k;
+    for (k = 1; k <= 360 && ds.some(function (d) { return !d.fim; }); k++) {
+      m = mesAdd(mes, k);
+      var liberado = 0;
+      ds.forEach(function (d) {
+        if (d.fim) return;
+        var j = r2(d.b * d.i); d.juros = r2(d.juros + j); d.b = r2(d.b + j);
+        var pg = Math.min(d.b, d.x.parcela); d.b = r2(d.b - pg);
+        if (d.b <= 0.005) { d.b = 0; d.fim = m; if (bolaDeNeve) liberado += d.x.parcela - pg; }
+      });
+      var pote = extra + (bolaDeNeve ? livres : 0) + liberado;
+      var alvos = ds.filter(function (d) { return !d.fim && !fora[d.x.id]; }).sort(function (a, b) {
+        return ordem === 'saldo' ? a.b - b.b || b.i - a.i : b.i - a.i || a.b - b.b;
+      });
+      alvos.forEach(function (d) { if (pote <= 0.005) return; var v = Math.min(pote, d.b); d.b = r2(d.b - v); pote = r2(pote - v); if (d.b <= 0.005) { d.b = 0; d.fim = m; } });
+      if (bolaDeNeve) ds.forEach(function (d) { if (d.fim === m) livres += d.x.parcela; });
+    }
+    return ds;
+  }
+  function planoDividas(db, mes, opts) {
+    opts = opts || {};
+    var lista = dividasParaPlano(db, mes), fora = opts.fora || {}, extra = Math.max(0, num(opts.extra)), ordem = opts.ordem === 'saldo' ? 'saldo' : 'juros';
+    var antes = simularDividas(lista, mes, 0, ordem, fora, false), novo = extra > 0 ? simularDividas(lista, mes, extra, ordem, fora, true) : antes;   // sem extra = como está hoje
+    var ult = function (ds) { var u = ''; for (var i = 0; i < ds.length; i++) { if (!ds[i].fim) return 'nunca'; if (ds[i].fim > u) u = ds[i].fim; } return u; };
+    var soma = function (ds) { return r2(ds.reduce(function (t, d) { return t + d.juros; }, 0)); };
+    var ordemAtaque = lista.filter(function (x) { return !fora[x.id]; }).map(function (x) { return x; }).sort(function (a, b) { return ordem === 'saldo' ? a.saldo - b.saldo || b.taxa - a.taxa : b.taxa - a.taxa || a.saldo - b.saldo; });
+    var dividas = lista.map(function (x, i) {
+      return Object.assign({}, x, { fora: !!fora[x.id], quitacaoAntes: antes[i].fim || 'nunca', quitacaoNova: novo[i].fim || 'nunca', jurosAntes: antes[i].juros, jurosNovo: novo[i].juros, posicao: ordemAtaque.indexOf(x) + 1 });
+    }).sort(function (a, b) { return (a.posicao || 999) - (b.posicao || 999); });
+    var jA = soma(antes), jN = soma(novo);
+    return { dividas: dividas, extra: extra, ordem: ordem, saldo: r2(lista.reduce(function (t, x) { return t + x.saldo; }, 0)), parcelas: r2(lista.reduce(function (t, x) { return t + x.parcela; }, 0)),
+      livreAntes: ult(antes), livreNovo: ult(novo), jurosAntes: jA, jurosNovo: jN, economia: ult(antes) === 'nunca' ? null : r2(jA - jN), semTaxa: lista.filter(function (x) { return !x.taxaConhecida; }).length };
+  }
+
   /* ---------------- Leva 4.2: imposto de renda ---------------- */
   var TIPOS_IR = { saude: 'Saúde', educacao: 'Educação', livro_caixa: 'Livro-caixa (escritório)', previdencia: 'Previdência privada (PGBL)', pensao: 'Pensão alimentícia' };
   /** CPF ou CNPJ com dígitos verificadores certos: devolve formatado, ou '' se inválido. */
@@ -1412,7 +1470,7 @@
 
   return {
     pad: pad, num: num, bool: bool, vivo: vivo, r2: r2, json: json,
-    freioMes: freioMes, freioDaCompra: freioDaCompra,
+    freioMes: freioMes, freioDaCompra: freioDaCompra, planoDividas: planoDividas, dividasParaPlano: dividasParaPlano,
     hojeISO: hojeISO, mesDe: mesDe, mesAdd: mesAdd, mesesEntre: mesesEntre, mesBR: mesBR, dataBR: dataBR, valida: valida,
     brl: brl, lerBRL: lerBRL, mascara: mascara, pct: pct, configObj: configObj,
     tabelaVigente: tabelaVigente, progressiva: progressiva, previdencia: previdencia, irpf: irpf, redutor: redutor,
