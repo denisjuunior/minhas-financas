@@ -381,3 +381,13 @@ details summary{list-style:none;cursor:pointer} details summary::-webkit-details
   #listaPessoas,#listaBoloes,#listaRodizios{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px}
   #listaPessoas>.linha,#listaBoloes>.linha,#listaRodizios>.linha{border-bottom:1px solid var(--linha)}
 }
+/* Leva 5.3 — recorrentes */
+.rec-item{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--linha);border-radius:var(--raio);padding:10px 12px 10px 14px;position:relative;overflow:hidden}
+.rec-item::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--cor)}
+.rec-item.off{opacity:.55}
+.rec-corpo{all:unset;cursor:pointer;flex:1;min-width:0;display:flex;align-items:center;gap:12px}
+.rec-corpo:focus-visible{outline:2px solid var(--pri);outline-offset:2px;border-radius:8px}
+.rec-av{width:34px;height:34px;border-radius:10px;background:var(--fundo2);color:var(--tinta);display:grid;place-items:center;font-weight:700;font-size:14px;flex:none;box-shadow:inset 0 0 0 2px var(--cor)}
+.rec-v{font-size:16px;font-weight:600;white-space:nowrap}
+.etq.ambar{background:var(--ambar-claro);color:var(--ambar)}
+.rec-item .cc-nome b,.rec-item .cc-nome small{white-space:normal}

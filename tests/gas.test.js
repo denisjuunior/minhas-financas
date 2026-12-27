@@ -83,7 +83,7 @@ test('Engine.gs é a mesma cópia do docs/engine.js', () => {
 test('setup cria as abas, cabeçalhos, tabelas fiscais e configuração; rodar de novo não duplica', () => {
   const g = amb();
   g.setup();
-  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Boloes', 'Cartoes', 'Categorias', 'Compras', 'Config', 'Contas', 'Despesas', 'Emprestimo_Pagtos', 'Emprestimos', 'Faturas', 'Importacoes', 'Movimentos', 'Pessoas', 'Pessoas_Lancamentos', 'Receitas_Avulsas', 'Regras_Categoria', 'Rodizios', 'Rubricas', 'Tabelas_Fiscais']);
+  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Boloes', 'Cartoes', 'Categorias', 'Compras', 'Config', 'Contas', 'Despesas', 'Emprestimo_Pagtos', 'Emprestimos', 'Faturas', 'Importacoes', 'Movimentos', 'Pessoas', 'Pessoas_Lancamentos', 'Receitas_Avulsas', 'Recorrentes', 'Regras_Categoria', 'Rodizios', 'Rubricas', 'Tabelas_Fiscais']);
   assert.equal(g.__props.PLANILHA_ID, 'ss1');
   const r = g.post({ token: 'T-OK', acao: 'pull' });
   assert.equal(r.ok, true);

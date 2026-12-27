@@ -88,3 +88,25 @@ test('rodízio do Spotify Família: cada mês um paga 40,90, em ordem, e recome�
   const rz = E.rodizioDaCompra(db, 'PG *SPOTIFY BR', '2027-02-05'); assert.equal(rz.rodizio.id, 'rz'); assert.equal(rz.quem, 'pb');
   assert.equal(E.devedores(db, '2027-03-01').find(d => d.pessoa.id === 'pa').total, 40.9);
 });
+
+test('recorrentes: academia todo mês até cancelar, prevista no Comprometido e reconhecida na fatura', () => {
+  const hoje = E.mesDe(E.hojeISO()), prox = E.mesAdd(hoje, 1), dep = E.mesAdd(hoje, 3);
+  const r = { id: 'rc1', nome: 'Academia', valor: 129.9, dia: 10, mes_inicio: hoje, cartao_id: 'c1', loja: 'SMARTFIT', categoria_id: 'cat-academia' };
+  const conv = { id: 'rc2', nome: 'Convênio', valor: 500, dia: 5, mes_inicio: hoje, conta_id: 'cc', loja: 'UNIMED', categoria_id: 'cat-saude', ir_tipo: 'saude' };
+  const db = { recorrentes: [r, conv], compras: [], movimentos: [], cartoes: [{ id: 'c1', nome: 'Visa', dia_fechamento: 1, dia_vencimento: 10 }] };
+  assert.ok(E.recorrenteAtiva(r, dep)); assert.ok(!E.recorrenteAtiva(r, E.mesAdd(hoje, -1)));
+  assert.equal(E.visaoMes(db, prox).comprometido.totalRecorrentes, 629.9);
+  assert.equal(E.resumoRecorrentes(db, hoje).anual, E.r2(629.9 * 12));
+  // fatura importada com a cobrança: não conta de novo no mês
+  db.compras.push({ id: 'k', cartao_id: 'c1', data: prox + '-10', descricao: 'SMARTFIT BR', valor: 129.9, parcelas: 1 });
+  assert.equal(E.visaoMes(db, prox).comprometido.totalRecorrentes, 500);
+  // débito do convênio no extrato
+  db.movimentos.push({ id: 'm', conta_id: 'cc', tipo: 'gasto', data: prox + '-05', descricao: 'DEBITO AUTOMATICO', detalhe: 'UNIMED RIO PRETO', valor: -500 });
+  assert.equal(E.recorrentesPrevistas(db, prox).length, 0);
+  assert.equal(E.recorrenteDe(db, 'PG *SMARTFIT 123', 'c1').id, 'rc1');
+  const k = E.compraDaRecorrente(conv, dep, 'x'); assert.equal(k.ir_tipo, 'saude'); assert.equal(k.data, dep + '-05');
+  // cancelada no dia 3 do mês seguinte (antes do dia 10): aquele mês já não vem
+  r.cancelada_em = prox + '-03';
+  assert.ok(!E.recorrenteAtiva(r, prox)); assert.ok(E.recorrenteAtiva(r, hoje));
+  r.cancelada_em = prox + '-15'; assert.ok(E.recorrenteAtiva(r, prox)); assert.ok(!E.recorrenteAtiva(r, E.mesAdd(prox, 1)));
+});
