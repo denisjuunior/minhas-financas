@@ -1131,14 +1131,14 @@
     });
     if (!deps) deps = num(cfg.dependentes);
     var desp = relatorioIR(db, ano), g = {}; desp.grupos.forEach(function (x) { g[x.tipo] = x; });
-    var tab = tabelaVigente(db.tabelas_fiscais, 'irpf_anual', ano + '-12'), est = null;
+    var tab = tabelaVigente(db.tabelas_fiscais, 'irpf_anual', ano + '-12'), est = null, prevPriv = previdenciaIR(db, ano);
     var rend = r2(t.tributavel + t.rendPF);
     if (tab && rend > 0) {
       var d = tab.dados, lim = num(d.instrucao) || 0;
       // educação: limite por pessoa (beneficiário); sem beneficiário informado conta como "Eu"
       var porPessoa = {}; (g.educacao ? g.educacao.linhas : []).forEach(function (l) { var b = String(l.beneficiario || 'Eu').trim().toLowerCase() || 'eu'; porPessoa[b] = (porPessoa[b] || 0) + num(l.valor); });
       var edu = r2(Object.keys(porPessoa).reduce(function (s0, k) { return s0 + (lim ? Math.min(lim, porPessoa[k]) : porPessoa[k]); }, 0));
-      var pgbl = r2(Math.min(g.previdencia ? g.previdencia.total : 0, rend * 0.12));
+      var pgbl = r2(Math.min((g.previdencia ? g.previdencia.total : 0) + prevPriv.pgblAportes, rend * 0.12));   // Leva 10.3: + aportes nos planos PGBL
       var livro = r2(Math.min((g.livro_caixa ? g.livro_caixa.total : 0) + t.livro, t.rendPF));
       var dedC = { prev: t.prev, dependentes: r2(deps * num(d.dependente)), saude: g.saude ? g.saude.total : 0, educacao: edu, pgbl: pgbl, pensao: g.pensao ? g.pensao.total : 0, livro: livro };
       var totC = r2(Object.keys(dedC).reduce(function (s0, k) { return s0 + dedC[k]; }, 0));
@@ -1147,7 +1147,7 @@
       var melhor = completo.devido <= simples.devido ? 'completo' : 'simplificado', devido = Math.min(completo.devido, simples.devido), pago = r2(t.irrf + t.carneLeao);
       est = { rendimentos: rend, deducoes: dedC, totalDeducoes: totC, descontoSimplificado: descS, completo: completo, simplificado: simples, melhor: melhor, devido: r2(devido), pago: pago, saldo: r2(devido - pago), dependentes: deps, tabela: tab.vigencia, parcial: ateMes < 12 };
     }
-    return { ano: ano, meses: meses, totais: t, outrasReceitas: outras, despesas: desp, estimativa: est, semTabelaAnual: !tab };
+    return { ano: ano, meses: meses, totais: t, outrasReceitas: outras, despesas: desp, estimativa: est, semTabelaAnual: !tab, previdencia: prevPriv };
   }
 
   /* Leva 10: lê a página "Tributação de AAAA" da Receita Federal (texto da página). Devolve null se algo não bater. */
@@ -1683,7 +1683,24 @@
   }
 
   /* ---------------- Leva 6: investimentos (Tesouro, CDB, títulos) — seu e de terceiros ---------------- */
-  var TIPOS_INV = { tesouro_selic: 'Tesouro Selic', tesouro_ipca: 'Tesouro IPCA+', tesouro_pre: 'Tesouro Prefixado', cdb: 'CDB', lci_lca: 'LCI / LCA', lc: 'LC', poupanca: 'Poupança', caixinha: 'Caixinha / cofrinho', outro: 'Outro' };
+  var TIPOS_INV = { tesouro_selic: 'Tesouro Selic', tesouro_ipca: 'Tesouro IPCA+', tesouro_pre: 'Tesouro Prefixado', cdb: 'CDB', lci_lca: 'LCI / LCA', lc: 'LC', poupanca: 'Poupança', caixinha: 'Caixinha / cofrinho', pgbl: 'Previdência PGBL', vgbl: 'Previdência VGBL', outro: 'Outro' };
+  /** Leva 10.3: saldo de uma aplicação numa data (último saldo informado até a data + aplicações − resgates depois dele). */
+  function saldoInvestEm(db, id, data) {
+    var movs = (db.invest_movs || []).filter(function (m) { return vivo(m) && m.investimento_id === id && String(m.data) <= data; }).sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : (a.tipo === 'saldo' ? 1 : 0) - (b.tipo === 'saldo' ? 1 : 0); });
+    var sd = 0; movs.forEach(function (m) { var v = num(m.valor); if (m.tipo === 'aporte') sd += v; else if (m.tipo === 'resgate') sd -= v; else if (m.tipo === 'saldo') sd = v; });
+    return r2(sd);
+  }
+  /** Leva 10.3: previdência privada no ano — aportes seus (PGBL deduz até 12%), saldo em 31/12 (VGBL vai em Bens e Direitos). */
+  function previdenciaIR(db, ano) {
+    ano = String(ano);
+    var planos = (db.investimentos || []).filter(function (x) { return vivo(x) && (x.tipo === 'pgbl' || x.tipo === 'vgbl'); }).map(function (x) {
+      var ap = 0, rs = 0;
+      (db.invest_movs || []).forEach(function (m) { if (!vivo(m) || m.investimento_id !== x.id || String(m.data).slice(0, 4) !== ano || (m.dono || 'eu') !== 'eu') return; if (m.tipo === 'aporte') ap += num(m.valor); else if (m.tipo === 'resgate') rs += num(m.valor); });
+      return { id: x.id, nome: x.nome, tipo: x.tipo, instituicao: x.instituicao || '', cnpj: x.cnpj || '', regime: x.regime_ir || '', aportes: r2(ap), resgates: r2(rs), saldoFim: saldoInvestEm(db, x.id, ano + '-12-31'), saldoAntes: saldoInvestEm(db, x.id, (Number(ano) - 1) + '-12-31') };
+    });
+    var soma = function (t, k) { return r2(planos.filter(function (p) { return p.tipo === t; }).reduce(function (s0, p) { return s0 + p[k]; }, 0)); };
+    return { planos: planos, pgblAportes: soma('pgbl', 'aportes'), vgblAportes: soma('vgbl', 'aportes'), vgblSaldo: soma('vgbl', 'saldoFim') };
+  }
   var TAXA_REF_PADRAO = 13.75;   // Selic em dez/2026; o usuário ajusta no plano
   /** Leva 10: Selic automática (Banco Central) quando você não fixou uma taxa à mão. */
   function selicAtual(db) { var c = json(configObj(db.config).selic, null); return c && num(c.valor) > 0 ? { valor: num(c.valor), data: c.data || '', em: c.em || '' } : null; }
@@ -1899,6 +1916,6 @@
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
     CATEGORIAS_PADRAO: CATEGORIAS_PADRAO, chaveLoja: chaveLoja, categorias: categorias, chaveNomeCat: chaveNomeCat, categoriaDuplicada: categoriaDuplicada, categoriasDuplicadas: categoriasDuplicadas, juntarCategorias: juntarCategorias, usosCategoria: usosCategoria, sugerir: sugerir, chaveCompra: chaveCompra, compraDaImportacao: compraDaImportacao,
     rateioValido: rateioValido, fracaoIR: fracaoIR, rateioDe: rateioDe, TIPOS_MOV: TIPOS_MOV, contasAPagar: contasAPagar, jurosContasCartao: jurosContasCartao, quitacao: quitacao, textoLembrete: textoLembrete, TIPOS_INV: TIPOS_INV, TAXA_REF_PADRAO: TAXA_REF_PADRAO, taxaRef: taxaRef, situacaoInvest: situacaoInvest, carteira: carteira, previsaoInvest: previsaoInvest, recorrenteAtiva: recorrenteAtiva, recorrenteDaCompra: recorrenteDaCompra, valorRec: valorRec, recorrenteLancada: recorrenteLancada, recorrentesPrevistas: recorrentesPrevistas, recorrenteDe: recorrenteDe, compraDaRecorrente: compraDaRecorrente, resumoRecorrentes: resumoRecorrentes, parcelasEmprestimo: parcelasEmprestimo, turnoRodizio: turnoRodizio, rodizioDaCompra: rodizioDaCompra, rodizioLancado: rodizioLancado, compraDoRodizio: compraDoRodizio, resumoBolao: resumoBolao, boloes: boloes, catBolao: catBolao, participantesBolao: participantesBolao, pessoaPorNome: pessoaPorNome, chaveMov: chaveMov, valorMovBRL: valorMovBRL, sugerirMov: sugerirMov, movimentosDaImportacao: movimentosDaImportacao, gastosContasMes: gastosContasMes, dataBase: dataBase, dividasCartao: dividasCartao, partesPessoas: partesPessoas, raizCategoria: raizCategoria, buscar: buscar, itensCategoria: itensCategoria, dicasMes: dicasMes, TIPOS_IR: TIPOS_IR, docOk: docOk, relatorioIR: relatorioIR, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
-    TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, informeIR: informeIR, selicAtual: selicAtual, lerTabelaIRPF: lerTabelaIRPF, compararIRPF: compararIRPF, registrosIRPF: registrosIRPF, faixasValidas: faixasValidas, impostoTabela: impostoTabela, cmpVersao: cmpVersao
+    TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, informeIR: informeIR, selicAtual: selicAtual, previdenciaIR: previdenciaIR, saldoInvestEm: saldoInvestEm, lerTabelaIRPF: lerTabelaIRPF, compararIRPF: compararIRPF, registrosIRPF: registrosIRPF, faixasValidas: faixasValidas, impostoTabela: impostoTabela, cmpVersao: cmpVersao
   };
 });

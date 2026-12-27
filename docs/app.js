@@ -1181,7 +1181,14 @@
       (Object.keys(s.porDono).length ? '<div class="etiquetas">' + Object.keys(s.porDono).map(function (d) { return '<span class="etq ' + (d === 'eu' ? 'verde' : 'lilas') + '">' + esc(nomeDonoInv(d)) + ' · ' + brl(s.porDono[d]) + '</span>'; }).join('') + '</div>' : '');
     h += campo('Nome', inTxt('nome', 'Ex.: CDB Bradesco 110% CDI'));
     h += campo('Tipo', '<div class="chips">' + Object.keys(E.TIPOS_INV).map(function (k) { return '<button type="button" class="chip ' + ((f.tipo || 'cdb') === k ? 'on' : '') + '" data-a="set" data-f="tipo" data-v="' + k + '">' + esc(E.TIPOS_INV[k]) + '</button>'; }).join('') + '</div>');
-    h += '<div class="lado">' + campo('Banco / corretora', inTxt('instituicao', 'Ex.: Bradesco, Tesouro Direto')) + campo('Rentabilidade', inTxt('indexador', 'Ex.: 110% CDI, IPCA+6%')) + '</div>';
+    var prevP = f.tipo === 'pgbl' || f.tipo === 'vgbl';   // Leva 10.3: previdência privada
+    if (prevP) {
+      h += '<div class="lado">' + campo('Seguradora / fundo', inTxt('instituicao', 'Ex.: Bradesco Vida e Previdência')) + campo('CNPJ (vai no IR)', inTxt('cnpj', 'Só números', 'inputmode="numeric"'), f.cnpj && !E.docOk(f.cnpj) ? '<span style="color:var(--neg)">CNPJ inválido</span>' : '') + '</div>';
+      h += campo('Tabela de imposto no resgate', seg('regime_ir', f.regime_ir || 'regressivo', [['regressivo', 'Regressiva (cai com o tempo, até 10%)'], ['progressivo', 'Progressiva (como o salário)']]));
+      h += '<div class="aviso azul" id="infoPrevIR"><span>' + (f.tipo === 'pgbl'
+        ? '<b>PGBL:</b> o que você aplica no ano <b>deduz até 12%</b> da sua renda tributável na declaração completa (vale para quem contribui para o INSS ou regime próprio). Vai em <b>Pagamentos efetuados · código 36</b>, com o CNPJ. O imposto vem no resgate, sobre tudo.'
+        : '<b>VGBL:</b> não deduz no IR. Declare o <b>saldo de 31/12</b> em <b>Bens e Direitos</b> (VGBL), com o CNPJ. No resgate, o imposto é só sobre o rendimento.') + ' O app já leva isso para Mais › Imposto de renda.</span></div>';
+    } else h += '<div class="lado">' + campo('Banco / corretora', inTxt('instituicao', 'Ex.: Bradesco, Tesouro Direto')) + campo('Rentabilidade', inTxt('indexador', 'Ex.: 110% CDI, IPCA+6%')) + '</div>';
     h += '<div class="lado">' + campo('Taxa estimada (% ao ano)', '<input data-f="taxa_aa_txt" inputmode="decimal" placeholder="' + E.pct(E.taxaRef(S.db)) + ' (Selic)" value="' + esc(f.taxa_aa_txt || '') + '">', 'Usada só na previsão') + campo('Vencimento', inData('vencimento')) + '</div>';
     h += campo('Resgate', seg('liquidez', f.liquidez === 'vencimento' ? 'vencimento' : 'diaria', [['diaria', 'Liquidez diária'], ['vencimento', 'Só no vencimento']]));
     if (f.id) {
@@ -1936,6 +1943,10 @@
       '</div><p class="suave" style="font-size:12px;margin:6px 0 0">Simplificada: desconto de ' + brl(e.descontoSimplificado) + ' (20%, com limite). Base completa ' + brl(e.completo.base) + ' · simplificada ' + brl(e.simplificado.base) + '.</p></details>';
     if (inf.meses.length) h += '<details class="det-ir"><summary>Mês a mês</summary><div class="tab-ir"><div class="cab"><span>Mês</span><span>Tributável</span><span>Prev.</span><span>IR retido</span></div>' + inf.meses.map(function (m) {
       return '<div><span>' + esc(E.mesBR(m.mes)) + '</span><span class="num">' + brl(m.tributavel + m.rendPF) + '</span><span class="num">' + brl(m.prev) + '</span><span class="num">' + brl(m.irrf + m.carneLeao) + '</span></div>'; }).join('') + '</div></details>';
+    var pp = inf.previdencia;   // Leva 10.3
+    if (pp && pp.planos.length) h += '<details class="det-ir" open id="prevIR"><summary>Previdência privada · PGBL ' + brl(pp.pgblAportes) + (pp.vgblSaldo ? ' · VGBL saldo ' + brl(pp.vgblSaldo) : '') + '</summary><div class="lista">' + pp.planos.map(function (x) {
+      return linha(esc(x.nome) + ' <span class="etq ' + (x.tipo === 'pgbl' ? 'verde' : 'lilas') + '">' + x.tipo.toUpperCase() + '</span>', [x.instituicao, x.cnpj ? 'CNPJ ' + x.cnpj : 'sem CNPJ', x.tipo === 'pgbl' ? 'Pagamentos efetuados · cód. 36' : 'Bens e Direitos · saldo 31/12: ' + brl(x.saldoFim) + ' (ano anterior ' + brl(x.saldoAntes) + ')'].filter(Boolean).map(esc).join(' · '), x.tipo === 'pgbl' ? brl(x.aportes) : brl(x.saldoFim));
+    }).join('') + '</div>' + (pp.pgblAportes > 0 ? '<p class="suave" style="font-size:12px;margin:6px 0 0">PGBL deduz até 12% da renda tributável (' + brl((e ? e.rendimentos : 0) * 0.12) + ')' + (e ? ': entra ' + brl(e.deducoes.pgbl) + ' na completa.' : '.') + (inf.totais.prev > 0 ? '' : ' Para deduzir, você precisa contribuir para o INSS ou regime próprio.') + '</p>' : '') + '</details>';
     if (inf.outrasReceitas.length) h += '<div class="aviso" id="outrasReceitasIR"><span>' + inf.outrasReceitas.length + ' receita(s) sem carnê-leão no ano (' + brl(t.outras) + '): confira se são tributáveis, isentas ou já tiveram imposto retido.</span></div>';
     h += '<div class="acoes"><button class="btn sec peq" data-a="abrirIrpfTabela" id="btnVerificarIRPF">Verificar tabela do IRPF</button></div>';
     h += '<small style="color:var(--suave);font-size:12px;display:block;margin-bottom:10px">Estimativa com o que está no app (holerite, receitas com carnê-leão e despesas marcadas). 13º salário e rendimentos de aplicações têm tributação exclusiva e não entram aqui. Quem confirma é você ou o seu contador.</small>';
@@ -1980,6 +1991,9 @@
           y += 2; doc.setFont('helvetica', 'bold'); doc.text('Estimativa do ajuste (declaração ' + (Number(r.ano) + 1) + (e.parcial ? ', até agora' : '') + '): ' + (e.saldo < -0.004 ? 'restituir R$ ' + brl(-e.saldo) : e.saldo > 0.004 ? 'pagar R$ ' + brl(e.saldo) : 'nada a pagar'), M, y); doc.setFont('helvetica', 'normal'); y += 5.5;
           doc.text('Completa: R$ ' + brl(e.completo.devido) + ' (deduções R$ ' + brl(e.totalDeducoes) + ')   ·   Simplificada: R$ ' + brl(e.simplificado.devido) + '   ·   Já pago: R$ ' + brl(e.pago), M, y); y += 5.5;
         }
+        var ppd = inf.previdencia;   // Leva 10.3
+        if (ppd && ppd.planos.length) { y += 2; doc.setFont('helvetica', 'bold'); doc.text('Previdência privada', M, y); doc.setFont('helvetica', 'normal'); y += 5.5;
+          ppd.planos.forEach(function (x) { doc.text(x.tipo.toUpperCase() + ' · ' + x.nome + (x.cnpj ? ' · CNPJ ' + x.cnpj : '') + (x.tipo === 'pgbl' ? ' · aplicado no ano (cód. 36): R$ ' + brl(x.aportes) : ' · saldo 31/12 (Bens e Direitos): R$ ' + brl(x.saldoFim) + ' (ano anterior R$ ' + brl(x.saldoAntes) + ')'), M, y); y += 5.5; }); }
         doc.setFontSize(8.5); doc.setTextColor.apply(doc, CINZA); doc.text('Estimativa com os dados do app; 13º e aplicações financeiras (tributação exclusiva) não entram. Confira com o seu contador.', M, y); y += 8; doc.setTextColor(20); doc.setFontSize(10.5);
       }
       var col = [M, M + 22, M + 92, M + 152, M + 192, M + 228], cab = function () { doc.setFontSize(8); doc.setTextColor.apply(doc, CINZA); ['DATA', 'DESCRIÇÃO', 'PRESTADOR', 'CPF/CNPJ', 'PARA QUEM'].forEach(function (t, i) { doc.text(t, col[i], y); }); dir('VALOR', W - M, y); doc.setTextColor(20); y += 2; doc.setDrawColor(220); doc.line(M, y, W - M, y); y += 5; };
@@ -2838,7 +2852,8 @@
     salvarInvest: function () {
       var f = st.f, novo = !f.id, id = f.id || S.novoId('in'), tx = E.lerBRL(f.taxa_aa_txt);
       var ok0 = salvarOuAvisar('investimentos', { id: id, nome: String(f.nome || '').trim(), tipo: f.tipo || 'cdb', instituicao: String(f.instituicao || '').trim(), indexador: String(f.indexador || '').trim(), taxa_aa: tx > 0 ? tx : '', vencimento: E.valida(f.vencimento) ? f.vencimento : '',
-        liquidez: f.liquidez === 'vencimento' ? 'vencimento' : 'diaria', encerrado: f.encerrado === 'sim' || f.encerrado === true, conta_id: f.conta_id || '', obs: String(f.obs || '').trim() }, [[!String(f.nome || '').trim(), 'Informe o nome']], 'Aplicação salva');
+        liquidez: f.liquidez === 'vencimento' ? 'vencimento' : 'diaria', encerrado: f.encerrado === 'sim' || f.encerrado === true, conta_id: f.conta_id || '', obs: String(f.obs || '').trim(),
+        cnpj: f.tipo === 'pgbl' || f.tipo === 'vgbl' ? (E.docOk(f.cnpj) || String(f.cnpj || '').trim()) : '', regime_ir: f.tipo === 'pgbl' || f.tipo === 'vgbl' ? (f.regime_ir || 'regressivo') : '' }, [[!String(f.nome || '').trim(), 'Informe o nome']], 'Aplicação salva');   // Leva 10.3
       var v = E.lerBRL(f.inv_valor);
       if (novo && v > 0 && vivos('investimentos').some(function (x) { return x.id === id; })) S.salvar('invest_movs', { id: S.novoId('im'), investimento_id: id, data: hoje(), tipo: 'aporte', valor: v, dono: f.inv_dono || 'eu', obs: 'valor inicial' });
       return ok0;

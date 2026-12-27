@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.27.0';
+var VERSAO_API = '1.28.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -60,7 +60,7 @@ var TABELAS = {
   // Leva 5.3 — compras recorrentes (todo mês até cancelar): academia, celular, convênio, clubes…
   recorrentes:       ['id', 'nome', 'valor', 'dia', 'mes_inicio', 'cancelada_em', 'cartao_id', 'conta_id', 'loja', 'categoria_id', 'ir_tipo', 'ir_prestador', 'ir_doc', 'obs', 'atualizado_em', 'excluido', 'reajustes', 'cobranca'],
   // Leva 6 — investimentos (Tesouro, CDB, títulos) e seus movimentos (aporte, resgate, saldo atualizado), com o dono do dinheiro
-  investimentos:     ['id', 'nome', 'tipo', 'instituicao', 'conta_id', 'indexador', 'taxa_aa', 'vencimento', 'liquidez', 'encerrado', 'obs', 'atualizado_em', 'excluido'],
+  investimentos:     ['id', 'nome', 'tipo', 'instituicao', 'conta_id', 'indexador', 'taxa_aa', 'vencimento', 'liquidez', 'encerrado', 'obs', 'atualizado_em', 'excluido', 'cnpj', 'regime_ir'],
   invest_movs:       ['id', 'investimento_id', 'data', 'tipo', 'valor', 'dono', 'obs', 'mov_id', 'atualizado_em', 'excluido'],
   // Leva 6.1 — contas a pagar (boletos, recorrentes por boleto, dívidas com amigos) e como foram quitadas
   contas_pagar:      ['id', 'descricao', 'valor', 'vencimento', 'categoria_id', 'pessoa_id', 'recorrente_id', 'mes', 'paga', 'pago_em', 'forma', 'conta_id', 'cartao_id', 'valor_pago', 'parcelas', 'tarefa_id', 'obs', 'atualizado_em', 'excluido', 'grupo_id', 'parcela_n', 'parcela_de'],
@@ -83,7 +83,7 @@ var TIPOS_VALIDOS = {
   cartoes: { funcao: { credito: 1, debito: 1, multiplo: 1 } },
   compras: { tipo: { compra: 1, credito: 1, encargo: 1, anuidade: 1, saldo: 1 }, ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } },
   pessoa_lanc: { tipo: { recebi: 1, emprestei: 1, perdoei: 1 } },
-  investimentos: { tipo: { tesouro_selic: 1, tesouro_ipca: 1, tesouro_pre: 1, cdb: 1, lci_lca: 1, lc: 1, poupanca: 1, caixinha: 1, outro: 1 }, liquidez: { diaria: 1, vencimento: 1 } },
+  investimentos: { tipo: { tesouro_selic: 1, tesouro_ipca: 1, tesouro_pre: 1, cdb: 1, lci_lca: 1, lc: 1, poupanca: 1, caixinha: 1, pgbl: 1, vgbl: 1, outro: 1 }, liquidez: { diaria: 1, vencimento: 1 }, regime_ir: { progressivo: 1, regressivo: 1 } },
   invest_movs: { tipo: { aporte: 1, resgate: 1, saldo: 1 } },
   contas_pagar: { forma: { conta: 1, cartao: 1, dinheiro: 1 } },
   capturas: { status: { pendente: 1, lancado: 1, ignorado: 1 }, tipo: { compra: 1, debito: 1, pix_enviado: 1, pix_recebido: 1, estorno: 1 } },
