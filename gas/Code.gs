@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.23.0';
+var VERSAO_API = '1.24.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -63,9 +63,11 @@ var TABELAS = {
   investimentos:     ['id', 'nome', 'tipo', 'instituicao', 'conta_id', 'indexador', 'taxa_aa', 'vencimento', 'liquidez', 'encerrado', 'obs', 'atualizado_em', 'excluido'],
   invest_movs:       ['id', 'investimento_id', 'data', 'tipo', 'valor', 'dono', 'obs', 'mov_id', 'atualizado_em', 'excluido'],
   // Leva 6.1 — contas a pagar (boletos, recorrentes por boleto, dívidas com amigos) e como foram quitadas
-  contas_pagar:      ['id', 'descricao', 'valor', 'vencimento', 'categoria_id', 'pessoa_id', 'recorrente_id', 'mes', 'paga', 'pago_em', 'forma', 'conta_id', 'cartao_id', 'valor_pago', 'parcelas', 'tarefa_id', 'obs', 'atualizado_em', 'excluido']
+  contas_pagar:      ['id', 'descricao', 'valor', 'vencimento', 'categoria_id', 'pessoa_id', 'recorrente_id', 'mes', 'paga', 'pago_em', 'forma', 'conta_id', 'cartao_id', 'valor_pago', 'parcelas', 'tarefa_id', 'obs', 'atualizado_em', 'excluido'],
+  // Leva 9: notificações do banco / SMS que chegam do celular e esperam você lançar
+  capturas:          ['id', 'recebida_em', 'origem', 'app', 'titulo', 'texto', 'valor', 'moeda', 'tipo', 'final', 'loja', 'data', 'banco', 'cartao_id', 'conta_id', 'status', 'lancamento_id', 'atualizado_em', 'excluido']
 };
-var NOMES_ABAS = { config: 'Config', tabelas_fiscais: 'Tabelas_Fiscais', rubricas: 'Rubricas', aumentos: 'Aumentos',
+var NOMES_ABAS = { capturas: 'Capturas', config: 'Config', tabelas_fiscais: 'Tabelas_Fiscais', rubricas: 'Rubricas', aumentos: 'Aumentos',
   receitas: 'Receitas_Avulsas', emprestimos: 'Emprestimos', emprestimo_pagtos: 'Emprestimo_Pagtos', cartoes: 'Cartoes', compras: 'Compras', faturas: 'Faturas', contas: 'Contas',
   categorias: 'Categorias', regras: 'Regras_Categoria', pessoas: 'Pessoas', pessoa_lanc: 'Pessoas_Lancamentos', importacoes: 'Importacoes', despesas: 'Despesas', movimentos: 'Movimentos', boloes: 'Boloes', rodizios: 'Rodizios', recorrentes: 'Recorrentes', investimentos: 'Investimentos', invest_movs: 'Investimentos_Movimentos', contas_pagar: 'Contas_a_Pagar' };
 var CAMPOS_BOOL = { inativo: 1, bloqueado: 1, excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1, cobranded: 1, paga: 1, sem_limite: 1, encerrado: 1, ativo: 1 };
@@ -84,6 +86,7 @@ var TIPOS_VALIDOS = {
   investimentos: { tipo: { tesouro_selic: 1, tesouro_ipca: 1, tesouro_pre: 1, cdb: 1, lci_lca: 1, lc: 1, poupanca: 1, caixinha: 1, outro: 1 }, liquidez: { diaria: 1, vencimento: 1 } },
   invest_movs: { tipo: { aporte: 1, resgate: 1, saldo: 1 } },
   contas_pagar: { forma: { conta: 1, cartao: 1, dinheiro: 1 } },
+  capturas: { status: { pendente: 1, lancado: 1, ignorado: 1 }, tipo: { compra: 1, debito: 1, pix_enviado: 1, pix_recebido: 1, estorno: 1 } },
   recorrentes: { cobranca: { cartao: 1, debito: 1, boleto: 1 }, ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } },
   despesas: { ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } },
   movimentos: { tipo: { gasto: 1, fatura: 1, transferencia: 1, pessoa: 1, emprestimo: 1, receita: 1, salario: 1, estorno: 1, bolao: 1, investimento: 1, ignorar: 1 }, ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } }
@@ -98,7 +101,8 @@ function doGet() {
 
 function doPost(e) {
   try {
-    var req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    var req = lerPedido_(e);
+    if (req.acao === 'captura') return json_(capturaRecebida_(req));   // Leva 9: vem do celular (MacroDroid/Atalhos), com a chave de captura, sem login Google
     var email = verificarLogin_(req.token);
     CTX_ = contexto_(email);   // Leva 7: cada usuário tem a sua planilha e a sua pasta
     if (!CTX_.principal && req.acao === 'pull') marcarAcesso_(email);
@@ -115,6 +119,7 @@ function doPost(e) {
     else if (req.acao === 'milhas_sync') r = milhasSync_();
     else if (req.acao === 'ia_ler') r = iaLer_(req);
     else if (req.acao === 'ia_conselho') r = iaConselho_(req);   // Leva 8.4
+    else if (req.acao === 'captura_chave') r = capturaChave_(req);   // Leva 9
     else if (req.acao === 'tarefa_google') r = tarefaGoogle_(req);
     else if (req.acao === 'lembrete_agora') r = lembretesDiarios();
     else throw erro_('acao_invalida', 'Ação desconhecida: ' + req.acao + '. O servidor pode estar desatualizado.');
@@ -125,6 +130,58 @@ function doPost(e) {
     return json_(r);
   } catch (err) {
     return json_({ ok: false, erro: err.codigo || 'erro', mensagem: err.mensagem || String(err && err.message || err), versao: VERSAO_API });
+  }
+}
+
+/** Leva 9: aceita JSON no corpo (o normal) ou formulário/parâmetros (alguns apps de automação mandam assim). */
+function lerPedido_(e) {
+  var txt = (e && e.postData && e.postData.contents) || '';
+  var p = (e && e.parameter) || {}, o = {};
+  try { var j = JSON.parse(txt || '{}'); if (j && typeof j === 'object' && (j.acao || j.token || !Object.keys(p).length)) return j; } catch (x) {}
+  Object.keys(p).forEach(function (k) { o[k] = p[k]; });   // parâmetros na URL ou formulário (o MacroDroid codifica sozinho: aspas no texto não quebram)
+  if (!o.acao && o.chave) o.acao = 'captura';
+  if (!o.texto && txt && o.acao === 'captura') o.texto = txt;
+  return o;
+}
+
+// ---------------------------------------------------------------- Leva 9: captura de notificações do banco e SMS
+/* O celular manda cada notificação para este endereço com uma chave longa, gerada aqui e mostrada só no app
+   (nunca no chat). CAPTURA_CHAVES = {"chave": "email"} nas Propriedades. Gerar de novo invalida a antiga. */
+function chavesCaptura_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('CAPTURA_CHAVES') || '{}') || {}; } catch (e) { return {}; } }
+function capturaChave_(req) {
+  var ch = chavesCaptura_(), atual = '';
+  Object.keys(ch).forEach(function (k) { if (ch[k] === CTX_.email) atual = k; });
+  if (!atual || req.nova) {
+    if (atual) delete ch[atual];
+    atual = 'mf' + Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 12);
+    ch[atual] = CTX_.email;
+    PropertiesService.getScriptProperties().setProperty('CAPTURA_CHAVES', JSON.stringify(ch));
+  }
+  var url = ''; try { url = ScriptApp.getService().getUrl() || ''; } catch (e) { url = ''; }
+  return { chave: atual, url: url };
+}
+function capturaRecebida_(req) {
+  try {
+    var chave = String(req.chave || ''), email = chave.length >= 32 ? chavesCaptura_()[chave] : '';
+    if (!email) return { ok: false, erro: 'chave_invalida', mensagem: 'Chave de captura inválida. Gere uma nova no app (Mais › Capturar notificações).' };
+    var cache = CacheService.getScriptCache(), kc = 'cap_' + chave.slice(-10) + '_' + Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyyMMdd'), n = Number(cache.get(kc) || 0);
+    if (n >= 300) return { ok: false, erro: 'limite', mensagem: 'Muitas notificações hoje.' };
+    cache.put(kc, String(n + 1), 21600);
+    CTX_ = contexto_(email);
+    var texto = String(req.texto || req.mensagem || req.notificacao || req.sms || '').slice(0, 1000), titulo = String(req.titulo || '').slice(0, 200), app = String(req.app || req.de || '').slice(0, 120);
+    var agora = new Date().toISOString(), hoje = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
+    var l = MFEngine.lerNotificacao(texto, titulo, app, hoje);
+    if (!l) return { ok: true, ignorada: true, versao: VERSAO_API };   // não é lançamento (código, propaganda…): nem guarda
+    var db = pull_('').dados, nova = { recebida_em: agora, valor: l.valor, tipo: l.tipo, final: l.final };
+    var rep = MFEngine.capturaRepetida(db.capturas || [], nova);
+    if (rep) return { ok: true, repetida: true, id: rep.id, versao: VERSAO_API };
+    var dest = MFEngine.destinoCaptura(db, l, hoje);
+    var reg = { id: 'cp_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), recebida_em: agora, origem: String(req.origem || (req.de ? 'sms' : 'app')).slice(0, 20), app: app, titulo: titulo, texto: texto,
+      valor: l.valor, moeda: l.moeda, tipo: l.tipo, final: l.final, loja: l.loja, data: l.data, banco: l.banco, cartao_id: dest.cartao_id, conta_id: dest.conta_id, status: 'pendente', lancamento_id: '', atualizado_em: agora };
+    push_([{ tabela: 'capturas', registro: reg }]);
+    return { ok: true, id: reg.id, valor: l.valor, tipo: l.tipo, loja: l.loja, versao: VERSAO_API };
+  } catch (err) {
+    return { ok: false, erro: err.codigo || 'erro', mensagem: err.mensagem || String(err && err.message || err) };
   }
 }
 
@@ -728,6 +785,11 @@ function lembreteDaConta_() {
   var dias = cfg.lembrete_dias === '' || cfg.lembrete_dias == null ? 3 : Number(cfg.lembrete_dias);
   var hoje = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
   var t = MFEngine.textoLembrete(db, hoje, dias), para = CTX_ && !CTX_.principal ? CTX_.email : permitidos_()[0];
+  var pend = MFEngine.capturasPendentes(db).filter(function (c) { return String(c.recebida_em || '').slice(0, 10) < hoje; });   // Leva 9: o que chegou do celular e você ainda não lançou
+  if (pend.length) {
+    var lp = 'Esperando você lançar (chegou do celular): ' + pend.length + '\n' + pend.slice(0, 10).map(function (c) { return '- ' + MFEngine.dataBR(c.data) + ' ' + (c.loja || c.tipo) + ': R$ ' + MFEngine.brl(c.valor); }).join('\n') + '\nAbra o Minhas Finanças › Caixa de entrada.';
+    if (t) t.corpo += '\n\n' + lp; else t = { assunto: 'Minhas Finanças: ' + pend.length + ' lançamento' + (pend.length > 1 ? 's' : '') + ' esperando você', corpo: lp, itens: [], total: 0 };
+  }
   if (!t) return { enviado: false, motivo: 'nada a pagar' };
   if (!para) throw erro_('sem_email', 'Falta a propriedade EMAILS_PERMITIDOS (seu e-mail).');
   MailApp.sendEmail({ to: para, subject: t.assunto, body: t.corpo, name: 'Minhas Finanças' });

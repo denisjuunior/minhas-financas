@@ -448,3 +448,18 @@ details summary{list-style:none;cursor:pointer} details summary::-webkit-details
 .ia-p{align-self:flex-end;background:var(--pri);color:#fff;border-radius:14px 14px 4px 14px;padding:8px 12px;font-size:14px;max-width:85%}
 .ia-r{align-self:flex-start;background:var(--cinza-claro,#F3F1EC);border-radius:14px 14px 14px 4px;padding:10px 12px;font-size:14px;line-height:1.5;max-width:92%}
 .ia-r p{margin:0 0 6px} .ia-r p:last-child{margin:0} .ia-r ul{margin:4px 0 6px;padding-left:18px} .ia-r.erro{color:var(--neg)} .ia-r.suave{color:var(--suave);font-style:italic}
+/* Leva 9: caixa de entrada */
+.caixa-aviso{width:100%;justify-content:space-between;align-items:center;cursor:pointer;margin-bottom:12px;font:inherit;text-align:left}
+.aviso.azul{border-left-color:#3C6E9E;background:#EAF1F8;color:#1F3B57}
+.nav .mais{position:relative} .nav .bolinha{position:absolute;top:-2px;right:-2px;min-width:18px;height:18px;border-radius:9px;background:#C92A2A;color:#fff;font-size:11px;font-style:normal;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 4px;border:2px solid #fff}
+.lista-cap{display:flex;flex-direction:column;gap:10px}
+.cap{background:#fff;border:1px solid var(--linha);border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.cap-top{display:flex;justify-content:space-between;font-size:12px;color:var(--suave)} .cap-tipo{font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+.cap-meio{display:flex;justify-content:space-between;gap:10px;align-items:baseline} .cap-loja{font-size:15.5px} .cap-valor{font-size:18px} .cap-valor.pos{color:var(--pos)}
+.cap-onde{font-size:13px;color:var(--suave)} .cap-par{font-size:12.5px;background:#FFF8E1;border-radius:10px;padding:6px 8px;line-height:1.45}
+.cap-txt{font-size:12px;color:var(--suave)} .cap-txt summary{cursor:pointer}
+.cap-acoes{display:flex;gap:8px} .cap-acoes .btn{flex:1}
+button.link{background:none;border:none;color:var(--pri);font:inherit;font-weight:600;padding:0;cursor:pointer;text-decoration:underline}
+.copia{display:flex;gap:8px;align-items:flex-start} .copia code{flex:1;font-size:11.5px;background:#F3F1EC;border-radius:8px;padding:8px;word-break:break-all;line-height:1.4}
+.cap-cfg{display:flex;flex-direction:column;gap:10px;margin-bottom:6px}
+.passos-cap{margin:0 0 8px;padding-left:20px;font-size:13.5px;line-height:1.55} .passos-cap li{margin-bottom:6px}

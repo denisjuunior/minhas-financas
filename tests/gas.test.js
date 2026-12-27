@@ -96,7 +96,7 @@ test('Engine.gs é a mesma cópia do docs/engine.js', () => {
 test('setup cria as abas, cabeçalhos, tabelas fiscais e configuração; rodar de novo não duplica', () => {
   const g = amb();
   g.setup();
-  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Boloes', 'Cartoes', 'Categorias', 'Compras', 'Config', 'Contas', 'Contas_a_Pagar', 'Despesas', 'Emprestimo_Pagtos', 'Emprestimos', 'Faturas', 'Importacoes', 'Investimentos', 'Investimentos_Movimentos', 'Movimentos', 'Pessoas', 'Pessoas_Lancamentos', 'Receitas_Avulsas', 'Recorrentes', 'Regras_Categoria', 'Rodizios', 'Rubricas', 'Tabelas_Fiscais']);
+  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Boloes', 'Capturas', 'Cartoes', 'Categorias', 'Compras', 'Config', 'Contas', 'Contas_a_Pagar', 'Despesas', 'Emprestimo_Pagtos', 'Emprestimos', 'Faturas', 'Importacoes', 'Investimentos', 'Investimentos_Movimentos', 'Movimentos', 'Pessoas', 'Pessoas_Lancamentos', 'Receitas_Avulsas', 'Recorrentes', 'Regras_Categoria', 'Rodizios', 'Rubricas', 'Tabelas_Fiscais']);
   assert.equal(g.__props.PLANILHA_ID, 'ss1');
   const r = g.post({ token: 'T-OK', acao: 'pull' });
   assert.equal(r.ok, true);
@@ -629,4 +629,28 @@ test('Leva 8.4: IA conselheira — chave só nas Propriedades, manda o resumo em
   assert.ok(!/Fulana/.test(JSON.stringify(env.corpo)) && !/9876/.test(JSON.stringify(env.corpo)), 'sem nomes de pessoas nem final do cartão');
   assert.equal(env.corpo.contents.length, 3, 'histórico (pergunta + resposta) vai antes');
   assert.match(env.corpo.system_instruction.parts[0].text, /Não invente valores/);
+});
+
+test('Leva 9: notificação do celular entra na caixa de entrada da conta certa (com a chave), sem login; repetida e propaganda não entram', () => {
+  const g = amb(); g.setup();
+  g.post({ token: 'T-OK', acao: 'usuario_salvar', email: 'amigo@exemplo.com', nome: 'Amigo' });
+  g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'cartoes', registro: { id: 'nu', nome: 'Nubank', banco: 'Nubank', final: '1234', dia_fechamento: 1, dia_vencimento: 10, atualizado_em: new Date(Date.now() - 60000).toISOString() } }] });
+  const k1 = g.post({ token: 'T-OK', acao: 'captura_chave' }), k2 = g.post({ token: 'T-AMIGO', acao: 'captura_chave' });
+  assert.ok(k1.chave.length >= 32 && k1.chave !== k2.chave);
+  assert.equal(g.post({ token: 'T-OK', acao: 'captura_chave' }).chave, k1.chave, 'pedir de novo devolve a mesma');
+  assert.equal(g.post({ acao: 'captura', chave: 'errada', texto: 'x' }).erro, 'chave_invalida');
+  const r = g.post({ acao: 'captura', chave: k1.chave, app: 'Nubank', titulo: 'Compra aprovada', texto: 'Compra de R$ 39,90 APROVADA em IFOOD *IFOOD para o cartão com final 1234.' });
+  assert.equal(r.ok, true); assert.equal(r.valor, 39.9);
+  assert.equal(g.post({ acao: 'captura', chave: k1.chave, de: '29000', texto: 'NUBANK: Compra de R$ 39,90 aprovada em IFOOD.' }).repetida, true, 'SMS da mesma compra não duplica');
+  assert.equal(g.post({ acao: 'captura', chave: k1.chave, texto: 'Seu código é 445566' }).ignorada, true);
+  g.post({ acao: 'captura', chave: k2.chave, texto: 'Você enviou um Pix de R$ 80,00 para PADARIA DO ZE.' });
+  const meu = g.post({ token: 'T-OK', acao: 'pull' }).dados.capturas, dele = g.post({ token: 'T-AMIGO', acao: 'pull' }).dados.capturas;
+  assert.equal(meu.length, 1); assert.equal(meu[0].cartao_id, 'nu'); assert.equal(meu[0].status, 'pendente'); assert.equal(meu[0].loja, 'IFOOD *IFOOD');
+  assert.equal(dele.length, 1); assert.equal(dele[0].tipo, 'pix_enviado');
+  // gerar nova invalida a antiga
+  const k3 = g.post({ token: 'T-OK', acao: 'captura_chave', nova: true });
+  assert.notEqual(k3.chave, k1.chave); assert.equal(g.post({ acao: 'captura', chave: k1.chave, texto: 'Compra de R$ 5,00 aprovada em X' }).erro, 'chave_invalida');
+  // formulário (sem JSON) também vale
+  const rf = JSON.parse(g.doPost({ postData: { contents: '' }, parameter: { acao: 'captura', chave: k3.chave, texto: 'Compra aprovada de R$ 12,00 em "BANCA"' } }).s);
+  assert.equal(rf.ok, true); assert.equal(rf.valor, 12);
 });

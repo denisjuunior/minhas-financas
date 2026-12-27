@@ -1366,6 +1366,71 @@
       corpo: linhas.join('\n') + '\nAbra o Minhas Finanças para ver tudo.' };
   }
 
+  /* ---------------- Leva 9: notificações do banco e SMS → caixa de entrada ---------------- */
+  var BANCOS_APP = [[/\bnu(bank)?\b|com\.nu\./i, 'Nubank'], [/ita[uú]|itau/i, 'Itaú'], [/bradesco/i, 'Bradesco'], [/santander/i, 'Santander'], [/\binter\b|bancointer|br\.com\.intermedium/i, 'Inter'],
+    [/\bc6\b|c6bank|c6 bank/i, 'C6'], [/banco do brasil|\bbb\b|ourocard|br\.com\.bb\./i, 'Banco do Brasil'], [/caixa|\bcef\b/i, 'Caixa'], [/picpay/i, 'PicPay'], [/mercado ?pago/i, 'Mercado Pago'],
+    [/\bxp\b|xpi/i, 'XP'], [/btg/i, 'BTG'], [/sicoob/i, 'Sicoob'], [/sicredi/i, 'Sicredi'], [/\bneon\b/i, 'Neon'], [/\bnext\b/i, 'Next'], [/\bwill\b/i, 'Will'], [/original/i, 'Original'], [/\bpan\b/i, 'Pan'], [/porto/i, 'Porto'], [/wise/i, 'Wise'], [/\bamex\b|american express/i, 'Amex']];
+  function bancoDoTexto(t) { t = String(t || ''); for (var i = 0; i < BANCOS_APP.length; i++) if (BANCOS_APP[i][0].test(t)) return BANCOS_APP[i][1]; return ''; }
+  function valorBR(t) { t = String(t).replace(/\s/g, ''); if (/,\d{1,2}$/.test(t)) t = t.replace(/\./g, '').replace(',', '.'); else if (/\.\d{3}$/.test(t)) t = t.replace(/\./g, ''); return Math.round(parseFloat(t) * 100) / 100; }
+  /** Lê uma notificação de banco ou SMS. Devolve null se não for um lançamento (código, propaganda, fatura fechada, compra negada…). */
+  function lerNotificacao(texto, titulo, app, recebida) {
+    var t = (String(titulo || '') + ' ' + String(texto || '')).replace(/\s+/g, ' ').trim(), sa = semAcento(t).toLowerCase();
+    if (!t) return null;
+    if (/(recusad|negad|nao aprovad|bloquead|cancelad[ao] por seguranca|codigo|token|senha|fatura (fechou|fechada|disponivel|vence)|vencimento da fatura|pagamento (da|de) fatura|limite disponivel|saldo disponivel|cashback de ate|ganhe|oferta|promoc|emprestimo pre.?aprovado|seguro)/.test(sa) && !/(estorno|reembolso)/.test(sa)) return null;
+    var mv = /(R\$|US\$|USD|U\$|EUR|€|BRL)\s*(\d{1,3}(?:[.\s]\d{3})*(?:,\d{2})|\d+(?:[.,]\d{1,2})?)/i.exec(t);
+    if (!mv) return null;
+    var valor = valorBR(mv[2]); if (!(valor > 0)) return null;
+    var moeda = /US|U\$/i.test(mv[1]) ? 'USD' : /EUR|€/i.test(mv[1]) ? 'EUR' : 'BRL';
+    var tipo = /(estorno|estornad|reembolso|devolu)/.test(sa) ? 'estorno'
+      : /(pix|transferencia|ted|doc)\b.*(recebid|recebeu)|(recebeu|recebido|recebida) (um )?(pix|transferencia|ted)|voce recebeu|credito em conta|deposito recebido/.test(sa) ? 'pix_recebido'
+      : /(pix|transferencia|ted)\b.*(enviad|realizad|feit|efetuad)|voce (enviou|transferiu|fez um pix|pagou com pix)|pix (enviado|realizado|agendado)|pagamento (de boleto|realizado|efetuado)|boleto pago/.test(sa) ? 'pix_enviado'
+      : /\bdebito\b|compra no debito|cartao de debito/.test(sa) && !/credito/.test(sa) ? 'debito'
+      : /(compra|aprovad|transacao|gasto|pagamento com o cartao|uso do cartao)/.test(sa) ? 'compra' : '';
+    if (!tipo) return null;
+    var mf = /(?:final|terminad[oa] em|\*{2,4}|x{2,4})\s*(\d{4})\b/i.exec(t), final = mf ? mf[1] : '';
+    var loja = '', limpa = function (x) { return String(x || '').replace(/\s+(no|com|para|pelo|pela|do|da|via|usando)\s+(seu\s+|o\s+)?(cartao|cartão|app|aplicativo).*$/i, '').replace(/\s+(as|às)\s+\d{1,2}[:h]\d{2}.*$/i, '').replace(/\s+em\s+\d{2}\/\d{2}.*$/i, '').replace(/[.,;:!]+$/, '').replace(/\s{2,}/g, ' ').trim().slice(0, 60); };
+    if (tipo === 'pix_enviado') { var mp = /\bpara\s+(?:o |a )?((?:[^.,\n]|\.(?=\S)){2,60})/i.exec(t); if (mp) loja = limpa(mp[1]); }
+    else if (tipo === 'pix_recebido') { var mr = /\bde\s+(?!R\$)([A-ZÀ-Ú][^.,\n]{1,60})/.exec(t.slice(mv.index + mv[0].length)) || /\b(?:de|por)\s+(?!R\$)([A-ZÀ-Ú][^.,\n]{1,60})/.exec(t); if (mr) loja = limpa(mr[1]); }
+    if (!loja && tipo !== 'pix_recebido') {
+      var re = /\bem\s+(?!\d{1,2}\/\d{1,2})(?!seu\b)(?!sua\b)(?!R\$)((?:[^,.;!\n]|\.(?=\S)){2,60})/gi, m;
+      while ((m = re.exec(t))) { var c0 = limpa(m[1]); if (c0 && !/^(\d|seu |sua |cartao|cartão|conta)/i.test(c0)) { loja = c0; break; } }
+      if (!loja) { var depois = t.slice(mv.index + mv[0].length).replace(/^[\s,.:;-]+/, ''); var md = /^(?:em\s+)?([A-Z0-9*][A-Z0-9 *&.'\/-]{2,50})/.exec(depois); if (md) loja = limpa(md[1]); }
+      if (!loja) { var ml = /(?:loja|estabelecimento|local)[:\s]+([^,.;\n]{2,60})/i.exec(t); if (ml) loja = limpa(ml[1]); }
+    }
+    var rec = String(recebida || hojeISO()).slice(0, 10), data = rec, md2 = /\b(\d{2})\/(\d{2})(?:\/(\d{2,4}))?\b/.exec(t);
+    if (md2) { var ano = md2[3] ? (md2[3].length === 2 ? '20' + md2[3] : md2[3]) : rec.slice(0, 4), d0 = ano + '-' + md2[2] + '-' + md2[1]; if (valida(d0) && d0 <= rec) data = d0; else if (valida(d0) && !md2[3] && d0 > rec) { var d1 = (Number(ano) - 1) + d0.slice(4); if (valida(d1)) data = d1; } }
+    return { valor: valor, moeda: moeda, tipo: tipo, final: final, loja: loja, data: data, banco: bancoDoTexto(String(app || '') + ' ' + t) };
+  }
+  /** Cartão ou conta mais provável: pelo final; senão, pelo banco do app (se só houver um). */
+  function destinoCaptura(db, cap, hoje) {
+    var cs = (db.cartoes || []).filter(function (c) { return vivo(c) && !cartaoForaDeUso(c, hoje); }), out = { cartao_id: '', conta_id: '' };
+    var porFinal = cap.final ? cs.filter(function (c) { return String(c.final || '') === cap.final; }) : [];
+    var doBanco = function (l, campo) { return cap.banco ? l.filter(function (x) { return chaveBanco(x[campo] || x.banco || '').indexOf(chaveBanco(cap.banco)) >= 0 || chaveBanco(cap.banco).indexOf(chaveBanco(x.banco || '')) >= 0 && x.banco; }) : []; };
+    if (cap.tipo === 'compra' || cap.tipo === 'estorno') {
+      var cc = porFinal.filter(function (c) { return c.funcao !== 'debito'; });
+      if (cc.length === 1) out.cartao_id = cc[0].id;
+      else { var b = doBanco(cs.filter(function (c) { return c.funcao !== 'debito'; }), 'banco'); if (b.length === 1) out.cartao_id = b[0].id; }
+    } else {
+      var deb = porFinal.filter(function (c) { return c.conta_id; });
+      if (deb.length === 1) out.conta_id = deb[0].conta_id;
+      else { var ct = doBanco((db.contas || []).filter(vivo), 'banco'); if (ct.length === 1) out.conta_id = ct[0].id; }
+    }
+    return out;
+  }
+  /** A mesma compra chegando duas vezes (push + SMS, ou o app disparando 2×): mesmo valor e tipo, mesmo final (ou sem), em até 10 minutos. */
+  function capturaRepetida(lista, nova) {
+    var t = Date.parse(nova.recebida_em || '') || 0;
+    return (lista || []).find(function (c) { return vivo(c) && num(c.valor) === num(nova.valor) && c.tipo === nova.tipo && (!c.final || !nova.final || c.final === nova.final) && Math.abs((Date.parse(c.recebida_em || '') || 0) - t) <= 10 * 60000; }) || null;
+  }
+  function capturasPendentes(db) { return (db.capturas || []).filter(function (c) { return vivo(c) && (c.status || 'pendente') === 'pendente'; }).sort(function (a, b) { return String(b.recebida_em).localeCompare(String(a.recebida_em)); }); }
+  /** Já tem lançamento parecido? (mesmo valor, até 2 dias de diferença, mesmo cartão/conta se souber) */
+  function lancamentoParecido(db, cap) {
+    var perto = function (d) { return valida(d) && Math.abs(diasAte(cap.data, d)) <= 2; }, v = num(cap.valor);
+    if (cap.tipo === 'compra') return (db.compras || []).find(function (k) { return vivo(k) && perto(k.data) && (!cap.cartao_id || k.cartao_id === cap.cartao_id) && (Math.abs(num(k.valor) - v) < 0.01 || Math.abs(num(k.valor) / Math.max(1, num(k.parcelas)) - v) < 0.02); }) || null;
+    if (cap.tipo === 'pix_recebido') return (db.receitas || []).concat(db.movimentos || []).find(function (k) { return vivo(k) && perto(k.data) && Math.abs(Math.abs(num(k.valor)) - v) < 0.01; }) || null;
+    return (db.despesas || []).concat((db.movimentos || []).filter(function (m) { return num(m.valor) < 0; })).find(function (k) { return vivo(k) && perto(k.data) && Math.abs(Math.abs(num(k.valor)) - v) < 0.01; }) || null;
+  }
+
   /* ---------------- Leva 8.4: IA conselheira — resumo em números para a IA responder com os seus dados ---------------- */
   /** Texto curto com os números do app (sem nomes de pessoas, sem número de cartão). Cada bloco é independente: se um falhar, segue. */
   function contextoConselho(db, hoje) {
@@ -1619,7 +1684,7 @@
 
   return {
     pad: pad, num: num, bool: bool, vivo: vivo, r2: r2, json: json,
-    freioMes: freioMes, freioDaCompra: freioDaCompra, resumoSemanal: resumoSemanal, contextoConselho: contextoConselho, planoDividas: planoDividas, dividasParaPlano: dividasParaPlano,
+    freioMes: freioMes, freioDaCompra: freioDaCompra, resumoSemanal: resumoSemanal, contextoConselho: contextoConselho, lerNotificacao: lerNotificacao, destinoCaptura: destinoCaptura, capturaRepetida: capturaRepetida, capturasPendentes: capturasPendentes, lancamentoParecido: lancamentoParecido, bancoDoTexto: bancoDoTexto, planoDividas: planoDividas, dividasParaPlano: dividasParaPlano,
     hojeISO: hojeISO, mesDe: mesDe, mesAdd: mesAdd, mesesEntre: mesesEntre, mesBR: mesBR, dataBR: dataBR, valida: valida,
     brl: brl, lerBRL: lerBRL, mascara: mascara, pct: pct, configObj: configObj,
     tabelaVigente: tabelaVigente, progressiva: progressiva, previdencia: previdencia, irpf: irpf, redutor: redutor,
