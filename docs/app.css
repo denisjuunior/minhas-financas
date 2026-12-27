@@ -441,3 +441,4 @@ details summary{list-style:none;cursor:pointer} details summary::-webkit-details
 
 /* Leva 8.5: categorias em árvore */
 .arvore .linha.subcat{padding-left:22px} .arvore .linha.subcat .n{font-size:14px} .galho{color:var(--suave);margin-right:8px;font-family:monospace} #avisoDupCat{flex-direction:column;align-items:stretch;margin-bottom:12px} #avisoDupCat .duprow{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid rgba(0,0,0,.06)} #avisoDupCat .duprow .s{font-size:12px}
+.linha.prevista{opacity:.72} .linha.prevista .n{font-style:italic}

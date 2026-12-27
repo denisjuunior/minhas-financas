@@ -95,11 +95,12 @@ test('recorrentes: academia todo mês até cancelar, prevista no Comprometido e 
   const conv = { id: 'rc2', nome: 'Convênio', valor: 500, dia: 5, mes_inicio: hoje, conta_id: 'cc', loja: 'UNIMED', categoria_id: 'cat-saude', ir_tipo: 'saude' };
   const db = { recorrentes: [r, conv], compras: [], movimentos: [], cartoes: [{ id: 'c1', nome: 'Visa', dia_fechamento: 1, dia_vencimento: 10 }] };
   assert.ok(E.recorrenteAtiva(r, dep)); assert.ok(!E.recorrenteAtiva(r, E.mesAdd(hoje, -1)));
-  assert.equal(E.visaoMes(db, prox).comprometido.totalRecorrentes, 629.9);
+  assert.equal(E.visaoMes(db, prox).comprometido.totalRecorrentes, 500);   // Leva 8.3.1: a do cartão entra na fatura (prevista)
+  assert.equal(E.fatura(db, 'c1', E.mesAdd(prox, 1)).previsto, 129.9);
   assert.equal(E.resumoRecorrentes(db, hoje).anual, E.r2(629.9 * 12));
   // fatura importada com a cobrança: não conta de novo no mês
   db.compras.push({ id: 'k', cartao_id: 'c1', data: prox + '-10', descricao: 'SMARTFIT BR', valor: 129.9, parcelas: 1 });
-  assert.equal(E.visaoMes(db, prox).comprometido.totalRecorrentes, 500);
+  assert.equal(E.visaoMes(db, prox).comprometido.totalRecorrentes, 500); assert.equal(E.fatura(db, 'c1', E.mesAdd(prox, 1)).previsto, 0);
   // débito do convênio no extrato
   db.movimentos.push({ id: 'm', conta_id: 'cc', tipo: 'gasto', data: prox + '-05', descricao: 'DEBITO AUTOMATICO', detalhe: 'UNIMED RIO PRETO', valor: -500 });
   assert.equal(E.recorrentesPrevistas(db, prox).length, 0);

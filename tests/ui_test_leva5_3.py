@@ -37,7 +37,8 @@ try:
         pg.screenshot(path=f'{OUT}/01-recorrentes.png', full_page=True)
         # previstas no Mês (próximo mês)
         prox = pg.evaluate("MFEngine.mesAdd(MFEngine.mesDe(MFEngine.hojeISO()), 1)")
-        ok(pg.evaluate(f"MFEngine.visaoMes(MFStore.db, '{prox}').comprometido.totalRecorrentes") == 629.9, 'próximo mês: as duas previstas no Comprometido')
+        vm = pg.evaluate(f"(function(v){{ return [v.comprometido.totalRecorrentes, v.comprometido.faturas.reduce(function(s,f){{return s+(f.previsto||0)}},0)]; }})(MFEngine.visaoMes(MFStore.db, MFEngine.mesAdd('{prox}', 1)))")
+        ok(pg.evaluate(f"MFEngine.visaoMes(MFStore.db, '{prox}').comprometido.totalRecorrentes") == 500 and vm[1] > 0, 'próximo mês: convênio previsto à parte; a do cartão entra prevista na fatura (Leva 8.3.1) %s' % vm)
         # lançar a academia neste mês com um toque
         pg.click('#listaRecorrentes [data-a="lancarRecorrente"]'); pg.wait_for_timeout(200)
         k = pg.evaluate("JSON.parse(JSON.stringify(MFStore.db.compras.filter(function(k){return k.recorrente_id})))")

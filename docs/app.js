@@ -847,6 +847,7 @@
       if (fq || fc) html += '<div class="aviso" id="subtotalFatura"><span>' + itensF.length + ' de ' + f.itens.length + ' lançamentos · <b>' + brl(itensF.reduce(function (s0, i) { return s0 + i.valor; }, 0)) + '</b></span></div>';
     }
     html += '<div class="lista" id="itensFatura">' + (itensF.length ? itensF.map(function (i) {
+      if (i.prevista) return linha('<span class="sub-ind">🔁</span>' + esc(i.descricao), E.dataBR(i.data) + ' · recorrente · <span class="etq areia">prevista</span>' + (i.recorrente.categoria_id ? '</span><span class="etiquetas">' + etqCat(i.recorrente.categoria_id) : ''), brl(i.valor), 'data-a="verRecorrente" data-id="' + esc(i.id) + '"').replace('class="linha', 'class="linha prevista');   // Leva 8.3.1
       var k = i.compra || {}, sub = E.dataBR(i.data) + (k.moeda ? ' · ' + E.fmtMoeda(k.valor_moeda, k.moeda) : '') + (i.total > 1 ? ' · ' + i.n + '/' + i.total : '') + (i.tipo === 'emprestimo' ? ' · empréstimo' : '') + (k.final && k.final !== c.final ? ' · final ' + esc(k.final) : '');
       var rk = E.rateioDe(k), tags = (rk ? rk.map(function (p) { return etqCat(p.categoria_id); }).join('') : etqCat(k.categoria_id)) + E.partesPessoas(k).map(function (p) { return etqPessoa(p.pessoa_id); }).join('') + (k.ir_tipo ? '<span class="etq verde">IR</span>' : '');
       if (k.obs) sub = '<i>' + esc(k.obs) + '</i> · ' + sub;
@@ -1921,6 +1922,11 @@
     h += htmlRateio('f', Math.abs(E.lerBRL(f.valor_txt) || 0));
     h += htmlIR(f);
     h += '<div class="calc" id="prev">' + prevCompra() + '</div>';
+    if (f.id && f.cartao_id && (f.tipo || 'compra') === 'compra') {   // Leva 8.3.1: compra que se repete todo mês
+      var rcK = f.recorrente_id ? porId('recorrentes', f.recorrente_id) : null;
+      h += rcK && E.vivo(rcK) ? '<button type="button" class="btn sec lin" data-a="verRecorrente" data-id="' + esc(rcK.id) + '" id="btnVerRec">🔁 Recorrente todo dia ' + esc(rcK.dia) + ' · ver ou cancelar</button>'
+        : '<button type="button" class="btn sec lin" data-a="marcarRecorrente" id="btnMarcarRec">🔁 É recorrente (vem todo mês)</button>';
+    }
     h += '<button class="btn lin" data-a="salvarCompra" id="btnSalvar">Salvar</button>' + botaoExcluir('compras');
     return h;
   }
@@ -2526,6 +2532,14 @@
     },
     verRecorrentes: function () { st.abaBancos = 'recorrentes'; ir('cartoes'); },
     novaRecorrente: function () { var k = cartoesCredito()[0]; abrirFolha('recorrente', { mes_inicio: E.mesDe(hoje()), onde: k ? 'k:' + k.id : '' }); },
+    marcarRecorrente: function () {   // Leva 8.3.1: a compra vira recorrente e passa a aparecer nas próximas faturas
+      var k = porId('compras', st.f.id); if (!k) return;
+      var ja = E.recorrenteDe ? E.recorrenteDe(S.db, k.descricao, k.cartao_id) : null;
+      var r = ja || Object.assign({ id: S.novoId('rec') }, E.recorrenteDaCompra(Object.assign({}, k, { categoria_id: st.f.categoria_id || k.categoria_id, fantasia: st.f.fantasia || k.fantasia }), porId('cartoes', k.cartao_id)));
+      if (!ja) S.salvar('recorrentes', r);
+      S.salvar('compras', { id: k.id, recorrente_id: r.id }); st.f.recorrente_id = r.id;
+      toast(ja ? 'Ligada à recorrente "' + r.nome + '"' : '"' + r.nome + '" vai aparecer nas próximas faturas'); render();
+    },
     verRecorrente: function (d) { var r = porId('recorrentes', d.id), rj = []; try { rj = JSON.parse((r && r.reajustes) || '[]') || []; } catch (e) { rj = []; } if (r) abrirFolha('recorrente', Object.assign({}, r, { rj: rj, valor_txt: r.valor ? brl(r.valor) : '', onde: r.cobranca === 'boleto' ? 'b:' : r.cartao_id ? 'k:' + r.cartao_id : r.conta_id ? 'c:' + r.conta_id : '' })); },
     addReajuste: function () { var f = st.f, v = E.lerBRL(f.rj_valor); if (!(v > 0) || !/^\d{4}-\d{2}$/.test(f.rj_mes || '')) { toast('Informe o novo valor e o mês'); return; } f.rj = (f.rj || []).filter(function (x) { return x.mes !== f.rj_mes; }).concat([{ mes: f.rj_mes, valor: v }]).sort(function (a, b) { return a.mes < b.mes ? -1 : 1; }); f.rj_valor = ''; f.rj_mes = ''; render(); },
     tiraReajuste: function (d) { st.f.rj.splice(+d.i, 1); render(); },
