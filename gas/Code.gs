@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.19.0';
+var VERSAO_API = '1.20.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -44,7 +44,7 @@ var TABELAS = {
                       'saldo', 'saldo_em', 'negativo_desde', 'obs', 'atualizado_em', 'excluido',
                       'tipo', 'moeda', 'saldos_moedas'],   // Leva 3.5: conta digital multimoeda
   // Leva 4 — despesas e o que me devem
-  categorias:        ['id', 'nome', 'cor', 'ordem', 'atualizado_em', 'excluido', 'pai_id'],   // Leva 4.4: subcategoria
+  categorias:        ['id', 'nome', 'cor', 'ordem', 'atualizado_em', 'excluido', 'pai_id', 'teto'],   // Leva 4.4: subcategoria · Leva 8: teto por mês (freio de gastos)
   regras:            ['id', 'loja', 'categoria_id', 'pessoa_id', 'atualizado_em', 'excluido', 'ir_tipo', 'ir_prestador', 'ir_doc', 'fantasia', 'mov_tipo'],   // aprendizado: loja → categoria (e pessoa)
   pessoas:           ['id', 'nome', 'relacao', 'telefone', 'obs', 'atualizado_em', 'excluido', 'saldo_inicial', 'saldo_inicial_em', 'saldo_inicial_obs'],   // Leva 4.3: saldo antes do início do controle
   pessoa_lanc:       ['id', 'pessoa_id', 'data', 'tipo', 'valor', 'conta_id', 'obs', 'atualizado_em', 'excluido', 'parcelas', 'primeira', 'categoria_id'],   // tipo: recebi | emprestei | perdoei (presente: não cobrou)

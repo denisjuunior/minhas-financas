@@ -142,6 +142,17 @@
     }).join('') + '</div>';
     st.dicasMes = dm.dicas;
     // 3. gastos por categoria (os 6 maiores; toque abre os lançamentos)
+    // Leva 8: freio de gastos
+    var fr = E.freioMes(S.db, st.mes);
+    if (fr.length) {
+      var corN = { ok: 'var(--pri)', perto: '#C77D0A', estourou: 'var(--neg)' };
+      html += '<div class="secao"><span class="lbl">Freio de gastos</span><button class="btn sec peq" data-a="abrirTetos">Tetos</button></div><div class="lista cats" id="freioMes">' + fr.map(function (x) {
+        var w = Math.min(100, x.pct);
+        return '<button class="linha freio ' + x.nivel + '" data-a="verCategoria" data-c="' + esc(x.cat.id) + '"><span class="nome"><i class="pt" style="background:' + x.cat.cor + '"></i>' + esc(x.cat.nome) +
+          '<small style="color:' + corN[x.nivel] + '">' + x.pct + '%</small></span>' +
+          '<span class="trilho"><i style="width:' + w + '%;background:' + corN[x.nivel] + '"></i></span><span class="v num">' + brl(x.gasto) + '<small style="display:block;font-size:11px;font-weight:600;color:' + (x.nivel === 'ok' ? 'var(--suave)' : corN[x.nivel]) + '">' + (x.nivel === 'estourou' ? 'passou ' + brl(-x.resta) : 'resta ' + brl(x.resta)) + '</small></span></button>';
+      }).join('') + '</div>';
+    } else if (st.mes === E.mesDe(hoje())) html += '<button class="aviso" data-a="abrirTetos" id="sugTetos" style="text-align:left;cursor:pointer"><span>Coloque um <b>teto por mês</b> nas categorias que mais pesam: o app avisa quando estiver perto, e na hora de lançar a compra.</span></button>';
     var gc0 = E.gastosPorCategoria(S.db, st.mes), gc = {};
     Object.keys(gc0).forEach(function (k) { var r0 = k ? E.raizCategoria(S.db, k) : ''; gc[r0] = E.r2((gc[r0] || 0) + gc0[k]); });   // subcategorias somam na principal
     var cats = Object.keys(gc).filter(function (k) { return gc[k] > 0.004; }).sort(function (a, b) { return gc[b] - gc[a]; });
@@ -425,7 +436,7 @@
   function telaMais() {
     var c = cfg();
     var html = '<main class="tela">' + cabecalho('Mais');
-    html += '<div class="lista">' + linha('Vida profissional', 'cadastro, rubricas, reajustes, holerite e carreira', '›', 'data-a="irVida" data-v="cadastro"') + linha('Buscar lançamentos', 'em todos os cartões e contas, por período, loja, categoria ou pessoa', '›', 'data-a="abrirBusca"') + linha('Últimos lançamentos', 'o que entrou por último, à mão ou importado · cancelar e desfazer importação', '›', 'data-a="abrirUltimos" id="maisUltimos"') + linha('Importar extrato ou fatura', 'PDF, foto, CSV ou OFX do banco', '›', 'data-a="abrirImportar" id="maisImportar"') + linha('Repaginar cores', 'cartões e contas com a cor do banco ou da bandeira', '›', 'data-a="abrirCores"') + linha('Imposto de renda', 'despesas dedutíveis do ano, com prestador, CPF/CNPJ e recibos', '›', 'data-a="ir" data-t="ir"') + linha('Categorias de despesa', 'nomes, cores e lojas aprendidas', '›', 'data-a="ir" data-t="categorias"') + linha('Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
+    html += '<div class="lista">' + linha('Vida profissional', 'cadastro, rubricas, reajustes, holerite e carreira', '›', 'data-a="irVida" data-v="cadastro"') + linha('Buscar lançamentos', 'em todos os cartões e contas, por período, loja, categoria ou pessoa', '›', 'data-a="abrirBusca"') + linha('Últimos lançamentos', 'o que entrou por último, à mão ou importado · cancelar e desfazer importação', '›', 'data-a="abrirUltimos" id="maisUltimos"') + linha('Freio de gastos', 'teto por mês em cada categoria', '›', 'data-a="abrirTetos" id="maisTetos"') + linha('Importar extrato ou fatura', 'PDF, foto, CSV ou OFX do banco', '›', 'data-a="abrirImportar" id="maisImportar"') + linha('Repaginar cores', 'cartões e contas com a cor do banco ou da bandeira', '›', 'data-a="abrirCores"') + linha('Imposto de renda', 'despesas dedutíveis do ano, com prestador, CPF/CNPJ e recibos', '›', 'data-a="ir" data-t="ir"') + linha('Categorias de despesa', 'nomes, cores e lojas aprendidas', '›', 'data-a="ir" data-t="categorias"') + linha('Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
     var bs0 = E.dataBase(S.db);
     html += '<div class="cinza" style="display:flex;flex-direction:column;gap:10px" id="inicioControle"><span class="lbl">Início do controle</span><div class="lado">' +
       campo('Mês inicial', '<input type="month" data-cfgtxt="data_base" value="' + esc(bs0) + '" min="2020-01" max="2035-12">') + campo('Chave PIX (nas cobranças)', '<input data-cfgtxt="chave_pix" placeholder="CPF, e-mail, telefone…" value="' + esc(c.chave_pix || '') + '" autocomplete="off">') + '</div>' +
@@ -1888,7 +1899,31 @@
     var t = conv + 'Cai na fatura de <b>' + E.mesBR(mes) + '</b> (vence ' + E.dataBR(d.vencimento) + ')';
     if (k.parcelas > 1) t += ' · <b class="num">' + k.parcelas + '× de ' + brl(ps[ps.length - 1]) + '</b> até ' + E.mesBR(E.mesAdd(mes, k.parcelas - 1));
     if (k.valor > 0 && E.num(c.limite_total)) { var l = E.limiteCartao(S.db, c.id, hoje()), livre = l.disponivel + (k.id ? E.num((porId('compras', k.id) || {}).valor) : 0) - k.valor; t += '<br>Disponível depois: <b class="num">' + brl(livre) + '</b>'; }
+    t += avisoFreio(k.categoria_id, mes, k.id ? 0 : k.valor, k.parcelas, k.tipo);
     return t;
+  }
+  /** Leva 8: na hora de lançar, quanto do teto da categoria resta com esta compra (e nas próximas faturas, se parcelada). */
+  function avisoFreio(catId, mes, valor, parcelasN, tipo) {
+    if (!catId || !(valor > 0) || tipo === 'credito') return '';
+    var fr = E.freioDaCompra(S.db, catId, mes, valor, parcelasN); if (!fr) return '';
+    var m0 = fr.meses[0], cor = { ok: 'var(--pri)', perto: '#C77D0A', estourou: 'var(--neg)' }[m0.nivel];
+    var t = '<div class="freio-aviso ' + m0.nivel + '" id="avisoFreio" style="margin-top:8px;padding:8px 10px;border-radius:10px;background:' + (m0.nivel === 'ok' ? 'rgba(31,90,70,.07)' : m0.nivel === 'perto' ? '#FFF4DB' : '#FDE8E6') + ';color:' + (m0.nivel === 'ok' ? 'inherit' : cor) + '">' +
+      '<b>' + esc(fr.cat.nome) + '</b> em ' + E.mesBR(m0.mes) + ': ' + brl(m0.gasto) + ' de ' + brl(m0.teto) + ' com esta compra · ' + (m0.nivel === 'estourou' ? '<b>passa ' + brl(-m0.resta) + ' do teto</b>' : 'resta <b>' + brl(m0.resta) + '</b>');
+    if (fr.meses.length > 1) { var est = fr.meses.slice(1).filter(function (x) { return x.nivel === 'estourou'; }); t += '<br>Parcelas de ' + brl(fr.meses[1].parcela) + ' até ' + E.mesBR(fr.meses[fr.meses.length - 1].mes) + (est.length ? ' · estoura o teto em <b>' + est.map(function (x) { return E.mesBR(x.mes); }).join(', ') + '</b>' : ''); }
+    return t + '</div>';
+  }
+  function folhaTetos() {
+    var cs = catsL().filter(function (c) { return !c.sub && !c.pai_id; }), mes = E.mesDe(hoje()), gc0 = E.gastosPorCategoria(S.db, mes), gc = {}, med = {};
+    Object.keys(gc0).forEach(function (k) { var r0 = k ? E.raizCategoria(S.db, k) : ''; gc[r0] = (gc[r0] || 0) + gc0[k]; });
+    for (var i = 1; i <= 3; i++) { var g1 = E.gastosPorCategoria(S.db, E.mesAdd(mes, -i)); Object.keys(g1).forEach(function (k) { var r0 = k ? E.raizCategoria(S.db, k) : ''; med[r0] = (med[r0] || 0) + g1[k] / 3; }); }
+    if (!st.f.tetos) { st.f.tetos = {}; cs.forEach(function (c) { st.f.tetos[c.id] = E.num(c.teto) ? brl(E.num(c.teto)) : ''; }); }
+    var ordem = cs.slice().sort(function (a, b) { return (med[b.id] || 0) - (med[a.id] || 0) || String(a.nome).localeCompare(String(b.nome), 'pt-BR'); });
+    var h = cabFolha('Teto por mês');
+    h += '<div class="lista" id="listaTetos">' + ordem.map(function (c) {
+      return '<div class="linha" style="gap:10px"><span class="meio"><span class="n"><i class="pt" style="background:' + c.cor + '"></i>' + esc(c.nome) + '</span><span class="s">média 3 meses ' + brl(med[c.id] || 0) + ' · este mês ' + brl(gc[c.id] || 0) + '</span></span>' +
+        '<input class="din" data-din="1" data-teto="' + esc(c.id) + '" inputmode="numeric" placeholder="sem teto" value="' + esc(st.f.tetos[c.id] || '') + '" style="width:120px;text-align:right"></div>';
+    }).join('') + '</div>';
+    return h + '<button class="btn lin" data-a="salvarTetos" id="btnSalvar">Salvar tetos</button>';
   }
   // cartão
   function folhaCartao() {
@@ -2220,6 +2255,13 @@
     escolherCartaoCompra: function (d) { A.set({ f: 'cartao_id', v: d.v }); st.f._todosCartoes = false; render(); },   // Leva 6.2: recolhe os outros
     // Leva 6.2: importar extrato ou fatura a partir de um lugar só (Lançar e Mais)
     abrirImportar: function () { abrirFolha('importarArq'); },
+    // Leva 8: freio de gastos
+    abrirTetos: function () { garantirCategorias(); abrirFolha('tetos', {}); },
+    salvarTetos: function () {
+      var n = 0; garantirCategorias();
+      Object.keys(st.f.tetos || {}).forEach(function (id) { var c = catPorId(id); if (!c) return; var v = E.lerBRL(st.f.tetos[id]) || ''; if (String(E.num(c.teto) || '') !== String(v || '')) { S.salvar('categorias', Object.assign({}, c, { teto: v })); n++; } });
+      st.folha = null; try { history.back(); } catch (e) {} toast(n ? 'Tetos salvos' : 'Nada mudou'); render();
+    },
     // Leva 7.1
     abrirUltimos: function () { st.confirmar = null; st.folha = null; ir('ultimos'); },
     ultFiltro: function (d) { st.ultFiltro = d.v || ''; st.confirmar = null; render(); },
@@ -2679,6 +2721,7 @@
       atualizarPrevia(); return;
     }
     if (el.dataset.din) { var pos = el.value.length - el.selectionStart; el.value = E.mascara(el.value); try { var p = Math.max(0, el.value.length - pos); el.setSelectionRange(p, p); } catch (x) {} }
+    if (el.dataset.teto && st.f.tetos) { st.f.tetos[el.dataset.teto] = el.value; return; }   // Leva 8
     if (el.dataset.f === '_validade') { var dg = el.value.replace(/\D/g, '').slice(0, 4), v = dg.length > 2 ? dg.slice(0, 2) + '/' + dg.slice(2) : dg; if (el.value !== v) el.value = v; }   // MM/AA
     if (el.dataset.f) { st.f[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value; atualizarPrevia(); }
     if (st.folha === 'quitar' && el.dataset.f === 'pago_txt') { var aj = document.getElementById('avisoJuros'), x0 = st.f.item, pg0 = E.lerBRL(el.value), j0 = x0 && pg0 > x0.valor ? E.r2(pg0 - x0.valor) : 0; if (aj) { aj.className = 'aviso ' + (j0 ? 'vermelho' : 'ambar'); aj.innerHTML = '<span>' + (j0 ? 'Você vai pagar <b>' + brl(j0) + '</b> de juros/taxa (' + E.pct(j0 / x0.valor * 100) + '%). Fica lançado à parte, em Tarifas e juros.' : 'Informe o total cobrado para o app separar os juros.') + '</span>'; } }
@@ -2771,7 +2814,7 @@
     if (el.dataset.busca && el.dataset.busca !== 'texto') { st.busca[el.dataset.busca] = el.value; if (el.dataset.busca === 'de' || el.dataset.busca === 'ate') st.busca.per = ''; render(); return; }
     if (el.dataset.fatcat) { st.fatCat = el.value; render(); return; }
     if (el.dataset.catpai) { st.f.pai_id = el.value; render(); return; }
-    if (el.dataset.compracat != null) { st.f.categoria_id = el.value; return; }
+    if (el.dataset.compracat != null) { st.f.categoria_id = el.value; atualizarPrevia(); return; }   // Leva 8: o aviso do teto acompanha a categoria
     if (el.dataset.irtipo === 'f') { st.f.ir_tipo = el.value; if (el.value && !st.f.ir_beneficiario) st.f.ir_beneficiario = 'Eu'; render(); return; }
     if (el.dataset.impir != null) { var ei = st.imp.esc[+el.dataset.impir]; ei.ir_tipo = el.value; if (el.value && !ei.ir_beneficiario) ei.ir_beneficiario = 'Eu'; render(); return; }
     if (el.dataset.pontos) {
@@ -2815,7 +2858,7 @@
       '<button class="mais" data-a="lancar" aria-label="Lançar">' + ic('lancar', 22, '#fff', 2) + '</button>' + b('dividas', 'dividas', 'Dívidas') + b('vida', 'salario', 'Vida profissional', 'so-desk') + b('mais', 'config', 'Mais') + '</nav>';
   }
   var TELAS = { ultimos: telaUltimos, mes: telaMes, vida: telaVida, salario: telaVida, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas, cartoes: telaCartoes, cartao: telaCartao, importar: telaImportar, extrato: telaExtrato, categorias: telaCategorias, ir: telaIR, busca: telaBusca };
-  var FOLHAS = { usuario: folhaUsuario, importarArq: folhaImportarArq, cores: folhaCores, lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
+  var FOLHAS = { tetos: folhaTetos, usuario: folhaUsuario, importarArq: folhaImportarArq, cores: folhaCores, lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
   function campoEmFoco() { var a = document.activeElement; return !!(a && raiz.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); }
   function render() {
     var html;

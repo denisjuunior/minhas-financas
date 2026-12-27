@@ -901,6 +901,30 @@
     return g;
   }
 
+  /* ---------------- Leva 8: freio de gastos — teto por mês em cada categoria principal ---------------- */
+  /** [{ cat, teto, gasto, resta, pct, nivel: ok | perto | estourou }] das categorias com teto, no mês (o mesmo mês das faturas). */
+  function freioMes(db, mes, extra) {
+    var g0 = gastosPorCategoria(db, mes), g = {};
+    Object.keys(g0).forEach(function (k) { var r0 = k ? raizCategoria(db, k) : ''; g[r0] = r2((g[r0] || 0) + g0[k]); });
+    if (extra) Object.keys(extra).forEach(function (k) { var r0 = k ? raizCategoria(db, k) : ''; g[r0] = r2((g[r0] || 0) + extra[k]); });
+    return (db.categorias || []).filter(function (c) { return vivo(c) && !c.pai_id && num(c.teto) > 0; }).map(function (c) {
+      var teto = num(c.teto), gasto = Math.max(0, g[c.id] || 0), pct = Math.round(gasto / teto * 100);
+      return { cat: c, teto: teto, gasto: r2(gasto), resta: r2(teto - gasto), pct: pct, nivel: gasto > teto + 0.004 ? 'estourou' : pct >= 80 ? 'perto' : 'ok' };
+    }).sort(function (a, b) { return b.pct - a.pct || String(a.cat.nome).localeCompare(String(b.cat.nome), 'pt-BR'); });
+  }
+  /** Como uma compra nova mexe no teto: a parcela de cada fatura entra na categoria (principal) daquele mês. */
+  function freioDaCompra(db, catId, mesFatura, valor, nParcelas) {
+    var raiz = catId ? raizCategoria(db, catId) : '', c = (db.categorias || []).find(function (x) { return x.id === raiz && vivo(x); });
+    if (!c || !(num(c.teto) > 0) || !(num(valor) > 0)) return null;
+    var ps = parcelas(num(valor), Math.max(1, num(nParcelas) || 1)), meses = [];
+    for (var i = 0; i < ps.length && i < 12; i++) {
+      var m = mesAdd(mesFatura, i), extra = {}; extra[raiz] = ps[i];
+      var f = freioMes(db, m, extra).find(function (x) { return x.cat.id === raiz; });
+      meses.push({ mes: m, parcela: ps[i], gasto: f.gasto, teto: f.teto, resta: f.resta, nivel: f.nivel });
+    }
+    return { cat: c, meses: meses, estoura: meses.filter(function (x) { return x.nivel === 'estourou'; }).length };
+  }
+
   /* ---------------- Leva 4.2: imposto de renda ---------------- */
   var TIPOS_IR = { saude: 'Saúde', educacao: 'Educação', livro_caixa: 'Livro-caixa (escritório)', previdencia: 'Previdência privada (PGBL)', pensao: 'Pensão alimentícia' };
   /** CPF ou CNPJ com dígitos verificadores certos: devolve formatado, ou '' se inválido. */
@@ -1388,6 +1412,7 @@
 
   return {
     pad: pad, num: num, bool: bool, vivo: vivo, r2: r2, json: json,
+    freioMes: freioMes, freioDaCompra: freioDaCompra,
     hojeISO: hojeISO, mesDe: mesDe, mesAdd: mesAdd, mesesEntre: mesesEntre, mesBR: mesBR, dataBR: dataBR, valida: valida,
     brl: brl, lerBRL: lerBRL, mascara: mascara, pct: pct, configObj: configObj,
     tabelaVigente: tabelaVigente, progressiva: progressiva, previdencia: previdencia, irpf: irpf, redutor: redutor,
