@@ -175,3 +175,24 @@ test('contas a pagar: boleto recorrente (Claro), dívida com amigo e fatura, por
   assert.equal(qc.despesa.valor, 900); assert.equal(qc.despesa.conta_id, 'cc');
   const t = E.textoLembrete(db, hoje, 3); assert.ok(t && /VENCIDA/.test(t.corpo) && /Devolver ao João/.test(t.corpo));
 });
+
+test('Leva 11: bancos do app, tipo da notícia e a barra (os seus bancos primeiro)', () => {
+  const db = { cartoes: [{ id: 'a', nome: 'Bradesco Visa Infinite' }, { id: 'b', nome: 'The Platinum Card American Express' }, { id: 'c', nome: 'Ourocard Elo' }], contas: [{ id: 'x', banco: 'Mercado Pago' }, { id: 'y', banco: 'Wise' }] };
+  assert.deepEqual(E.bancosDoApp(db).sort(), ['American Express', 'Banco do Brasil', 'Bradesco', 'Mercado Pago', 'Wise']);
+  assert.equal(E.classificarNoticiaFin('Méliuz dá 10% de volta', '', []).tipo, 'cashback');
+  assert.equal(E.classificarNoticiaFin('CDB paga 120% do CDI', '', []).tipo, 'investimento');
+  assert.equal(E.classificarNoticiaFin('Livelo com 100% de bônus', '', []).tipo, 'pontos');
+  assert.equal(E.classificarNoticiaFin('Cartão sem anuidade', '', []).tipo, 'cartao');
+  assert.deepEqual(E.classificarNoticiaFin('Promoção do Bradesco e do Itaú', '', ['Bradesco', 'Santander']).bancos, ['Bradesco']);
+  const cfg = { itens: [{ titulo: 'Geral', tipo: 'noticia', data: '2027-01-10', bancos: [] }, { titulo: 'Velha', tipo: 'cashback', data: '2026-12-01', bancos: ['Bradesco'] }, { titulo: 'Do seu banco', tipo: 'cashback', data: '2027-01-09', bancos: ['Bradesco'] }] };
+  assert.deepEqual(E.itensBarraNoticias(cfg, '2027-01-10').map(x => x.titulo), ['Do seu banco', 'Geral']);
+});
+
+test('Leva 11: Pix que saiu do Bradesco e entrou no Santander é transferência entre contas', () => {
+  const t0 = '2026-12-27T18:28:00Z', t1 = '2026-12-27T18:28:40Z';
+  const l = [{ id: 's', tipo: 'pix_enviado', valor: 0.01, banco: 'Bradesco', recebida_em: t0 }, { id: 'e', tipo: 'pix_recebido', valor: 0.01, banco: 'Santander', recebida_em: t1 },
+    { id: 'z', tipo: 'pix_recebido', valor: 50, banco: 'Santander', recebida_em: t1 }];
+  const p = E.paresTransferencia(l); assert.equal(p.length, 1); assert.equal(p[0].saida.id, 's'); assert.equal(p[0].entrada.id, 'e');
+  assert.equal(E.paresTransferencia([l[0], Object.assign({}, l[1], { recebida_em: '2026-12-27T19:30:00Z' })]).length, 0, 'mais de 15 min: não junta');
+  assert.equal(E.resumoCaptura({ texto: 'Você recebeu um Pix de R$ 0,01' }), 'Você recebeu um Pix de R$ 0,01');
+});

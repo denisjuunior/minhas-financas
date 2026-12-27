@@ -127,7 +127,7 @@
   // ------------------------------------------------------------ MÊS
   function telaMes() {
     var v = E.visaoMes(S.db, st.mes), h = v.holerite, dm = E.dicasMes(S.db, st.mes, hoje()), rec = dm.receber;
-    var html = '<main class="tela mes">' + cabecalho('Minhas Finanças', CFG.NOME ? 'Olá, ' + esc(CFG.NOME) : '') + navMes();
+    var html = '<main class="tela mes">' + cabecalho('Minhas Finanças', CFG.NOME ? 'Olá, ' + esc(CFG.NOME) : '') + barraNoticias() + navMes();   // Leva 11: barra de promoções
     html += avisoCaixa();   // Leva 9
     // 1. resumo: sobra, entra, comprometido, a receber + barra do quanto do que entra já está comprometido
     var pctC = v.entra > 0 ? Math.min(100, Math.round(v.comprometido.total / v.entra * 100)) : (v.comprometido.total > 0 ? 100 : 0);
@@ -438,7 +438,7 @@
   function telaMais() {
     var c = cfg();
     var html = '<main class="tela">' + cabecalho('Mais');
-    html += '<div class="lista">' + linha('Vida profissional', 'cadastro, rubricas, reajustes, holerite e carreira', '›', 'data-a="irVida" data-v="cadastro"') + linha('Buscar lançamentos', 'em todos os cartões e contas, por período, loja, categoria ou pessoa', '›', 'data-a="abrirBusca"') + linha('Últimos lançamentos', 'o que entrou por último, à mão ou importado · cancelar e desfazer importação', '›', 'data-a="abrirUltimos" id="maisUltimos"') + linha('📥 Capturar notificações do celular', 'compras, Pix e SMS do banco caem numa caixa de entrada', '›', 'data-a="ir" data-t="captura" id="maisCaptura"') +
+    html += '<div class="lista">' + linha('Vida profissional', 'cadastro, rubricas, reajustes, holerite e carreira', '›', 'data-a="irVida" data-v="cadastro"') + linha('Buscar lançamentos', 'em todos os cartões e contas, por período, loja, categoria ou pessoa', '›', 'data-a="abrirBusca"') + linha('Últimos lançamentos', 'o que entrou por último, à mão ou importado · cancelar e desfazer importação', '›', 'data-a="abrirUltimos" id="maisUltimos"') + linha('🏷️ Promoções dos seus bancos', 'cashback, pontos, descontos e renda fixa dos bancos e cartões do app', '›', 'data-a="ir" data-t="promocoes" id="maisPromocoes"') + linha('📥 Capturar notificações do celular', 'compras, Pix e SMS do banco caem numa caixa de entrada', '›', 'data-a="ir" data-t="captura" id="maisCaptura"') +
       linha('✨ Pergunte à IA conselheira', 'pergunta livre, respondida com os seus números', '›', 'data-a="abrirConselho" id="maisConselho"') +
       linha('Freio de gastos', 'teto por mês em cada categoria', '›', 'data-a="abrirTetos" id="maisTetos"') +
       linha('Resumo semanal por e-mail', 'toda segunda às 7h: o que entrou e saiu, maiores gastos, o que vence e o freio', String(cfg().resumo_semanal || 'sim') !== 'nao' ? '<span class="badge verde">ligado</span>' : '<span class="badge">desligado</span>', 'data-a="resumoLiga" id="maisResumo"') + linha('Importar extrato ou fatura', 'PDF, foto, CSV ou OFX do banco', '›', 'data-a="abrirImportar" id="maisImportar"') + linha('Repaginar cores', 'cartões e contas com a cor do banco ou da bandeira', '›', 'data-a="abrirCores"') + linha('Imposto de renda', 'despesas dedutíveis do ano, com prestador, CPF/CNPJ e recibos', '›', 'data-a="ir" data-t="ir"') + linha('Categorias de despesa', 'nomes, cores e lojas aprendidas', '›', 'data-a="ir" data-t="categorias"') + linha('Tabelas fiscais', 'IRPF, redutor, RPPS e INSS com vigência', '›', 'data-a="ir" data-t="tabelas"') + '</div>';
@@ -1604,24 +1604,92 @@
   function ondeCap(c) { var k = c.cartao_id && porId('cartoes', c.cartao_id), ct = c.conta_id && porId('contas', c.conta_id); return k ? k.nome : ct ? (ct.apelido || ct.banco) : (c.banco ? c.banco + (c.final ? ' •••• ' + c.final : '') + ' — escolha ao lançar' : 'escolha ao lançar'); }
   function horaCap(c) { var t = Date.parse(c.recebida_em || ''); if (!t) return ''; var d = new Date(t), z = function (n) { return ('0' + n).slice(-2); }, dia = diaLocal(t); return (dia === hoje() ? 'hoje' : dia === ontemDe(hoje()) ? 'ontem' : E.dataBR(dia).slice(0, 5)) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()); }
   function telaCaixa() {
-    var l = E.capturasPendentes(S.db);
+    var l = E.capturasPendentes(S.db), sep = st.capSeparados || {};
     var html = '<main class="tela"><div class="titulo"><button class="icone" data-a="ir" data-t="mes" aria-label="Voltar">' + ic('voltar', 18) + '</button><h1>Caixa de entrada</h1></div>';
+    // Leva 11: Pix que saiu de um banco e entrou em outro no mesmo valor → transferência entre as suas contas
+    var pares = E.paresTransferencia(l).filter(function (p0) { return !sep[p0.saida.id]; }), noPar = {};
+    pares.forEach(function (p0) { noPar[p0.saida.id] = noPar[p0.entrada.id] = 1; });
+    if (pares.length) html += '<div class="lista-cap" id="paresTransf">' + pares.map(function (p0) {
+      return '<div class="cap cap-transf"><div class="cap-top"><span class="cap-tipo">⇄ Transferência entre suas contas?</span><span class="cap-hora">' + esc(horaCap(p0.saida)) + '</span></div>' +
+        '<div class="cap-meio"><b class="cap-loja">' + esc(ondeCap(p0.saida)) + ' → ' + esc(ondeCap(p0.entrada)) + '</b><b class="num cap-valor">' + brl(p0.saida.valor) + '</b></div>' +
+        '<div class="cap-onde">Saiu de um banco e entrou no outro no mesmo valor. Não é gasto nem receita.</div>' +
+        '<div class="cap-acoes"><button class="btn peq" data-a="capTransf" data-s="' + esc(p0.saida.id) + '" data-e="' + esc(p0.entrada.id) + '">É transferência</button><button class="btn sec peq" data-a="capSeparar" data-s="' + esc(p0.saida.id) + '">Não, são separados</button></div></div>';
+    }).join('') + '</div>';
+    l = l.filter(function (c) { return !noPar[c.id]; });
     if (!l.length) html += '<div class="vazio" id="caixaVazia">Nada esperando. O que chegar do celular (compras, Pix, SMS do banco) aparece aqui para você lançar com um toque.' + (E.num(cfg().captura_ok) ? '' : '<br><br><button class="btn sec peq" data-a="ir" data-t="captura">Configurar o celular</button>') + '</div>';
     html += '<div class="lista-cap" id="listaCaixa">' + l.map(function (c) {
       var par = E.lancamentoParecido(S.db, c), sign = c.tipo === 'pix_recebido' || c.tipo === 'estorno' ? '+' : '';
       return '<div class="cap" data-id="' + esc(c.id) + '"><div class="cap-top"><span class="cap-tipo">' + esc(TIPOS_CAP[c.tipo] || c.tipo) + '</span><span class="cap-hora">' + esc(horaCap(c)) + '</span></div>' +
-        '<div class="cap-meio"><b class="cap-loja">' + esc(c.loja || '(sem descrição)') + '</b><b class="num cap-valor' + (sign ? ' pos' : '') + '">' + sign + (c.moeda && c.moeda !== 'BRL' ? esc(E.fmtMoeda(c.valor, c.moeda)) : brl(c.valor)) + '</b></div>' +
+        '<div class="cap-meio"><b class="cap-loja">' + esc(c.loja || E.resumoCaptura(c) || '(sem descrição)') + '</b><b class="num cap-valor' + (sign ? ' pos' : '') + '">' + sign + (c.moeda && c.moeda !== 'BRL' ? esc(E.fmtMoeda(c.valor, c.moeda)) : brl(c.valor)) + '</b></div>' +
         '<div class="cap-onde">' + esc(ondeCap(c)) + (c.data && c.data !== diaLocal(Date.parse(c.recebida_em || '') || Date.now()) ? ' · ' + E.dataBR(c.data) : '') + '</div>' +
         (par ? '<div class="cap-par">Parece que já está lançado: <b>' + esc(par.fantasia || par.descricao || '') + '</b> ' + E.dataBR(par.data) + ' · ' + brl(Math.abs(E.num(par.valor))) + ' <button class="link" data-a="capJa" data-id="' + esc(c.id) + '" data-l="' + esc(par.id) + '">Já lancei</button></div>' : '') +
-        '<details class="cap-txt"><summary>notificação</summary>' + esc([c.titulo, c.texto].filter(Boolean).join(' — ')) + '</details>' +
+        (c.loja ? '<details class="cap-txt"><summary>notificação</summary>' + esc([c.titulo, c.texto].filter(Boolean).join(' — ')) + '</details>' : '<div class="cap-txt cap-txt-aberto">' + esc([c.titulo, c.texto].filter(Boolean).join(' — ') || 'A notificação chegou sem texto: confira no MacroDroid se o parâmetro texto está com {notification}.') + '</div>') +
         '<div class="cap-acoes"><button class="btn peq" data-a="capLancar" data-id="' + esc(c.id) + '">Lançar</button><button class="btn sec peq" data-a="capIgnorar" data-id="' + esc(c.id) + '">Ignorar</button></div></div>';
     }).join('') + '</div>';
     if (l.length > 1) html += '<div class="acoes"><button class="btn sec peq" data-a="capIgnorarTodas" id="btnIgnorarTodas">' + (st.confirmar === 'capTodas' ? 'Confirmar: ignorar ' + l.length : 'Ignorar todas') + '</button></div>';
     var feitas = (S.db.capturas || []).filter(function (c) { return E.vivo(c) && c.status && c.status !== 'pendente'; }).sort(function (a, b) { return String(b.atualizado_em).localeCompare(String(a.atualizado_em)); }).slice(0, 8);
     if (feitas.length) html += '<div class="secao"><span class="lbl">Tratadas por último</span></div><div class="lista">' + feitas.map(function (c) {
-      return linha(esc(c.loja || TIPOS_CAP[c.tipo] || ''), (c.status === 'lancado' ? 'lançada' : 'ignorada') + ' · ' + esc(horaCap(c)), '<button class="link" data-a="capVoltar" data-id="' + esc(c.id) + '">voltar</button> ' + brl(c.valor));
+      return linha(esc(c.loja || TIPOS_CAP[c.tipo] || ''), (c.status === 'lancado' ? (c.lancamento_id === 'transferencia' ? 'transferência entre contas' : 'lançada') : 'ignorada') + ' · ' + esc(horaCap(c)), '<button class="link" data-a="capVoltar" data-id="' + esc(c.id) + '">voltar</button> ' + brl(c.valor));
     }).join('') + '</div>';
     html += '<div class="acoes"><button class="btn sec peq" data-a="ir" data-t="captura">Configurar o celular</button></div>';
+    return html + '</main>';
+  }
+  /* ------------------------------------------------------------ Leva 11: barra de promoções dos seus bancos e cartões */
+  var TK_COR = { cashback: ['#2F9E6E', '#fff'], investimento: ['#2D5A84', '#fff'], pontos: ['#6C4BC4', '#fff'], compras: ['#E8A33D', '#1B1B1B'], cartao: ['#3F4A55', '#fff'], promocao: ['#C25B3A', '#fff'], noticia: ['#7D8790', '#fff'] };
+  function noticiasCfg() { var r = porId('config', 'noticias_fin'); if (!r || !E.vivo(r)) return { itens: [] }; try { return JSON.parse(r.valor) || { itens: [] }; } catch (e) { return { itens: [] }; } }
+  function atualizarNoticias(forcar, silencioso) {
+    if (st.notBuscando) return Promise.resolve(null);
+    st.notBuscando = true; st.notTentou = Date.now(); if (!silencioso) render();
+    return S.noticiasFin(E.bancosDoApp(S.db), forcar).then(function (r) {
+      var itens = (r.itens || []).slice(0, 40).map(function (x) { return { titulo: x.titulo, resumo: String(x.resumo || '').slice(0, 300), fonte: x.fonte, veiculo: x.veiculo || '', data: x.data || '', tipo: x.tipo || 'noticia', bancos: x.bancos || [] }; });
+      S.salvar('config', { id: 'noticias_fin', valor: JSON.stringify({ itens: itens, fontes: r.fontes || [], coletado_em: r.coletado_em || new Date().toISOString(), bancos: r.bancos || [] }) });
+      st.notBuscando = false; if (!silencioso) toast(itens.length ? itens.length + ' promoções e novidades' : 'Nada novo agora'); render(); return r;
+    }).catch(function (e) { st.notBuscando = false; if (!silencioso) { toast(e.message || 'Não consegui buscar agora'); render(); } return null; });
+  }
+  /** Busca sozinha, em segundo plano, quando a lista tem mais de 3 horas (só com a nuvem ligada). */
+  function noticiasEmDia() {
+    if (S.meta.modo === 'local' || !S.configurado() || !navigator.onLine || st.notBuscando) return;
+    if (st.notTentou && Date.now() - st.notTentou < 30 * 60000) return;
+    var c = noticiasCfg(), t = c.coletado_em ? Date.parse(c.coletado_em) : 0;
+    if (t && Date.now() - t < 3 * 3600000) return;
+    st.notTentou = Date.now(); setTimeout(function () { atualizarNoticias(false, true); }, 1500);
+  }
+  function chipNot(x) { var c = TK_COR[x.tipo] || TK_COR.noticia; return '<span class="tk-tipo" style="background:' + c[0] + ';color:' + c[1] + '">' + esc((E.TIPOS_NOT[x.tipo] || 'Notícia').toLowerCase()) + '</span>'; }
+  function barraNoticias() {
+    noticiasEmDia();
+    var c = noticiasCfg(), todos = c.itens || [], l = E.itensBarraNoticias(c, hoje(), 12);
+    if (!l.length) return '';
+    var item = function (x) { var i = todos.indexOf(x); return '<button class="tk-item" data-a="verNoticia" data-i="' + i + '">' + ((x.bancos || []).length ? '<span class="tk-meu">' + esc(x.bancos[0]) + '</span>' : '') + chipNot(x) + esc(x.titulo) + '</button>'; };
+    var faixa = l.map(item).join('<span class="tk-sep">•</span>');
+    return '<div class="ticker" role="region" aria-label="Promoções dos seus bancos e cartões" id="barraNoticias"><button class="tk-rot" data-a="ir" data-t="promocoes">🏷️ Promoções</button>' +
+      '<div class="tk-janela"><div class="tk-faixa" style="animation-duration:' + Math.max(30, l.length * 10) + 's">' + faixa + '<span class="tk-sep">•</span><span aria-hidden="true" style="display:contents">' + faixa.replace(/data-a="verNoticia"/g, 'data-a="verNoticia" tabindex="-1"') + '</span><span class="tk-sep">•</span></div></div></div>';
+  }
+  function folhaNoticia() {
+    var x = st.f.item || {}, h = cabFolha('Promoção');
+    h += '<div class="etiquetas">' + chipNot(x) + (x.bancos || []).map(function (b) { return '<span class="etq verde">' + esc(b) + '</span>'; }).join('') + '</div>';
+    h += '<h2 class="not-titulo">' + esc(x.titulo || '') + '</h2>';
+    h += '<div class="not-meta">' + esc([x.veiculo, x.data ? E.dataBR(x.data) : ''].filter(Boolean).join(' · ')) + '</div>';
+    h += x.resumo ? '<p class="not-resumo">' + esc(x.resumo) + '</p>' : '<p class="not-resumo suave">A prévia não veio no feed. Abra o site para ler a matéria completa.</p>';
+    if (x.fonte) h += '<a class="btn lin" href="' + esc(x.fonte) + '" target="_blank" rel="noopener" id="abrirNoticia">Abrir no site ›</a>';
+    h += '<small class="suave" style="font-size:11.5px;line-height:1.45">Confira as regras e o prazo no site do banco antes de aproveitar. Notícias do Google Notícias, buscadas pelos bancos e cartões que você tem no app.</small>';
+    return h;
+  }
+  function telaPromocoes() {
+    var c = noticiasCfg(), todos = c.itens || [], f = st.notFiltro || '', b = st.notBanco || '', nuvem = S.meta.modo !== 'local' && S.configurado();
+    var html = '<main class="tela"><div class="titulo"><button class="icone" data-a="ir" data-t="mes" aria-label="Voltar">' + ic('voltar', 18) + '</button><h1>Promoções</h1></div>';
+    html += '<p class="suave" style="font-size:13.5px;line-height:1.55;margin:0">Promoções, cashback, pontos e oportunidades de investimento dos bancos e cartões que você tem no app' + (c.bancos && c.bancos.length ? ' (' + esc(c.bancos.join(', ')) + ')' : '') + '. Toque para ver a prévia e abrir o site.</p>';
+    if (!nuvem) html += '<div class="aviso ambar"><span>Precisa da nuvem ligada: quem busca as notícias é o servidor.</span></div>';
+    html += '<div class="acoes"><button class="btn sec peq" data-a="atualizarNoticias" id="btnAtualizarNot">' + (st.notBuscando ? 'Buscando…' : 'Atualizar') + '</button>' + (c.coletado_em ? '<small class="suave" style="font-size:12px;align-self:center">atualizado ' + esc(E.dataBR(String(c.coletado_em).slice(0, 10))) + ' ' + esc(String(new Date(c.coletado_em).toTimeString()).slice(0, 5)) + '</small>' : '') + '</div>';
+    var tipos = {}; todos.forEach(function (x) { tipos[x.tipo] = (tipos[x.tipo] || 0) + 1; });
+    html += '<div class="chips" id="filtroNot"><button class="chip ' + (!f ? 'on' : '') + '" data-a="notFiltro" data-v="">Tudo (' + todos.length + ')</button>' + Object.keys(E.TIPOS_NOT).filter(function (k) { return tipos[k]; }).map(function (k) { return '<button class="chip ' + (f === k ? 'on' : '') + '" data-a="notFiltro" data-v="' + k + '">' + esc(E.TIPOS_NOT[k]) + ' (' + tipos[k] + ')</button>'; }).join('') + '</div>';
+    var meus = {}; todos.forEach(function (x) { (x.bancos || []).forEach(function (n) { meus[n] = 1; }); });
+    if (Object.keys(meus).length) html += '<div class="chips"><button class="chip ' + (!b ? 'on' : '') + '" data-a="notBanco" data-v="">Todos os bancos</button>' + Object.keys(meus).map(function (n) { return '<button class="chip ' + (b === n ? 'on' : '') + '" data-a="notBanco" data-v="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') + '</div>';
+    var vis = todos.map(function (x, i) { return { x: x, i: i }; }).filter(function (o) { return (!f || o.x.tipo === f) && (!b || (o.x.bancos || []).indexOf(b) >= 0); });
+    html += '<div class="not-lista" id="listaNoticias">' + (vis.length ? vis.map(function (o) {
+      var x = o.x;
+      return '<button class="not-card" data-a="verNoticia" data-i="' + o.i + '"><span class="etiquetas">' + chipNot(x) + (x.bancos || []).map(function (n) { return '<span class="etq verde">' + esc(n) + '</span>'; }).join('') + '</span><b>' + esc(x.titulo) + '</b>' +
+        (x.resumo ? '<span class="not-prev">' + esc(x.resumo) + '</span>' : '') + '<small>' + esc([x.veiculo, x.data ? E.dataBR(x.data) : ''].filter(Boolean).join(' · ')) + '</small></button>';
+    }).join('') : '<div class="vazio">' + (todos.length ? 'Nada neste filtro.' : 'Toque em Atualizar para buscar as promoções dos seus bancos e cartões.') + '</div>') + '</div>';
     return html + '</main>';
   }
   function telaCaptura() {
@@ -2796,6 +2864,12 @@
       } else if (c.tipo === 'pix_recebido') abrirFolha('receita', Object.assign(base, { descricao: 'Pix de ' + (c.loja || ''), valor_txt: brl(c.valor), parte_txt: '100' }));
       else abrirFolha('despesa', Object.assign(base, { descricao: (c.tipo === 'pix_enviado' ? 'Pix para ' : '') + (c.loja || ''), valor_txt: brl(c.valor), conta_id: c.conta_id || '', anexos: [] }));
     },
+    verNoticia: function (d) { var x = (noticiasCfg().itens || [])[+d.i]; if (x) abrirFolha('noticia', { item: x }); },
+    atualizarNoticias: function () { atualizarNoticias(true, false); },
+    notFiltro: function (d) { st.notFiltro = d.v; render(); },
+    notBanco: function (d) { st.notBanco = d.v; render(); },
+    capTransf: function (d) { S.salvar('capturas', { id: d.s, status: 'lancado', lancamento_id: 'transferencia' }); S.salvar('capturas', { id: d.e, status: 'lancado', lancamento_id: 'transferencia' }); toast('Transferência entre suas contas: não conta como gasto'); render(); },
+    capSeparar: function (d) { st.capSeparados = st.capSeparados || {}; st.capSeparados[d.s] = 1; render(); },
     capIgnorar: function (d) { S.salvar('capturas', { id: d.id, status: 'ignorado' }); toast('Ignorada'); render(); },
     capJa: function (d) { S.salvar('capturas', { id: d.id, status: 'lancado', lancamento_id: d.l || '' }); toast('Marcada como lançada'); render(); },
     capVoltar: function (d) { S.salvar('capturas', { id: d.id, status: 'pendente', lancamento_id: '' }); render(); },
@@ -3311,8 +3385,8 @@
     return '<nav class="nav" aria-label="Navegação">' + b('mes', 'mes', 'Mês') + b('cartoes', 'banco', 'Bancos') +
       '<button class="mais" data-a="lancar" aria-label="Lançar">' + ic('lancar', 22, '#fff', 2) + (function () { var n = E.capturasPendentes(S.db).length; return n ? '<i class="bolinha" id="navCaixa">' + (n > 9 ? '9+' : n) + '</i>' : ''; })() + '</button>' + b('dividas', 'dividas', 'Dívidas') + b('vida', 'salario', 'Vida profissional', 'so-desk') + b('mais', 'config', 'Mais') + '</nav>';
   }
-  var TELAS = { caixa: telaCaixa, captura: telaCaptura, ultimos: telaUltimos, mes: telaMes, vida: telaVida, salario: telaVida, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas, cartoes: telaCartoes, cartao: telaCartao, importar: telaImportar, extrato: telaExtrato, categorias: telaCategorias, ir: telaIR, busca: telaBusca };
-  var FOLHAS = { irpfTabela: folhaIrpfTabela, conselho: folhaConselho, resumo: folhaResumo, cobrarTodos: folhaCobrarTodos, tetos: folhaTetos, usuario: folhaUsuario, importarArq: folhaImportarArq, cores: folhaCores, lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
+  var TELAS = { promocoes: telaPromocoes, caixa: telaCaixa, captura: telaCaptura, ultimos: telaUltimos, mes: telaMes, vida: telaVida, salario: telaVida, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas, cartoes: telaCartoes, cartao: telaCartao, importar: telaImportar, extrato: telaExtrato, categorias: telaCategorias, ir: telaIR, busca: telaBusca };
+  var FOLHAS = { noticia: folhaNoticia, irpfTabela: folhaIrpfTabela, conselho: folhaConselho, resumo: folhaResumo, cobrarTodos: folhaCobrarTodos, tetos: folhaTetos, usuario: folhaUsuario, importarArq: folhaImportarArq, cores: folhaCores, lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
   function campoEmFoco() { var a = document.activeElement; return !!(a && raiz.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); }
   function render() {
     var html;

@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.28.0';
+var VERSAO_API = '1.29.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -118,6 +118,7 @@ function doPost(e) {
     else if (req.acao === 'cotacoes') r = cotacoes_(req.moedas || []);
     else if (req.acao === 'milhas_sync') r = milhasSync_();
     else if (req.acao === 'ia_ler') r = iaLer_(req);
+    else if (req.acao === 'noticias_fin') r = noticiasFin_(req);
     else if (req.acao === 'ia_conselho') r = iaConselho_(req);   // Leva 8.4
     else if (req.acao === 'captura_chave') r = capturaChave_(req);   // Leva 9
     else if (req.acao === 'irpf_verificar') r = irpfVerificar_(req);   // Leva 10
@@ -935,4 +936,71 @@ function tarefaGoogle_(req) {
   var cod = resp.getResponseCode(), j = {}; try { j = JSON.parse(resp.getContentText() || '{}'); } catch (e) { j = {}; }
   if (cod !== 200) throw erro_('tarefa_falhou', 'O Google Tasks não aceitou (' + cod + ')' + (cod === 403 ? ': rode o setup de novo e autorize "Tarefas".' : j.error && j.error.message ? ': ' + j.error.message : '.'));
   return { tarefa: { id: j.id, link: j.webViewLink || '' } };
+}
+
+// ---------------------------------------------------------------- Leva 11: promoções e oportunidades dos seus bancos e cartões (RSS do Google Notícias, sem IA)
+function entidades_(s) {
+  var m = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', hellip: '…', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', ccedil: 'ç', atilde: 'ã', otilde: 'õ', aacute: 'á', eacute: 'é', iacute: 'í', oacute: 'ó', uacute: 'ú', acirc: 'â', ecirc: 'ê', ocirc: 'ô', agrave: 'à' };
+  return String(s || '').replace(/&#x([0-9a-f]+);/gi, function (a, h) { return String.fromCharCode(parseInt(h, 16)); }).replace(/&#(\d+);/g, function (a, d) { return String.fromCharCode(Number(d)); })
+    .replace(/&([a-z]+);/gi, function (a, n) { return m.hasOwnProperty(n) ? m[n] : a; });
+}
+function semTags_(html) { var s = entidades_(String(html || '')).replace(/<(script|style|figure|iframe)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' '); return entidades_(s).replace(/\s+/g, ' ').trim(); }
+function tagFeed_(b, nomes) {
+  for (var i = 0; i < nomes.length; i++) {
+    var m = new RegExp('<' + nomes[i].replace(':', '\\:') + '(\\s[^>]*)?>([\\s\\S]*?)</' + nomes[i].replace(':', '\\:') + '>', 'i').exec(b);
+    if (m) return m[2].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim();
+  }
+  return '';
+}
+function lerFeed_(xml) {
+  var blocos = String(xml || '').match(/<item[\s>][\s\S]*?<\/item>/gi) || String(xml || '').match(/<entry[\s>][\s\S]*?<\/entry>/gi) || [];
+  return blocos.map(function (b) {
+    var titulo = semTags_(tagFeed_(b, ['title'])), link = tagFeed_(b, ['link']);
+    if (!link || /</.test(link)) { var lm = /<link[^>]*href="([^"]+)"/i.exec(b); link = lm ? lm[1] : ''; }
+    var src = semTags_(tagFeed_(b, ['source']));
+    if (src && titulo.slice(-src.length - 3) === ' - ' + src) titulo = titulo.slice(0, -src.length - 3).trim();
+    var dt = new Date(tagFeed_(b, ['pubDate', 'published', 'updated', 'dc:date']));
+    var resumo = semTags_(tagFeed_(b, ['description', 'summary', 'content:encoded']));
+    if (resumo.indexOf(titulo.slice(0, 40)) === 0) resumo = resumo.slice(titulo.length).replace(/^\s*[-–]?\s*/, '');   // o Google Notícias repete o título no resumo
+    if (src && resumo.slice(-src.length) === src) resumo = resumo.slice(0, -src.length).trim();
+    return { titulo: titulo, link: entidades_(link).trim(), data: isNaN(dt.getTime()) ? '' : Utilities.formatDate(dt, 'America/Sao_Paulo', 'yyyy-MM-dd'), ts: isNaN(dt.getTime()) ? 0 : dt.getTime(), resumo: resumo.slice(0, 420), veiculo: src };
+  }).filter(function (n) { return n.titulo && /^https?:\/\//.test(n.link); });
+}
+function gnews_(q, dias) { return 'https://news.google.com/rss/search?q=' + encodeURIComponent(q + ' when:' + (dias || 10) + 'd').replace(/%20/g, '+') + '&hl=pt-BR&gl=BR&ceid=BR:pt-419'; }
+/** As buscas: promoções dos bancos/cartões que você tem + cashback, investimentos de renda fixa e cartões em geral. */
+function feedsFin_(bancos) {
+  var out = [], nomes = (bancos || []).map(function (b) { return String(b).replace(/["()]/g, '').trim(); }).filter(function (b) { return b.length > 1; }).slice(0, 24);
+  for (var i = 0; i < nomes.length; i += 6) {
+    var g = nomes.slice(i, i + 6);
+    out.push(['Seus bancos: ' + g.join(', '), gnews_('(' + g.map(function (n) { return '"' + n + '"'; }).join(' OR ') + ') (promoção OR cashback OR desconto OR pontos OR anuidade OR benefício OR oferta OR bônus)', 10)]);
+  }
+  out.push(['Cashback', gnews_('(cashback OR "dinheiro de volta") (cartão OR banco OR conta OR Pix)', 7)]);
+  out.push(['Renda fixa', gnews_('(CDB OR "Tesouro Direto" OR LCI OR LCA) (taxa OR "do CDI" OR rende OR oportunidade OR promocional)', 7)]);
+  out.push(['Cartões', gnews_('"cartão de crédito" (promoção OR "sem anuidade" OR "pontos em dobro" OR "sala VIP" OR benefício)', 7)]);
+  return out;
+}
+function noticiasFin_(req) {
+  var bancos = (req.bancos || []).slice(0, 24).map(function (x) { return String(x).slice(0, 40); });
+  var cache = CacheService.getScriptCache(), chave = 'not_fin_' + Utilities.base64EncodeWebSafe(bancos.join('|')).slice(0, 180);
+  if (!req.forcar) { var c = cache.get(chave); if (c) return JSON.parse(c); }
+  var feeds = feedsFin_(bancos), resps;
+  try { resps = UrlFetchApp.fetchAll(feeds.map(function (f) { return { url: f[1], muteHttpExceptions: true, followRedirects: true, headers: { 'User-Agent': 'Mozilla/5.0 (MinhasFinancas; leitor RSS)' } }; })); }
+  catch (e) { resps = feeds.map(function () { return null; }); }
+  var lim = Utilities.formatDate(new Date(Date.now() - 14 * 864e5), 'America/Sao_Paulo', 'yyyy-MM-dd'), vistos = {}, itens = [], fontes = [];
+  feeds.forEach(function (f, i) {
+    var r = resps[i], l = [];
+    try { if (r && r.getResponseCode() === 200) l = lerFeed_(r.getContentText()); } catch (e) { l = []; }
+    fontes.push({ nome: f[0], ok: l.length > 0, itens: l.length });
+    l.forEach(function (n) {
+      if (n.data && n.data < lim) return;
+      var k = n.titulo.toLowerCase().replace(/[^a-z0-9à-ú]+/g, ' ').slice(0, 70);
+      if (vistos[k]) return; vistos[k] = 1;
+      var cl = MFEngine.classificarNoticiaFin(n.titulo, n.resumo, bancos);
+      itens.push({ titulo: n.titulo.slice(0, 200), resumo: n.resumo, fonte: n.link, veiculo: n.veiculo || '', data: n.data, ts: n.ts, tipo: cl.tipo, bancos: cl.bancos, busca: f[0] });
+    });
+  });
+  itens.sort(function (a, b) { return ((b.bancos.length ? 1 : 0) - (a.bancos.length ? 1 : 0)) || (b.ts || 0) - (a.ts || 0); });
+  var out = { itens: itens.slice(0, 80), fontes: fontes, coletado_em: new Date().toISOString(), bancos: bancos };
+  try { cache.put(chave, JSON.stringify(out), 3600); } catch (e) { /* grande demais: só não guarda */ }
+  return out;
 }

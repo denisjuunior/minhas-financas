@@ -1531,6 +1531,22 @@
     if (md2) { var ano = md2[3] ? (md2[3].length === 2 ? '20' + md2[3] : md2[3]) : rec.slice(0, 4), d0 = ano + '-' + md2[2] + '-' + md2[1]; if (valida(d0) && d0 <= rec) data = d0; else if (valida(d0) && !md2[3] && d0 > rec) { var d1 = (Number(ano) - 1) + d0.slice(4); if (valida(d1)) data = d1; } }
     return { valor: valor, moeda: moeda, tipo: tipo, final: final, loja: loja, data: data, banco: bancoDoTexto(String(app || '') + ' ' + t) };
   }
+  /** Leva 11: Pix que saiu de um banco e entrou em outro (mesmo valor, até 15 min): é transferência entre as suas contas, não gasto nem receita. */
+  function paresTransferencia(lista) {
+    var usados = {}, pares = [], t = function (c) { return Date.parse(c.recebida_em || '') || 0; };
+    (lista || []).filter(function (c) { return c.tipo === 'pix_enviado' && (c.moeda || 'BRL') === 'BRL'; }).forEach(function (s0) {
+      var e = (lista || []).filter(function (c) { return c.tipo === 'pix_recebido' && !usados[c.id] && (c.moeda || 'BRL') === 'BRL' && Math.abs(num(c.valor) - num(s0.valor)) < 0.005 && Math.abs(t(c) - t(s0)) <= 15 * 60000 &&
+        (!c.banco || !s0.banco || chaveBanco(c.banco) !== chaveBanco(s0.banco) || (c.conta_id && s0.conta_id && c.conta_id !== s0.conta_id)); })
+        .sort(function (a, b) { return Math.abs(t(a) - t(s0)) - Math.abs(t(b) - t(s0)); })[0];
+      if (e) { usados[e.id] = usados[s0.id] = 1; pares.push({ saida: s0, entrada: e }); }
+    });
+    return pares;
+  }
+  /** O que mostrar quando a notificação não traz o nome da loja/pessoa: o começo do texto, sem o valor. */
+  function resumoCaptura(c) {
+    var t = String(c.texto || c.titulo || '').replace(/\s+/g, ' ').trim();
+    return t.length > 90 ? t.slice(0, 88) + '…' : t;
+  }
   /** Cartão ou conta mais provável: pelo final; senão, pelo banco do app (se só houver um). */
   function destinoCaptura(db, cap, hoje) {
     var cs = (db.cartoes || []).filter(function (c) { return vivo(c) && !cartaoForaDeUso(c, hoje); }), out = { cartao_id: '', conta_id: '' };
@@ -1891,6 +1907,39 @@
     return { total: r2(t), itens: l };
   }
 
+  /* ---------------- Leva 11: barra de promoções dos seus bancos e cartões ---------------- */
+  var MARCAS_BANCO = [['Banco do Brasil', /banco do brasil|\bbb\b|ourocard/i], ['Bradesco', /bradesco/i], ['Itaú', /ita[uú]/i], ['Santander', /santander/i], ['Caixa', /\bcaixa\b/i],
+    ['Mercado Pago', /mercado ?pago/i], ['Nubank', /nubank|\bnu\b/i], ['Inter', /banco inter|\binter\b/i], ['C6 Bank', /\bc6\b/i], ['American Express', /american express|\bamex\b/i], ['Porto', /porto ?seguro|portoseg|\bporto\b/i],
+    ['Wise', /\bwise\b/i], ['XP', /\bxp\b/i], ['BTG', /\bbtg\b/i], ['PicPay', /picpay/i], ['Sicoob', /sicoob/i], ['Sicredi', /sicredi/i], ['Neon', /\bneon\b/i], ['PagBank', /pagbank|pagseguro/i], ['Next', /\bnext\b/i],
+    ['Livelo', /livelo/i], ['Esfera', /esfera/i], ['Méliuz', /m[ée]liuz/i], ['Smiles', /smiles/i], ['LATAM Pass', /latam pass/i], ['Azul Fidelidade', /azul fidelidade|tudoazul/i], ['AAdvantage', /aadvantage/i]];
+  /** Os bancos e cartões que você tem no app (nomes de marca, para buscar notícias e destacar as suas). */
+  function bancosDoApp(db) {
+    var txt = [];
+    (db.cartoes || []).filter(vivo).forEach(function (c) { txt.push(c.nome || '', c.banco || '', c.emissor || ''); });
+    (db.contas || []).filter(vivo).forEach(function (c) { txt.push(c.banco || '', c.apelido || ''); });
+    var t = txt.join(' | '), out = [];
+    MARCAS_BANCO.forEach(function (m) { if (m[1].test(t) && out.indexOf(m[0]) < 0) out.push(m[0]); });
+    return out;
+  }
+  var TIPOS_NOT = { cashback: 'Cashback', investimento: 'Investimento', pontos: 'Pontos e milhas', compras: 'Compras e descontos', cartao: 'Cartão', promocao: 'Promoção', noticia: 'Notícia' };
+  /** Tipo da notícia e quais dos seus bancos ela cita. */
+  function classificarNoticiaFin(titulo, resumo, bancos) {
+    var t = semAcento((titulo || '') + ' ' + (resumo || '')).toLowerCase();
+    var tipo = /cashback|dinheiro de volta|meliuz/.test(t) ? 'cashback'
+      : /\bcdb\b|tesouro|\blci\b|\blca\b|\bcdi\b|selic|rendimento|rende |investimento|poupanca|renda fixa|caixinha|cofrinho/.test(t) ? 'investimento'
+      : /pontos|milhas|livelo|esfera|smiles|latam pass|bonificad|transferencia/.test(t) ? 'pontos'
+      : /desconto|oferta|cupom|black friday|liquidacao|frete gratis|parcelamento sem juros|\d+ ?% off/.test(t) ? 'compras'
+      : /anuidade|limite|sala vip|beneficio|cartao/.test(t) ? 'cartao'
+      : /promocao|bonus|premio|sorteio|ganhe|campanha/.test(t) ? 'promocao' : 'noticia';
+    var meus = (bancos || []).filter(function (b) { var m = MARCAS_BANCO.find(function (x) { return x[0] === b; }); return m ? m[1].test(titulo + ' ' + resumo) : semAcento(titulo + ' ' + resumo).indexOf(semAcento(b)) >= 0; });
+    return { tipo: tipo, bancos: meus };
+  }
+  /** Para a barra: as mais novas (até 10 dias), as dos seus bancos e as de oportunidade primeiro. */
+  function itensBarraNoticias(cfgNot, hoje, n) {
+    var lista = ((cfgNot && cfgNot.itens) || []).filter(function (x) { return x.titulo && (!x.data || diasAte(x.data, hoje) <= 10); });
+    return lista.map(function (x, i) { return { x: x, p: ((x.bancos || []).length ? 4 : 0) + (x.tipo !== 'noticia' ? 2 : 0) + (x.data && diasAte(x.data, hoje) <= 2 ? 1 : 0), i: i }; })
+      .sort(function (a, b) { return b.p - a.p || String(b.x.data || '').localeCompare(String(a.x.data || '')) || a.i - b.i; }).slice(0, n || 12).map(function (o) { return o.x; });
+  }
   function cmpVersao(a, b) {
     var x = String(a || '0').split('.'), y = String(b || '0').split('.');
     for (var i = 0; i < 3; i++) { var d = (+x[i] || 0) - (+y[i] || 0); if (d) return d < 0 ? -1 : 1; }
@@ -1915,7 +1964,7 @@
     taxaImplicita: taxaImplicita, parcelaPrice: parcelaPrice, situacaoEmprestimo: situacaoEmprestimo, TIPOS_EMP: TIPOS_EMP,
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
     CATEGORIAS_PADRAO: CATEGORIAS_PADRAO, chaveLoja: chaveLoja, categorias: categorias, chaveNomeCat: chaveNomeCat, categoriaDuplicada: categoriaDuplicada, categoriasDuplicadas: categoriasDuplicadas, juntarCategorias: juntarCategorias, usosCategoria: usosCategoria, sugerir: sugerir, chaveCompra: chaveCompra, compraDaImportacao: compraDaImportacao,
-    rateioValido: rateioValido, fracaoIR: fracaoIR, rateioDe: rateioDe, TIPOS_MOV: TIPOS_MOV, contasAPagar: contasAPagar, jurosContasCartao: jurosContasCartao, quitacao: quitacao, textoLembrete: textoLembrete, TIPOS_INV: TIPOS_INV, TAXA_REF_PADRAO: TAXA_REF_PADRAO, taxaRef: taxaRef, situacaoInvest: situacaoInvest, carteira: carteira, previsaoInvest: previsaoInvest, recorrenteAtiva: recorrenteAtiva, recorrenteDaCompra: recorrenteDaCompra, valorRec: valorRec, recorrenteLancada: recorrenteLancada, recorrentesPrevistas: recorrentesPrevistas, recorrenteDe: recorrenteDe, compraDaRecorrente: compraDaRecorrente, resumoRecorrentes: resumoRecorrentes, parcelasEmprestimo: parcelasEmprestimo, turnoRodizio: turnoRodizio, rodizioDaCompra: rodizioDaCompra, rodizioLancado: rodizioLancado, compraDoRodizio: compraDoRodizio, resumoBolao: resumoBolao, boloes: boloes, catBolao: catBolao, participantesBolao: participantesBolao, pessoaPorNome: pessoaPorNome, chaveMov: chaveMov, valorMovBRL: valorMovBRL, sugerirMov: sugerirMov, movimentosDaImportacao: movimentosDaImportacao, gastosContasMes: gastosContasMes, dataBase: dataBase, dividasCartao: dividasCartao, partesPessoas: partesPessoas, raizCategoria: raizCategoria, buscar: buscar, itensCategoria: itensCategoria, dicasMes: dicasMes, TIPOS_IR: TIPOS_IR, docOk: docOk, relatorioIR: relatorioIR, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
+    rateioValido: rateioValido, fracaoIR: fracaoIR, rateioDe: rateioDe, TIPOS_MOV: TIPOS_MOV, paresTransferencia: paresTransferencia, resumoCaptura: resumoCaptura, MARCAS_BANCO: MARCAS_BANCO, TIPOS_NOT: TIPOS_NOT, bancosDoApp: bancosDoApp, classificarNoticiaFin: classificarNoticiaFin, itensBarraNoticias: itensBarraNoticias, contasAPagar: contasAPagar, jurosContasCartao: jurosContasCartao, quitacao: quitacao, textoLembrete: textoLembrete, TIPOS_INV: TIPOS_INV, TAXA_REF_PADRAO: TAXA_REF_PADRAO, taxaRef: taxaRef, situacaoInvest: situacaoInvest, carteira: carteira, previsaoInvest: previsaoInvest, recorrenteAtiva: recorrenteAtiva, recorrenteDaCompra: recorrenteDaCompra, valorRec: valorRec, recorrenteLancada: recorrenteLancada, recorrentesPrevistas: recorrentesPrevistas, recorrenteDe: recorrenteDe, compraDaRecorrente: compraDaRecorrente, resumoRecorrentes: resumoRecorrentes, parcelasEmprestimo: parcelasEmprestimo, turnoRodizio: turnoRodizio, rodizioDaCompra: rodizioDaCompra, rodizioLancado: rodizioLancado, compraDoRodizio: compraDoRodizio, resumoBolao: resumoBolao, boloes: boloes, catBolao: catBolao, participantesBolao: participantesBolao, pessoaPorNome: pessoaPorNome, chaveMov: chaveMov, valorMovBRL: valorMovBRL, sugerirMov: sugerirMov, movimentosDaImportacao: movimentosDaImportacao, gastosContasMes: gastosContasMes, dataBase: dataBase, dividasCartao: dividasCartao, partesPessoas: partesPessoas, raizCategoria: raizCategoria, buscar: buscar, itensCategoria: itensCategoria, dicasMes: dicasMes, TIPOS_IR: TIPOS_IR, docOk: docOk, relatorioIR: relatorioIR, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
     TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, informeIR: informeIR, selicAtual: selicAtual, previdenciaIR: previdenciaIR, saldoInvestEm: saldoInvestEm, lerTabelaIRPF: lerTabelaIRPF, compararIRPF: compararIRPF, registrosIRPF: registrosIRPF, faixasValidas: faixasValidas, impostoTabela: impostoTabela, cmpVersao: cmpVersao
   };
 });

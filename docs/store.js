@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var CFG = window.MF_CONFIG || {};
-  var API_MIN = '1.28.0';   // versão mínima do servidor que este app precisa
+  var API_MIN = '1.29.0';   // versão mínima do servidor que este app precisa
   var TABELAS = ['config', 'tabelas_fiscais', 'rubricas', 'aumentos', 'receitas', 'emprestimos', 'emprestimo_pagtos', 'cartoes', 'compras', 'faturas', 'contas', 'categorias', 'regras', 'pessoas', 'pessoa_lanc', 'importacoes', 'despesas', 'movimentos', 'boloes', 'rodizios', 'recorrentes', 'investimentos', 'invest_movs', 'contas_pagar', 'capturas'];
   var MARGEM_PULL_MS = 10 * 60 * 1000;
 
@@ -270,6 +270,13 @@
     if (!navigator.onLine) return Promise.reject(new Error('Sem internet agora.'));
     if (!Auth.token()) return Promise.reject(new Error('Entre com o Google para atualizar.'));
     return api('cotacoes', { moedas: moedas }).then(function (j) { return j.cotacoes || {}; });
+  };
+  /** Leva 11: promoções e oportunidades dos seus bancos e cartões (o servidor lê o Google Notícias). */
+  Store.noticiasFin = function (bancos, forcar) {
+    if (Store.meta.modo === 'local' || !configurado()) return Promise.reject(new Error('As promoções precisam da nuvem ligada.'));
+    if (!navigator.onLine) return Promise.reject(new Error('Sem internet agora.'));
+    if (!Auth.token()) return Promise.reject(new Error('Entre com o Google para atualizar.'));
+    return api('noticias_fin', { bancos: bancos, forcar: !!forcar });
   };
   /** Leva 5.2: o servidor manda o arquivo para a IA (Gemini) e devolve o JSON lido. */
   Store.lerComIA = function (dados) {

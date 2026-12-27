@@ -31,7 +31,8 @@ function criarAmbiente(opts = {}) {
     CacheService: { getScriptCache: () => ({ get: k => cacheMem[k] || null, put: (k, v) => { cacheMem[k] = v; } }) },
     Utilities: { base64EncodeWebSafe: b => Buffer.from(b).toString('base64url'), computeDigest: (_, s) => require('crypto').createHash('sha256').update(s).digest(),
       DigestAlgorithm: { SHA_256: 'sha256' }, getUuid: () => require('crypto').randomUUID(), base64Decode: b => Buffer.from(b, 'base64'), newBlob: (bytes, mime, nome) => ({ bytes, mime, nome }), formatDate: (d, tz, f) => f.includes('HH') ? d.toISOString() : d.toISOString().slice(0, 10) },
-    UrlFetchApp: { fetch: (url, o) => {
+    UrlFetchApp: { fetchAll: function (reqs) { (ctx.__fetchAll = ctx.__fetchAll || []).push(reqs.map(r => r.url)); return reqs.map(r => this.fetch(r.url, r)); }, fetch: (url, o) => {
+      if (/news\.google\.com/.test(url)) { (ctx.__rss = ctx.__rss || []).push(url); const x = opts.rss ? opts.rss(url) : '<rss><channel></channel></rss>'; return { getResponseCode: () => 200, getContentText: () => x }; }
       if (/awesomeapi|frankfurter|er-api/.test(url)) { (ctx.__cot = ctx.__cot || []).push(url); const r = opts.cot ? opts.cot(url) : { USDBRL: { bid: '5.4321', create_date: '2026-12-26 10:00:00' }, EURBRL: { bid: '6.10', create_date: '2026-12-26 10:00:00' }, GBPBRL: { bid: '7.2', create_date: '2026-12-26' } };
         return { getResponseCode: () => r.__codigo || 200, getContentText: () => JSON.stringify(r) }; }
       if (/tasks\.googleapis/.test(url)) { const corpo = JSON.parse(o.payload); (ctx.__tasks = ctx.__tasks || []).push({ url, corpo, o }); return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ id: 'tk1', webViewLink: 'https://tasks.google.com/x' }) }; }
@@ -694,4 +695,24 @@ test('Leva 10.2: lembrete vai em HTML e várias tarefas numa chamada', () => {
   assert.equal(r.enviado, true); assert.match(g.__emails[0].htmlBody, /Minhas Finanças/); assert.match(g.__emails[0].htmlBody, /IPVA \(1\/3\)/); assert.ok(g.__emails[0].body);
   const t = g.post({ token: 'T-OK', acao: 'tarefas_google', itens: [{ titulo: 'Pagar 1/2', vencimento: '2027-01-10' }, { titulo: 'Pagar 2/2', vencimento: '2027-02-10' }] });
   assert.equal(t.tarefas.length, 2); assert.equal(g.__tasks.length, 2); assert.equal(g.__tasks[1].corpo.due, '2027-02-10T12:00:00.000Z');
+});
+
+test('Leva 11: promoções dos seus bancos pelo Google Notícias (RSS), com tipo e banco; guarda 1 h', () => {
+  const hoje = new Date(), d = hoje.toUTCString(), velha = new Date(Date.now() - 30 * 864e5).toUTCString();
+  const rss = '<rss><channel>' +
+    '<item><title>Bradesco dá 10% de cashback no Pix - Jornal Exemplo</title><link>https://news.google.com/a1</link><pubDate>' + d + '</pubDate><description>&lt;a href="x"&gt;Bradesco dá 10% de cashback no Pix&lt;/a&gt; promoção até sexta Jornal Exemplo</description><source url="https://ex.com">Jornal Exemplo</source></item>' +
+    '<item><title>CDB paga 120% do CDI em banco médio</title><link>https://news.google.com/a2</link><pubDate>' + d + '</pubDate><description>Taxa promocional</description></item>' +
+    '<item><title>Notícia velha de cartão</title><link>https://news.google.com/a3</link><pubDate>' + velha + '</pubDate></item>' +
+    '<item><title>Bradesco dá 10% de cashback no Pix</title><link>https://news.google.com/a4</link><pubDate>' + d + '</pubDate></item></channel></rss>';
+  const g = amb({ rss: () => rss }); g.setup();
+  const r = g.post({ token: 'T-OK', acao: 'noticias_fin', bancos: ['Bradesco', 'Santander'] });
+  assert.equal(r.ok, true, r.mensagem);
+  assert.ok(g.__rss.some(u => /Bradesco/.test(decodeURIComponent(u)) && /Santander/.test(decodeURIComponent(u))), 'busca com os seus bancos');
+  assert.ok(g.__rss.some(u => /cashback/i.test(decodeURIComponent(u))) && g.__rss.some(u => /CDB/.test(decodeURIComponent(u))), 'e as buscas gerais (cashback, renda fixa)');
+  assert.equal(r.itens.length, 2, 'sem repetida e sem velha: ' + JSON.stringify(r.itens.map(x => x.titulo)));
+  const b = r.itens[0]; assert.equal(b.titulo, 'Bradesco dá 10% de cashback no Pix'); assert.equal(b.tipo, 'cashback'); assert.deepEqual(b.bancos, ['Bradesco']); assert.equal(b.veiculo, 'Jornal Exemplo');
+  assert.ok(!/Bradesco dá 10% de cashback no Pix promoção/.test(b.resumo) && /promoção até sexta/.test(b.resumo), 'resumo sem repetir o título: ' + b.resumo);
+  assert.equal(r.itens[1].tipo, 'investimento');
+  const n = g.__rss.length; g.post({ token: 'T-OK', acao: 'noticias_fin', bancos: ['Bradesco', 'Santander'] });
+  assert.equal(g.__rss.length, n, 'segunda vez vem do cache'); g.post({ token: 'T-OK', acao: 'noticias_fin', bancos: ['Bradesco', 'Santander'], forcar: true }); assert.ok(g.__rss.length > n, 'Atualizar força');
 });
