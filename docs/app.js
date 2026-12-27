@@ -171,6 +171,7 @@
       html += linha('Fatura ' + esc(f.cartao.nome || ''), 'vence ' + E.dataBR(f.vencimento).slice(0, 5) + ' · ' + STATUS_FAT[f.status], '-' + brl(f.total), 'data-a="verCartao" data-id="' + esc(f.cartao.id) + '" data-m="' + esc(f.mes) + '"', 'neg');
     });
     v.comprometido.emprestimos.forEach(function (c) { html += linha(esc(c.nome), esc(E.TIPOS_EMP[c.tipo] || 'Empréstimo').toLowerCase() + ' · ' + c.n + '/' + c.total, '-' + brl(c.valor), 'data-a="editEmprestimo" data-id="' + esc(c.id) + '"', 'neg'); });
+    if (v.comprometido.totalContasPagar > 0) html += linha('Contas a pagar', v.comprometido.contasPagar.map(function (c) { return c.descricao; }).slice(0, 3).join(', ') + (v.comprometido.contasPagar.length > 3 ? ' e +' + (v.comprometido.contasPagar.length - 3) : ''), '-' + brl(v.comprometido.totalContasPagar), 'data-a="abaDivPagar"', 'neg');
     if (v.comprometido.totalRecorrentes > 0) html += linha('Recorrentes previstas', v.comprometido.recorrentes.map(function (r) { return r.nome; }).slice(0, 3).join(', ') + (v.comprometido.recorrentes.length > 3 ? ' e +' + (v.comprometido.recorrentes.length - 3) : ''), '-' + brl(v.comprometido.totalRecorrentes), 'data-a="verRecorrentes"', 'neg');
     if (v.comprometido.contas > 0) html += linha('Gastos nas contas', v.comprometido.itensContas.length + ' lançamento' + (v.comprometido.itensContas.length > 1 ? 's' : '') + ' fora do cartão', '-' + brl(v.comprometido.contas), 'data-a="abrirBusca"', 'neg');
     if (!v.comprometido.emprestimos.length && !v.comprometido.faturas.length && !(v.comprometido.contas > 0)) html += '<div class="vazio" style="padding:8px">Nenhuma parcela neste mês.</div>';
@@ -382,8 +383,10 @@
   // ------------------------------------------------------------ DÍVIDAS
   function telaDividas() {
     var html = '<main class="tela">' + cabecalho('Dívidas'), aba = st.abaDiv || 'devo';
-    html += '<div class="chips abas" id="abasDividas"><button class="chip ' + (aba === 'devo' ? 'on' : '') + '" data-a="abaDividas" data-v="devo">Eu devo</button><button class="chip ' + (aba === 'devem' ? 'on' : '') + '" data-a="abaDividas" data-v="devem">Me devem</button></div>';
+    var nPg = E.contasAPagar(S.db, hoje(), 7).length;
+    html += '<div class="chips abas" id="abasDividas"><button class="chip ' + (aba === 'pagar' ? 'on' : '') + '" data-a="abaDividas" data-v="pagar">A pagar' + (nPg ? ' (' + nPg + ')' : '') + '</button><button class="chip ' + (aba === 'devo' ? 'on' : '') + '" data-a="abaDividas" data-v="devo">Eu devo</button><button class="chip ' + (aba === 'devem' ? 'on' : '') + '" data-a="abaDividas" data-v="devem">Me devem</button></div>';
     if (aba === 'devem') return html + abaMeDevem() + '</main>';
+    if (aba === 'pagar') return html + secaoPagar() + '</main>';
     // Leva 4.3: mês de referência, empréstimos cadastrados + maquininhas que vieram na fatura, filtro por tipo
     var mes = st.divMes || E.mesDe(hoje());
     var lista = vivos('emprestimos').map(function (e) { var s0 = E.situacaoEmprestimo(e, mes); return { origem: 'emprestimo', id: e.id, e: e, tipo: e.tipo || 'outro', nome: e.credor || E.TIPOS_EMP[e.tipo] || 'Empréstimo', s: s0, saldo: s0.saldo, noMes: s0.noMes ? E.num(e.parcela_valor) : 0, quitacao: s0.quitacao, quitado: s0.quitado }; })
@@ -792,6 +795,11 @@
         var ja = (S.db.compras || []).find(function (k) { return !E.bool(k.excluido) && k.recorrente_id === rc.id && E.mesDe(k.data) === E.mesDe(it.data); });
         if (ja) { e.ignorar = true; e.obs = 'já lançada pela recorrente'; }
       });
+      l.itens.forEach(function (it, ix) {   // Leva 6.1: já lançada à mão (conta paga no cartão, recorrente…) → não duplica
+        var e = esc0[ix]; if (e.ignorar || it.tipo === 'credito') return;
+        var man = (S.db.compras || []).find(function (k) { if (E.bool(k.excluido) || k.chave || k.cartao_id !== cid) return false; var vp = E.num(k.valor) / (Math.round(E.num(k.parcelas)) || 1); return Math.abs(vp - it.valor) < 0.02 && Math.abs(E.diasAte(k.data, it.data)) <= 6; });
+        if (man) { e.ignorar = true; e.obs = 'já lançada à mão (' + (man.fantasia || man.descricao) + ')'; }
+      });
       st.imp = { cartao_id: cid, leitura: l, esc: esc0, aberto: -1, filtro: 'todas', arquivo: nomeArq };
       var rp = repetidasImp();
       Object.keys(rp).forEach(function (ix) { var k0 = rp[ix].compra, e0 = esc0[+ix]; e0.categoria_id = k0.categoria_id || ''; e0.pessoa_id = k0.pessoa_id || ''; e0.fantasia = k0.fantasia || e0.fantasia; e0.obs = k0.obs || ''; e0.sug = e0.categoria_id; });
@@ -867,6 +875,71 @@
   }
   function avisoIA(l) { return l && l.ia ? '<div class="aviso ambar" id="avisoIA"><span>Lido pela IA. Confira datas e valores antes de importar.</span></div>' : ''; }
 
+  /* ---------------- Leva 6.1: contas a pagar ---------------- */
+  var ROT_ORIGEM = { recorrente: 'Boleto recorrente', fatura: 'Fatura do cartão', amigo: 'Devo a', conta: 'Conta' };
+  function itemPagar(x) {
+    var d = x.vencimento, pe = x.pessoa_id ? porId('pessoas', x.pessoa_id) : null, rot = x.origem === 'amigo' ? 'Devo a ' + (pe ? pe.nome.split(' ')[0] : '?') : ROT_ORIGEM[x.origem];
+    var quando = x.dias < 0 ? 'venceu há ' + (-x.dias) + ' dia' + (x.dias < -1 ? 's' : '') : x.dias === 0 ? 'vence hoje' : 'em ' + x.dias + ' dia' + (x.dias > 1 ? 's' : '');
+    var chave = esc(JSON.stringify({ o: x.origem, id: x.id, r: x.recorrente_id || '', m: x.mes || '', c: x.cartao_id || '' }));
+    return '<div class="pg-item s-' + x.situacao + '"><span class="pg-data"><b>' + d.slice(8, 10) + '</b><small>' + E.mesBR(E.mesDe(d)).slice(0, 3) + '</small></span>' +
+      '<span class="pg-meio"><b>' + esc(x.descricao) + '</b><small><span class="etq ' + (x.origem === 'fatura' ? 'azul' : x.origem === 'amigo' ? 'lilas' : x.origem === 'recorrente' ? 'areia' : '') + '">' + esc(rot) + '</span> ' + esc(quando) + (x.tarefa_id ? ' · ✓ tarefa no Google' : '') + '</small></span>' +
+      '<b class="num pg-v">' + brl(x.valor) + '</b><span class="pg-acoes">' + (x.origem === 'fatura' ? '<button class="btn peq" data-a="pagarFaturaDe" data-c="' + esc(x.cartao_id) + '">Pagar</button>' : '<button class="btn peq" data-a="quitarConta" data-k="' + chave + '">Quitar</button>' + (x.tarefa_id ? '' : '<button class="btn sec peq" data-a="tarefaConta" data-k="' + chave + '" title="Criar tarefa no Google">Tarefa</button>')) +
+      (x.origem === 'conta' || x.origem === 'amigo' ? '<button class="icone" data-a="editContaPagar" data-id="' + esc(x.id) + '" aria-label="Editar">✎</button>' : '') + '</span></div>';
+  }
+  function criarTarefa(reg) {
+    S.tarefaGoogle({ titulo: 'Pagar ' + reg.descricao + ' · R$ ' + brl(reg.valor), notas: 'Minhas Finanças' + (reg.obs ? ' — ' + reg.obs : ''), vencimento: reg.vencimento })
+      .then(function (t) { S.salvar('contas_pagar', Object.assign({}, reg, { tarefa_id: t.id })); toast('Tarefa criada no Google'); })
+      .catch(function (e) { toast(e.message || 'Não consegui criar a tarefa'); });
+  }
+  function itemDaChave(k) {
+    var o = {}; try { o = JSON.parse(k); } catch (e) { o = {}; }
+    return E.contasAPagar(S.db, hoje(), 400).find(function (x) { return x.origem === o.o && (o.o === 'recorrente' ? x.recorrente_id === o.r && x.mes === o.m : x.id === o.id); }) || null;
+  }
+  function secaoPagar() {
+    var lista = E.contasAPagar(S.db, hoje(), 45), cf = cfg(), ano = hoje().slice(0, 4), juros = E.jurosContasCartao(S.db, ano);
+    var soma = function (f) { return lista.filter(f).reduce(function (s0, x) { return s0 + x.valor; }, 0); };
+    var venc = lista.filter(function (x) { return x.situacao === 'vencida'; });
+    var h = '<section class="total" id="resumoPagar"><div><div class="k">A pagar nos próximos 45 dias</div><div class="v num">' + brl(soma(function () { return true; })) + '</div></div><div class="mini tres"><div><small>Vencidas</small><b class="num"' + (venc.length ? ' style="color:var(--neg)"' : '') + '>' + brl(soma(function (x) { return x.situacao === 'vencida'; })) + '</b></div><div><small>Até 7 dias</small><b class="num">' + brl(soma(function (x) { return x.situacao === 'hoje' || x.situacao === 'semana'; })) + '</b></div><div><small>Juros no cartão (' + ano + ')</small><b class="num"' + (juros ? ' style="color:var(--neg)"' : '') + '>' + brl(juros) + '</b></div></div></section>';
+    if (juros > 0) h += '<div class="aviso ambar"><span>Este ano você pagou <b>' + brl(juros) + '</b> de juros/taxas por quitar contas no cartão. Sempre que der, pague pela conta.</span></div>';
+    var lig = String(cf.lembrete_email || 'sim') !== 'nao';
+    h += '<div class="acoes"><button class="btn sec peq" data-a="novaContaPagar">+ Conta a pagar</button><button class="chip ' + (lig ? 'on' : '') + '" data-a="lembreteLiga" id="chipLembrete">' + (lig ? '✉ Lembrete por e-mail ligado' : '✉ Lembrete desligado') + '</button>' + (lig ? '<select data-cfgsel="lembrete_dias" aria-label="Avisar com quantos dias">' + [0, 1, 2, 3, 5, 7].map(function (n) { return '<option value="' + n + '"' + (String(cf.lembrete_dias == null || cf.lembrete_dias === '' ? 3 : cf.lembrete_dias) === String(n) ? ' selected' : '') + '>' + (n ? n + ' dia' + (n > 1 ? 's' : '') + ' antes' : 'só no dia') + '</option>'; }).join('') + '</select><button class="btn sec peq" data-a="lembreteAgora">Testar e-mail</button>' : '') + '</div>';
+    if (!lista.length) return h + '<div class="vazio">Nada a pagar nos próximos 45 dias. Boletos (Claro, convênio…) entram sozinhos se a recorrente for marcada como "Boleto"; dívidas com amigos você lança em "+ Conta a pagar".</div>';
+    [['vencida', 'Vencidas'], ['hoje', 'Hoje'], ['semana', 'Próximos 7 dias'], ['depois', 'Depois']].forEach(function (g) {
+      var it = lista.filter(function (x) { return x.situacao === g[0]; }); if (!it.length) return;
+      h += '<div class="secao' + (g[0] === 'vencida' ? ' c-vermelho' : '') + '"><span class="lbl">' + g[1] + ' · ' + brl(it.reduce(function (s0, x) { return s0 + x.valor; }, 0)) + '</span></div><div class="pg-lista" id="pg-' + g[0] + '">' + it.map(itemPagar).join('') + '</div>';
+    });
+    return h;
+  }
+  function folhaContaPagar() {
+    var f = st.f, h = cabFolha(f.id ? 'Conta a pagar' : 'Nova conta a pagar');
+    h += campo('Descrição', inTxt('descricao', 'Ex.: Devolver ao João, IPVA, Boleto do curso'));
+    h += '<div class="lado">' + campo('Valor', inDin('valor_txt')) + campo('Vencimento', inData('vencimento')) + '</div>';
+    h += campo('Devo para (opcional)', '<select data-f="pessoa_id"><option value="">Ninguém (é uma conta)</option>' + pessoasL().map(function (p) { return '<option value="' + esc(p.id) + '"' + (f.pessoa_id === p.id ? ' selected' : '') + '>' + esc(p.nome) + '</option>'; }).join('') + '</select>', 'Dívida com amigo: ao quitar, não vira gasto novo');
+    if (!f.pessoa_id) h += campo('Categoria', '<select data-f="categoria_id">' + opcoesCat(f.categoria_id || '') + '</select>');
+    h += campo('Observação', inTxt('obs', ''));
+    if (!f.tarefa_id) h += '<label class="linha-check"><input type="checkbox" data-f="criar_tarefa"' + (f.criar_tarefa === 'on' || f.criar_tarefa === true ? ' checked' : '') + '> Criar tarefa no Google (aparece no app Tarefas, Gmail e Agenda)</label>';
+    else h += '<small style="color:var(--suave)">✓ Já tem tarefa no Google</small>';
+    h += '<button class="btn lin" data-a="salvarContaPagar" id="btnSalvar">Salvar</button>' + botaoExcluir('contas_pagar');
+    return h;
+  }
+  function folhaQuitar() {
+    var f = st.f, x = f.item, h = cabFolha('Quitar');
+    if (!x) return h + '<div class="vazio">Conta não encontrada.</div>';
+    h += '<div class="calc" id="quitarResumo"><b>' + esc(x.descricao) + '</b><br>' + brl(x.valor) + ' · vence ' + E.dataBR(x.vencimento) + '</div>';
+    var amigo = x.origem === 'amigo', formas = amigo ? [['conta', 'Pela conta (PIX/transferência)'], ['dinheiro', 'Em dinheiro']] : [['conta', 'Pela conta (PIX, débito, boleto)'], ['cartao', 'No cartão de crédito'], ['dinheiro', 'Em dinheiro']];
+    h += campo('Como pagou', seg('forma', f.forma || 'conta', formas));
+    var fm = f.forma || 'conta';
+    if (fm === 'conta' && vivos('contas').length) h += campo('Conta', '<div class="chips">' + vivos('contas').map(function (c) { return '<button type="button" class="chip ' + (f.conta_id === c.id ? 'on' : '') + '" data-a="set" data-f="conta_id" data-v="' + esc(c.id) + '">' + esc(c.apelido || c.banco) + '</button>'; }).join('') + '</div>');
+    if (fm === 'cartao') {
+      h += campo('Cartão', '<div class="chips">' + cartoesCredito().map(function (k) { return '<button type="button" class="chip ' + (f.cartao_id === k.id ? 'on' : '') + '" data-a="set" data-f="cartao_id" data-v="' + esc(k.id) + '">' + esc(k.nome) + '</button>'; }).join('') + '</div>');
+      h += '<div class="lado">' + campo('Total cobrado no cartão', inDin('pago_txt'), 'Com juros e taxa do pagamento') + campo('Em quantas vezes', '<select data-f="parcelas">' + [1, 2, 3, 4, 5, 6, 8, 10, 12].map(function (n) { return '<option value="' + n + '"' + (String(f.parcelas || 1) === String(n) ? ' selected' : '') + '>' + n + 'x</option>'; }).join('') + '</select>') + '</div>';
+      var pago = E.lerBRL(f.pago_txt), j = pago > x.valor ? E.r2(pago - x.valor) : 0;
+      h += '<div class="aviso ' + (j ? 'vermelho' : 'ambar') + '" id="avisoJuros"><span>' + (j ? 'Você vai pagar <b>' + brl(j) + '</b> de juros/taxa (' + E.pct(j / x.valor * 100) + '%). Fica lançado à parte, em Tarifas e juros.' : 'Pagar conta no cartão costuma ter taxa. Informe o total cobrado para o app separar os juros.') + '</span></div>';
+    }
+    h += campo('Data do pagamento', inData('data'));
+    h += '<button class="btn lin" data-a="confirmarQuitar" id="btnSalvar">Quitar</button>';
+    return h;
+  }
   /* ---------------- Leva 6: investimentos ---------------- */
   function nomeDonoInv(d) { if (!d || d === 'eu') return 'Você'; var p = porId('pessoas', d); return p ? p.nome : '?'; }
   function opcoesDono(sel) { return '<option value="eu"' + (!sel || sel === 'eu' ? ' selected' : '') + '>Meu</option>' + pessoasL().map(function (p) { return '<option value="' + esc(p.id) + '"' + (sel === p.id ? ' selected' : '') + '>De ' + esc(p.nome) + '</option>'; }).join(''); }
@@ -931,7 +1004,7 @@
     return h;
   }
   /* ---------------- Leva 5.3: compras recorrentes ---------------- */
-  function ondeRec(r) { var k = r.cartao_id ? porId('cartoes', r.cartao_id) : null, c = r.conta_id ? porId('contas', r.conta_id) : null; return k ? { nome: k.nome, cor: k.cor || '#141414', cartao: true } : c ? { nome: c.apelido || c.banco, cor: c.cor || '#2D5A84', cartao: false } : { nome: 'sem cartão/conta', cor: '#B5B3AC' }; }
+  function ondeRec(r) { if (r.cobranca === 'boleto') return { nome: 'boleto', cor: '#A87E1F', boleto: true }; var k = r.cartao_id ? porId('cartoes', r.cartao_id) : null, c = r.conta_id ? porId('contas', r.conta_id) : null; return k ? { nome: k.nome, cor: k.cor || '#141414', cartao: true } : c ? { nome: c.apelido || c.banco, cor: c.cor || '#2D5A84', cartao: false } : { nome: 'sem cartão/conta', cor: '#B5B3AC' }; }
   function secaoRecorrentes() {
     var mes = E.mesDe(hoje()), rs = vivos('recorrentes'), res = E.resumoRecorrentes(S.db, mes);
     var at = rs.filter(function (r) { return !E.valida(r.cancelada_em) || r.cancelada_em >= hoje(); }), canc = rs.filter(function (r) { return E.valida(r.cancelada_em) && r.cancelada_em < hoje(); });
@@ -944,7 +1017,7 @@
       var o = ondeRec(r), ja = E.recorrenteAtiva(r, mes) ? E.recorrenteLancada(S.db, r, mes) : null, ativaMes = E.recorrenteAtiva(r, mes), c = catPorId(r.categoria_id);
       var rjs = []; try { rjs = (JSON.parse(r.reajustes || '[]') || []).filter(function (x) { return x.mes > mes; }).sort(function (a, b) { return a.mes < b.mes ? -1 : 1; }); } catch (e0) { rjs = []; }
       var sub = ['dia ' + (r.dia || 1), o.nome, c ? c.nome : '', r.ir_tipo ? 'IR' : '', rjs.length ? 'vai para ' + brl(rjs[0].valor) + ' em ' + E.mesBR(rjs[0].mes) : '', E.valida(r.cancelada_em) ? 'cancelada em ' + E.dataBR(r.cancelada_em) : ''].filter(Boolean).join(' · ');
-      var st0 = !ativaMes ? '' : ja ? '<span class="etq verde">' + E.mesBR(mes).slice(0, 3) + ' veio</span>' : (r.cartao_id ? '<button class="btn peq" data-a="lancarRecorrente" data-id="' + esc(r.id) + '" data-m="' + mes + '">Lançar ' + E.mesBR(mes).slice(0, 3) + '</button>' : '<span class="etq ambar">' + E.mesBR(mes).slice(0, 3) + ' previsto</span>');
+      var st0 = !ativaMes ? '' : ja ? '<span class="etq verde">' + E.mesBR(mes).slice(0, 3) + (r.cobranca === 'boleto' ? ' pago' : ' veio') + '</span>' : r.cobranca === 'boleto' ? '<button class="btn sec peq" data-a="abaDivPagar">A pagar</button>' : (r.cartao_id ? '<button class="btn peq" data-a="lancarRecorrente" data-id="' + esc(r.id) + '" data-m="' + mes + '">Lançar ' + E.mesBR(mes).slice(0, 3) + '</button>' : '<span class="etq ambar">' + E.mesBR(mes).slice(0, 3) + ' previsto</span>');
       return '<div class="rec-item' + (E.valida(r.cancelada_em) && r.cancelada_em < hoje() ? ' off' : '') + '" style="--cor:' + esc(o.cor) + '"><button class="rec-corpo" data-a="verRecorrente" data-id="' + esc(r.id) + '"><span class="rec-av">' + esc(String(r.nome || '?').slice(0, 1).toUpperCase()) + '</span><span class="cc-nome"><b>' + esc(r.nome) + '</b><small>' + esc(sub) + '</small></span><b class="num rec-v">' + brl(E.valorRec(r, mes)) + '</b></button>' + st0 + '</div>';
     };
     h += '<div class="grade-contas" id="listaRecorrentes">' + at.map(item).join('') + '</div>';
@@ -955,7 +1028,7 @@
     var f = st.f, h = cabFolha(f.id ? 'Recorrente' : 'Nova recorrente');
     h += campo('Nome', inTxt('nome', 'Ex.: Academia, Celular, Convênio'));
     h += '<div class="lado">' + campo('Valor por mês', inDin('valor_txt')) + campo('Dia da cobrança', '<input id="f_dia" data-f="dia" inputmode="numeric" placeholder="Ex.: 10" value="' + esc(f.dia || '') + '">') + '</div>';
-    var opcoes = cartoesCredito().map(function (k) { return ['k:' + k.id, k.nome]; }).concat(vivos('contas').map(function (c) { return ['c:' + c.id, (c.apelido || c.banco) + ' (débito na conta)']; }));
+    var opcoes = cartoesCredito().map(function (k) { return ['k:' + k.id, k.nome]; }).concat(vivos('contas').map(function (c) { return ['c:' + c.id, (c.apelido || c.banco) + ' (débito na conta)']; })).concat([['b:', 'Boleto (vai para Contas a pagar)']]);
     if (opcoes.length) h += campo('Onde é cobrada', '<div class="chips" id="ondeRec">' + opcoes.map(function (o) { return '<button type="button" class="chip ' + (f.onde === o[0] ? 'on' : '') + '" data-a="set" data-f="onde" data-v="' + esc(o[0]) + '">' + esc(o[1]) + '</button>'; }).join('') + '</div>');
     h += '<div class="lado">' + campo('Nome na fatura ou extrato', inTxt('loja', 'Ex.: SMARTFIT'), 'O app reconhece ao importar') + campo('Começou em', '<input type="month" data-f="mes_inicio" value="' + esc(f.mes_inicio || '') + '">') + '</div>';
     h += campo('Categoria', '<select data-f="categoria_id">' + opcoesCat(f.categoria_id || '') + '</select>');
@@ -2060,6 +2133,29 @@
     divMesHoje: function () { st.divMes = ''; render(); },
     divTipo: function (d) { st.divTipo = d.v; render(); },
     novaPessoa: function () { abrirFolha('pessoa', {}); },
+    abaDivPagar: function () { st.abaDiv = 'pagar'; ir('dividas'); },
+    pagarFaturaDe: function (d) { A.verCartao({ id: d.c }); },
+    novaContaPagar: function () { abrirFolha('contapagar', { vencimento: hoje(), criar_tarefa: false }); },
+    editContaPagar: function (d) { var c = porId('contas_pagar', d.id); if (c) abrirFolha('contapagar', Object.assign({}, c, { valor_txt: brl(E.num(c.valor)) })); },
+    salvarContaPagar: function () {
+      var f = st.f, v = E.lerBRL(f.valor_txt), id = f.id || S.novoId('cp');
+      var reg = { id: id, descricao: String(f.descricao || '').trim(), valor: v > 0 ? v : 0, vencimento: f.vencimento, categoria_id: f.pessoa_id ? '' : f.categoria_id || '', pessoa_id: f.pessoa_id || '', recorrente_id: '', mes: '', paga: false, obs: String(f.obs || '').trim(), tarefa_id: f.tarefa_id || '' };
+      var tarefa = !f.tarefa_id && (f.criar_tarefa === true || f.criar_tarefa === 'on');
+      if (salvarOuAvisar('contas_pagar', reg, [[!reg.descricao, 'Informe a descrição'], [!(v > 0), 'Informe o valor'], [!E.valida(f.vencimento), 'Informe o vencimento']], 'Conta a pagar salva') && tarefa) criarTarefa(reg);
+    },
+    tarefaConta: function (d) { var x = itemDaChave(d.k); if (!x) return; var reg = x.registro || null; criarTarefa(reg || { id: S.novoId('cp'), descricao: x.descricao, valor: x.valor, vencimento: x.vencimento, recorrente_id: x.recorrente_id || '', mes: x.mes || '', categoria_id: x.categoria_id || '', paga: false }); },
+    quitarConta: function (d) { var x = itemDaChave(d.k); if (!x) { toast('Conta não encontrada'); return; } abrirFolha('quitar', { item: x, forma: 'conta', data: hoje(), pago_txt: brl(x.valor), parcelas: 1, conta_id: (vivos('contas')[0] || {}).id || '' }); },
+    confirmarQuitar: function () {
+      var f = st.f, x = f.item; if (!x) return;
+      if ((f.forma || 'conta') === 'cartao' && !f.cartao_id) { toast('Escolha o cartão'); return; }
+      if (!E.valida(f.data)) { toast('Informe a data'); return; }
+      var q = E.quitacao(x, { forma: f.forma || 'conta', conta_id: f.conta_id, cartao_id: f.cartao_id, valor_pago: f.forma === 'cartao' ? E.lerBRL(f.pago_txt) : x.valor, parcelas: f.parcelas, data: f.data }, { conta: S.novoId('cp'), compra: S.novoId('k'), juros: S.novoId('k'), despesa: S.novoId('de') });
+      S.salvar('contas_pagar', q.conta); q.compras.forEach(function (k) { S.salvar('compras', k); }); if (q.despesa) S.salvar('despesas', q.despesa);
+      st.folha = null; try { history.back(); } catch (e) {}
+      toast(x.origem === 'amigo' ? 'Pago: saiu da sua lista' : 'Quitada' + (q.compras.length > 1 ? ' · juros lançados à parte' : ''));
+    },
+    lembreteLiga: function () { var lig = String(cfg().lembrete_email || 'sim') !== 'nao'; S.salvar('config', { id: 'lembrete_email', valor: lig ? 'nao' : 'sim' }); toast(lig ? 'Lembrete por e-mail desligado' : 'Lembrete por e-mail ligado (todo dia às 7h, quando houver conta)'); },
+    lembreteAgora: function () { S.lembreteAgora().then(function (r) { toast(r.enviado ? 'E-mail enviado para ' + r.para : 'Nada a lembrar agora (' + (r.motivo || 'sem contas') + ')'); }).catch(function (e) { toast(e.message || 'Não consegui enviar'); }); },
     novoInvest: function () { abrirFolha('invest', { tipo: 'cdb', liquidez: 'diaria', inv_dono: 'eu' }); },
     verInvest: function (d) { var x = porId('investimentos', d.id); if (x) abrirFolha('invest', Object.assign({}, x, { taxa_aa_txt: E.num(x.taxa_aa) ? E.pct(x.taxa_aa) : '', inv_data: hoje(), inv_dono: 'eu' })); },
     invAcao: function (d) { st.f.acao = st.f.acao === d.v ? '' : d.v; st.f.inv_data = st.f.inv_data || hoje(); render(); },
@@ -2087,14 +2183,14 @@
     },
     verRecorrentes: function () { st.abaBancos = 'recorrentes'; ir('cartoes'); },
     novaRecorrente: function () { var k = cartoesCredito()[0]; abrirFolha('recorrente', { mes_inicio: E.mesDe(hoje()), onde: k ? 'k:' + k.id : '' }); },
-    verRecorrente: function (d) { var r = porId('recorrentes', d.id), rj = []; try { rj = JSON.parse((r && r.reajustes) || '[]') || []; } catch (e) { rj = []; } if (r) abrirFolha('recorrente', Object.assign({}, r, { rj: rj, valor_txt: r.valor ? brl(r.valor) : '', onde: r.cartao_id ? 'k:' + r.cartao_id : r.conta_id ? 'c:' + r.conta_id : '' })); },
+    verRecorrente: function (d) { var r = porId('recorrentes', d.id), rj = []; try { rj = JSON.parse((r && r.reajustes) || '[]') || []; } catch (e) { rj = []; } if (r) abrirFolha('recorrente', Object.assign({}, r, { rj: rj, valor_txt: r.valor ? brl(r.valor) : '', onde: r.cobranca === 'boleto' ? 'b:' : r.cartao_id ? 'k:' + r.cartao_id : r.conta_id ? 'c:' + r.conta_id : '' })); },
     addReajuste: function () { var f = st.f, v = E.lerBRL(f.rj_valor); if (!(v > 0) || !/^\d{4}-\d{2}$/.test(f.rj_mes || '')) { toast('Informe o novo valor e o mês'); return; } f.rj = (f.rj || []).filter(function (x) { return x.mes !== f.rj_mes; }).concat([{ mes: f.rj_mes, valor: v }]).sort(function (a, b) { return a.mes < b.mes ? -1 : 1; }); f.rj_valor = ''; f.rj_mes = ''; render(); },
     tiraReajuste: function (d) { st.f.rj.splice(+d.i, 1); render(); },
     cancelarRecorrente: function () { st.f.cancelada_em = st.f.cancelada_em ? '' : hoje(); render(); },
     salvarRecorrente: function () {
       var f = st.f, v = E.lerBRL(f.valor_txt), onde = String(f.onde || '');
       salvarOuAvisar('recorrentes', { id: f.id || S.novoId('rc'), nome: String(f.nome || '').trim(), valor: v > 0 ? v : 0, dia: Math.min(31, Math.max(1, Math.round(+f.dia || 1))), mes_inicio: f.mes_inicio || E.mesDe(hoje()), cancelada_em: E.valida(f.cancelada_em) ? f.cancelada_em : '',
-        cartao_id: onde.indexOf('k:') === 0 ? onde.slice(2) : '', conta_id: onde.indexOf('c:') === 0 ? onde.slice(2) : '', loja: String(f.loja || f.nome || '').trim().toUpperCase(), categoria_id: f.categoria_id || '',
+        cartao_id: onde.indexOf('k:') === 0 ? onde.slice(2) : '', conta_id: onde.indexOf('c:') === 0 ? onde.slice(2) : '', cobranca: onde === 'b:' ? 'boleto' : onde.indexOf('k:') === 0 ? 'cartao' : onde.indexOf('c:') === 0 ? 'debito' : '', loja: String(f.loja || f.nome || '').trim().toUpperCase(), categoria_id: f.categoria_id || '',
         ir_tipo: f.ir_tipo || '', ir_prestador: f.ir_tipo ? String(f.ir_prestador || '').trim() : '', ir_doc: f.ir_tipo ? String(f.ir_doc || '').replace(/\D/g, '') : '', obs: String(f.obs || '').trim(), reajustes: JSON.stringify(f.rj || []) },
         [[!String(f.nome || '').trim(), 'Informe o nome'], [!(v > 0), 'Informe o valor']], 'Recorrente salva');
     },
@@ -2373,7 +2469,8 @@
     }
     if (el.dataset.din) { var pos = el.value.length - el.selectionStart; el.value = E.mascara(el.value); try { var p = Math.max(0, el.value.length - pos); el.setSelectionRange(p, p); } catch (x) {} }
     if (el.dataset.f === '_validade') { var dg = el.value.replace(/\D/g, '').slice(0, 4), v = dg.length > 2 ? dg.slice(0, 2) + '/' + dg.slice(2) : dg; if (el.value !== v) el.value = v; }   // MM/AA
-    if (el.dataset.f) { st.f[el.dataset.f] = el.value; atualizarPrevia(); }
+    if (el.dataset.f) { st.f[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value; atualizarPrevia(); }
+    if (st.folha === 'quitar' && el.dataset.f === 'pago_txt') { var aj = document.getElementById('avisoJuros'), x0 = st.f.item, pg0 = E.lerBRL(el.value), j0 = x0 && pg0 > x0.valor ? E.r2(pg0 - x0.valor) : 0; if (aj) { aj.className = 'aviso ' + (j0 ? 'vermelho' : 'ambar'); aj.innerHTML = '<span>' + (j0 ? 'Você vai pagar <b>' + brl(j0) + '</b> de juros/taxa (' + E.pct(j0 / x0.valor * 100) + '%). Fica lançado à parte, em Tarifas e juros.' : 'Informe o total cobrado para o app separar os juros.') + '</span>'; } }
     if (st.folha === 'cartao' && el.dataset.f === 'banco') { var lb = document.getElementById('limBanco'); if (lb) lb.innerHTML = htmlLimBanco(); }
     if (el.dataset.ref) st.f.refs[el.dataset.ref] = el.value;
     if (el.dataset.sm) { var sm = el.dataset.sm.split(':'); st.f.saldos[+sm[0]][sm[1] === 'moeda' ? 'moeda' : 'valor_txt'] = el.value; atualizarPrevia(); }
@@ -2457,6 +2554,7 @@
       st.imp.leitura.itens.forEach(function (it, j) { if ((it.final || '') === fin) { st.imp.esc[j].pessoa_id = v === '__meu' ? '' : v; st.imp.esc[j].pessoa_pct = 100; } });
       toast(v === '__meu' ? 'Tudo deste cartão ficou como seu' : 'Tudo deste cartão ficou como de ' + (porId('pessoas', v) || {}).nome); render(); return;
     }
+    if (el.dataset.cfgsel) { S.salvar('config', { id: el.dataset.cfgsel, valor: el.value }); toast('Guardado'); return; }
     if (el.dataset.cfgtxt) { var vc = String(el.value || '').trim(); if (el.dataset.cfgtxt === 'data_base' && vc && !/^\d{4}-\d{2}$/.test(vc)) { toast('Mês inválido'); return; } st.semRender = true; S.salvar('config', { id: el.dataset.cfgtxt, valor: vc }); st.semRender = false; toast('Guardado'); return; }   // sem redesenhar: não perde o toque no botão seguinte
     if (el.dataset.busca && el.dataset.busca !== 'texto') { st.busca[el.dataset.busca] = el.value; if (el.dataset.busca === 'de' || el.dataset.busca === 'ate') st.busca.per = ''; render(); return; }
     if (el.dataset.fatcat) { st.fatCat = el.value; render(); return; }
@@ -2505,7 +2603,7 @@
       '<button class="mais" data-a="lancar" aria-label="Lançar">' + ic('lancar', 22, '#fff', 2) + '</button>' + b('dividas', 'dividas', 'Dívidas') + b('vida', 'salario', 'Vida profissional', 'so-desk') + b('mais', 'config', 'Mais') + '</nav>';
   }
   var TELAS = { mes: telaMes, vida: telaVida, salario: telaVida, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas, cartoes: telaCartoes, cartao: telaCartao, importar: telaImportar, extrato: telaExtrato, categorias: telaCategorias, ir: telaIR, busca: telaBusca };
-  var FOLHAS = { lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano };
+  var FOLHAS = { lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
   function campoEmFoco() { var a = document.activeElement; return !!(a && raiz.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); }
   function render() {
     var html;

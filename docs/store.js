@@ -2,8 +2,8 @@
 (function () {
   'use strict';
   var CFG = window.MF_CONFIG || {};
-  var API_MIN = '1.16.0';   // versão mínima do servidor que este app precisa
-  var TABELAS = ['config', 'tabelas_fiscais', 'rubricas', 'aumentos', 'receitas', 'emprestimos', 'emprestimo_pagtos', 'cartoes', 'compras', 'faturas', 'contas', 'categorias', 'regras', 'pessoas', 'pessoa_lanc', 'importacoes', 'despesas', 'movimentos', 'boloes', 'rodizios', 'recorrentes', 'investimentos', 'invest_movs'];
+  var API_MIN = '1.17.0';   // versão mínima do servidor que este app precisa
+  var TABELAS = ['config', 'tabelas_fiscais', 'rubricas', 'aumentos', 'receitas', 'emprestimos', 'emprestimo_pagtos', 'cartoes', 'compras', 'faturas', 'contas', 'categorias', 'regras', 'pessoas', 'pessoa_lanc', 'importacoes', 'despesas', 'movimentos', 'boloes', 'rodizios', 'recorrentes', 'investimentos', 'invest_movs', 'contas_pagar'];
   var MARGEM_PULL_MS = 10 * 60 * 1000;
 
   function configurado() { return /^https:\/\//.test(CFG.API_URL || '') && /\.apps\.googleusercontent\.com$/.test(CFG.CLIENT_ID || ''); }
@@ -248,6 +248,18 @@
     if (!navigator.onLine) return Promise.reject(new Error('Sem internet agora.'));
     if (!Auth.token()) { Auth.pedir(); return Promise.reject(new Error('Entre com o Google para usar a IA.')); }
     return api('ia_ler', dados).then(function (j) { return j.leitura; });
+  };
+  /** Leva 6.1: tarefa no Google Tasks e lembrete por e-mail (pelo servidor). */
+  Store.tarefaGoogle = function (dados) {
+    if (Store.meta.modo === 'local' || !configurado()) return Promise.reject(new Error('A tarefa no Google precisa da nuvem ligada.'));
+    if (!navigator.onLine) return Promise.reject(new Error('Sem internet agora.'));
+    if (!Auth.token()) { Auth.pedir(); return Promise.reject(new Error('Entre com o Google.')); }
+    return api('tarefa_google', dados).then(function (j) { return j.tarefa; });
+  };
+  Store.lembreteAgora = function () {
+    if (Store.meta.modo === 'local' || !configurado()) return Promise.reject(new Error('O lembrete por e-mail precisa da nuvem ligada.'));
+    if (!Auth.token()) { Auth.pedir(); return Promise.reject(new Error('Entre com o Google.')); }
+    return api('lembrete_agora');
   };
   Store.cartoesDoMilhas = function () {
     if (Store.meta.modo === 'local' || !configurado()) return Promise.reject(new Error('Precisa da nuvem ligada.'));

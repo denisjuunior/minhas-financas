@@ -34,6 +34,7 @@ function criarAmbiente(opts = {}) {
     UrlFetchApp: { fetch: (url, o) => {
       if (/awesomeapi|frankfurter|er-api/.test(url)) { (ctx.__cot = ctx.__cot || []).push(url); const r = opts.cot ? opts.cot(url) : { USDBRL: { bid: '5.4321', create_date: '2026-12-26 10:00:00' }, EURBRL: { bid: '6.10', create_date: '2026-12-26 10:00:00' }, GBPBRL: { bid: '7.2', create_date: '2026-12-26' } };
         return { getResponseCode: () => r.__codigo || 200, getContentText: () => JSON.stringify(r) }; }
+      if (/tasks\.googleapis/.test(url)) { const corpo = JSON.parse(o.payload); (ctx.__tasks = ctx.__tasks || []).push({ url, corpo, o }); return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ id: 'tk1', webViewLink: 'https://tasks.google.com/x' }) }; }
       if (/generativelanguage/.test(url)) { const corpo = JSON.parse(o.payload); (ctx.__ia = ctx.__ia || []).push({ url, corpo, o }); const r = opts.ia ? opts.ia(corpo, url) : { candidates: [{ content: { parts: [{ text: '{"tipo":"extrato","itens":[]}' }] } }] };
         return { getResponseCode: () => r.__codigo || 200, getContentText: () => r.__texto != null ? r.__texto : JSON.stringify(r) }; }
       if (/milhas/.test(url)) { const corpo = JSON.parse(o.payload); (ctx.__milhas = ctx.__milhas || []).push({ url, corpo, o }); const r = opts.milhas ? opts.milhas(corpo) : { ok: true };
@@ -56,7 +57,10 @@ function criarAmbiente(opts = {}) {
     })(),
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     ScriptApp: { getProjectTriggers: () => (ctx.__gatilhos || []).map(h => ({ getHandlerFunction: () => h })), deleteTrigger: () => {},
-      newTrigger: h => ({ timeBased: () => ({ everyHours: n => ({ create: () => { ctx.__gatilhos = (ctx.__gatilhos || []).concat([h]); ctx.__horas = n; } }) }) }) },
+      newTrigger: h => ({ timeBased: () => ({ everyHours: n => ({ create: () => { ctx.__gatilhos = (ctx.__gatilhos || []).concat([h]); ctx.__horas = n; } }),
+        everyDays: n => ({ atHour: hr => ({ inTimezone: () => ({ create: () => { ctx.__gatilhos = (ctx.__gatilhos || []).concat([h]); ctx.__diario = hr; } }) }) }) }) }),
+      getOAuthToken: () => 'tok-oauth' },
+    MailApp: { sendEmail: o => { (ctx.__emails = ctx.__emails || []).push(o); } },
     ContentService: { createTextOutput: s => ({ s, setMimeType() { return this; } }), MimeType: { JSON: 'json' } },
     Logger: { log(m) { if (process.env.DBG) console.log('LOG', m); } }
   };
@@ -83,7 +87,7 @@ test('Engine.gs é a mesma cópia do docs/engine.js', () => {
 test('setup cria as abas, cabeçalhos, tabelas fiscais e configuração; rodar de novo não duplica', () => {
   const g = amb();
   g.setup();
-  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Boloes', 'Cartoes', 'Categorias', 'Compras', 'Config', 'Contas', 'Despesas', 'Emprestimo_Pagtos', 'Emprestimos', 'Faturas', 'Importacoes', 'Investimentos', 'Investimentos_Movimentos', 'Movimentos', 'Pessoas', 'Pessoas_Lancamentos', 'Receitas_Avulsas', 'Recorrentes', 'Regras_Categoria', 'Rodizios', 'Rubricas', 'Tabelas_Fiscais']);
+  assert.deepEqual(Object.keys(g.__sheets).sort(), ['Aumentos', 'Boloes', 'Cartoes', 'Categorias', 'Compras', 'Config', 'Contas', 'Contas_a_Pagar', 'Despesas', 'Emprestimo_Pagtos', 'Emprestimos', 'Faturas', 'Importacoes', 'Investimentos', 'Investimentos_Movimentos', 'Movimentos', 'Pessoas', 'Pessoas_Lancamentos', 'Receitas_Avulsas', 'Recorrentes', 'Regras_Categoria', 'Rodizios', 'Rubricas', 'Tabelas_Fiscais']);
   assert.equal(g.__props.PLANILHA_ID, 'ss1');
   const r = g.post({ token: 'T-OK', acao: 'pull' });
   assert.equal(r.ok, true);
@@ -416,7 +420,7 @@ test('Leva 3.6: se a AwesomeAPI falhar, busca no Frankfurter (BCE) e completa no
 
 test('Leva 3.6: setup liga o gatilho de 6 em 6 horas (sem duplicar) e ele grava as cotações das moedas em uso', () => {
   const g = amb(); g.setup(); g.setup();
-  assert.deepEqual(g.__gatilhos, ['atualizarCotacoesAgora']);
+  assert.deepEqual(g.__gatilhos.slice().sort(), ['atualizarCotacoesAgora', 'lembretesDiarios'], 'cada gatilho uma vez só');
   assert.equal(g.__horas, 6);
   g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'contas', registro: { id: 'w', banco: 'Wise', tipo: 'virtual', moeda: 'BRL', saldo: 0, saldos_moedas: JSON.stringify([{ moeda: 'USD', valor: 1 }, { moeda: 'GBP', valor: 1 }, { moeda: 'EUR', valor: 1 }]), atualizado_em: ts() } }] });
   assert.equal(g.atualizarCotacoesAgora().atualizadas, 3);
@@ -486,4 +490,18 @@ test('Leva 5.2: bolões e movimento tipo bolão passam na validação', () => {
   const r = g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'boloes', registro: { id: 'b1', nome: 'Mega da Virada', data: '2026-12-18', participantes: '[]', encerrado: false, atualizado_em: ts() } },
     { tabela: 'movimentos', registro: { id: 'm1', conta_id: 'c', data: '2026-12-18', descricao: 'PIX', valor: 15, tipo: 'bolao', bolao_id: 'b1', atualizado_em: ts() } }] });
   assert.equal(r.ok, true, r.mensagem);
+});
+
+test('Leva 6.1: lembrete diário por e-mail das contas a pagar e tarefa no Google Tasks', () => {
+  const g = amb(); g.__props.EMAILS_PERMITIDOS = 'denilson@exemplo.com'; g.setup();
+  assert.ok(g.__gatilhos.includes('lembretesDiarios')); assert.equal(g.__diario, 7);
+  const hoje = new Date().toISOString().slice(0, 10);
+  assert.equal(g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'contas_pagar', registro: { id: 'cp1', descricao: 'Devo ao João', valor: 200, vencimento: hoje, paga: false, atualizado_em: ts() } }] }).ok, true);
+  const r = g.post({ token: 'T-OK', acao: 'lembrete_agora' });
+  assert.equal(r.enviado, true, JSON.stringify(r)); assert.equal(g.__emails[0].to, 'denilson@exemplo.com'); assert.match(g.__emails[0].subject, /1 conta a pagar/); assert.match(g.__emails[0].body, /Devo ao João: R\$ 200,00/);
+  g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'config', registro: { id: 'lembrete_email', valor: 'nao', atualizado_em: ts(10) } }] });
+  assert.equal(g.post({ token: 'T-OK', acao: 'lembrete_agora' }).enviado, false);
+  const t = g.post({ token: 'T-OK', acao: 'tarefa_google', titulo: 'Pagar João', notas: 'R$ 200', vencimento: '2027-01-10' });
+  assert.equal(t.tarefa.id, 'tk1'); assert.equal(g.__tasks[0].o.headers.Authorization, 'Bearer tok-oauth'); assert.equal(g.__tasks[0].corpo.due, '2027-01-10T12:00:00.000Z');
+  assert.match(g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'contas_pagar', registro: { id: 'x', forma: 'boleto', atualizado_em: ts() } }] }).mensagem, /forma/i);
 });

@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.16.0';
+var VERSAO_API = '1.17.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -36,7 +36,7 @@ var TABELAS = {
                       'fatura_mes', 'parcela_ini', 'parcela_total', 'tipo', 'categoria_id', 'pessoa_id', 'pessoa_valor', 'chave', 'final', 'importacao_id',
                       'rateio',   // Leva 4.1: compra dividida em categorias (JSON)
                       'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'ir_anexo',   // Leva 4.2: imposto de renda
-                      'divisao', 'fantasia', 'rodizio_id', 'recorrente_id'],   // Leva 4.4: dividida entre várias pessoas (JSON) e nome fantasia   // Leva 4: importação de faturas, categoria e parte de outra pessoa
+                      'divisao', 'fantasia', 'rodizio_id', 'recorrente_id', 'conta_pagar_id'],   // Leva 4.4: dividida entre várias pessoas (JSON) e nome fantasia   // Leva 4: importação de faturas, categoria e parte de outra pessoa
   faturas:           ['id', 'cartao_id', 'mes', 'paga', 'pago_valor', 'pago_em', 'obs', 'atualizado_em', 'excluido',
                       'vencimento', 'fechamento', 'pontos_creditados'],   // Leva 4.1 (+ pontos creditados pelo programa): datas reais (lidas do PDF), quando o dia do cartão mudou
   // Leva 3.2 — contas correntes com cheque especial
@@ -49,7 +49,7 @@ var TABELAS = {
   pessoas:           ['id', 'nome', 'relacao', 'telefone', 'obs', 'atualizado_em', 'excluido', 'saldo_inicial', 'saldo_inicial_em', 'saldo_inicial_obs'],   // Leva 4.3: saldo antes do início do controle
   pessoa_lanc:       ['id', 'pessoa_id', 'data', 'tipo', 'valor', 'conta_id', 'obs', 'atualizado_em', 'excluido', 'parcelas', 'primeira', 'categoria_id'],   // tipo: recebi | emprestei | perdoei (presente: não cobrou)
   // Leva 4.2 — despesas pagas fora do cartão (PIX, boleto, dinheiro)
-  despesas:          ['id', 'data', 'descricao', 'valor', 'categoria_id', 'conta_id', 'obs', 'atualizado_em', 'excluido', 'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'ir_anexo', 'fantasia'],
+  despesas:          ['id', 'data', 'descricao', 'valor', 'categoria_id', 'conta_id', 'obs', 'atualizado_em', 'excluido', 'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'ir_anexo', 'fantasia', 'conta_pagar_id'],
   importacoes:       ['id', 'cartao_id', 'mes', 'banco', 'vencimento', 'total', 'soma', 'linhas', 'novas', 'repetidas', 'arquivo', 'atualizado_em', 'excluido', 'conta_id'],
   // Leva 5 — lançamentos dos extratos das contas (valor com sinal: + entrou, - saiu)
   movimentos:        ['id', 'conta_id', 'data', 'descricao', 'detalhe', 'valor', 'tipo', 'categoria_id', 'pessoa_id', 'cartao_id', 'fatura_mes', 'fantasia', 'obs', 'chave', 'importacao_id', 'lanc_id', 'ir_tipo', 'ir_prestador', 'ir_doc', 'ir_beneficiario', 'atualizado_em', 'excluido', 'moeda', 'bolao_id', 'investimento_id', 'invest_dono'],
@@ -58,19 +58,21 @@ var TABELAS = {
   // Leva 5.2 — rodízio (assinatura dividida: cada mês um paga; sequencia: JSON ['eu', pessoa_id, …])
   rodizios:          ['id', 'nome', 'valor', 'dia', 'mes_inicio', 'sequencia', 'cartao_id', 'loja', 'categoria_id', 'ativo', 'obs', 'atualizado_em', 'excluido'],
   // Leva 5.3 — compras recorrentes (todo mês até cancelar): academia, celular, convênio, clubes…
-  recorrentes:       ['id', 'nome', 'valor', 'dia', 'mes_inicio', 'cancelada_em', 'cartao_id', 'conta_id', 'loja', 'categoria_id', 'ir_tipo', 'ir_prestador', 'ir_doc', 'obs', 'atualizado_em', 'excluido', 'reajustes'],
+  recorrentes:       ['id', 'nome', 'valor', 'dia', 'mes_inicio', 'cancelada_em', 'cartao_id', 'conta_id', 'loja', 'categoria_id', 'ir_tipo', 'ir_prestador', 'ir_doc', 'obs', 'atualizado_em', 'excluido', 'reajustes', 'cobranca'],
   // Leva 6 — investimentos (Tesouro, CDB, títulos) e seus movimentos (aporte, resgate, saldo atualizado), com o dono do dinheiro
   investimentos:     ['id', 'nome', 'tipo', 'instituicao', 'conta_id', 'indexador', 'taxa_aa', 'vencimento', 'liquidez', 'encerrado', 'obs', 'atualizado_em', 'excluido'],
-  invest_movs:       ['id', 'investimento_id', 'data', 'tipo', 'valor', 'dono', 'obs', 'mov_id', 'atualizado_em', 'excluido']
+  invest_movs:       ['id', 'investimento_id', 'data', 'tipo', 'valor', 'dono', 'obs', 'mov_id', 'atualizado_em', 'excluido'],
+  // Leva 6.1 — contas a pagar (boletos, recorrentes por boleto, dívidas com amigos) e como foram quitadas
+  contas_pagar:      ['id', 'descricao', 'valor', 'vencimento', 'categoria_id', 'pessoa_id', 'recorrente_id', 'mes', 'paga', 'pago_em', 'forma', 'conta_id', 'cartao_id', 'valor_pago', 'parcelas', 'tarefa_id', 'obs', 'atualizado_em', 'excluido']
 };
 var NOMES_ABAS = { config: 'Config', tabelas_fiscais: 'Tabelas_Fiscais', rubricas: 'Rubricas', aumentos: 'Aumentos',
   receitas: 'Receitas_Avulsas', emprestimos: 'Emprestimos', emprestimo_pagtos: 'Emprestimo_Pagtos', cartoes: 'Cartoes', compras: 'Compras', faturas: 'Faturas', contas: 'Contas',
-  categorias: 'Categorias', regras: 'Regras_Categoria', pessoas: 'Pessoas', pessoa_lanc: 'Pessoas_Lancamentos', importacoes: 'Importacoes', despesas: 'Despesas', movimentos: 'Movimentos', boloes: 'Boloes', rodizios: 'Rodizios', recorrentes: 'Recorrentes', investimentos: 'Investimentos', invest_movs: 'Investimentos_Movimentos' };
+  categorias: 'Categorias', regras: 'Regras_Categoria', pessoas: 'Pessoas', pessoa_lanc: 'Pessoas_Lancamentos', importacoes: 'Importacoes', despesas: 'Despesas', movimentos: 'Movimentos', boloes: 'Boloes', rodizios: 'Rodizios', recorrentes: 'Recorrentes', investimentos: 'Investimentos', invest_movs: 'Investimentos_Movimentos', contas_pagar: 'Contas_a_Pagar' };
 var CAMPOS_BOOL = { bloqueado: 1, excluido: 1, base_pct: 1, reajusta: 1, incide_prev: 1, incide_ir: 1, deduz_ir: 1, carne_leao: 1, em_folha: 1, cobranded: 1, paga: 1, sem_limite: 1, encerrado: 1, ativo: 1 };
 var CAMPOS_NUM = { valor: 1, pct: 1, parte_pct: 1, livro_caixa: 1, parcelas: 1, parcela_valor: 1, taxa_am: 1, cet_am: 1,
   pts_por_dolar: 1, anuidade: 1, anuidade_desc: 1, anuidade_mensal: 1, vip_acessos: 1, limite_total: 1, dia_fechamento: 1, dia_vencimento: 1, pago_valor: 1, quantidade: 1,
   limite_especial: 1, valor_moeda: 1, cotacao: 1, iof_pct: 1, juros_am: 1, dia_cobranca: 1, dias_sem_juros: 1, iof_dia: 1, iof_adicional: 1, saldo: 1,
-  parcela_ini: 1, parcela_total: 1, pessoa_valor: 1, pontos_creditados: 1, cotacao_pontos: 1, saldo_inicial: 1, ordem: 1, total: 1, soma: 1, linhas: 1, novas: 1, repetidas: 1, dia: 1, taxa_aa: 1 };
+  parcela_ini: 1, parcela_total: 1, pessoa_valor: 1, pontos_creditados: 1, cotacao_pontos: 1, saldo_inicial: 1, ordem: 1, total: 1, soma: 1, linhas: 1, novas: 1, repetidas: 1, dia: 1, taxa_aa: 1, valor_pago: 1 };
 var CAMPOS_DATA = { cancelada_em: 1, recebido_em: 1, vigencia: 1, inicio: 1, fim: 1, data: 1, primeira: 1, quitado_em: 1, anuidade_ate: 1, anuidade_inicio: 1, cancelado_em: 1, pago_em: 1, saldo_em: 1, negativo_desde: 1, vencimento: 1, fechamento: 1, saldo_inicial_em: 1 };
 var TIPOS_VALIDOS = {
   tabelas_fiscais: { tipo: { irpf: 1, irpf_redutor: 1, prev_rpps: 1, prev_inss: 1, salarial: 1 } },
@@ -81,7 +83,8 @@ var TIPOS_VALIDOS = {
   pessoa_lanc: { tipo: { recebi: 1, emprestei: 1, perdoei: 1 } },
   investimentos: { tipo: { tesouro_selic: 1, tesouro_ipca: 1, tesouro_pre: 1, cdb: 1, lci_lca: 1, lc: 1, poupanca: 1, caixinha: 1, outro: 1 }, liquidez: { diaria: 1, vencimento: 1 } },
   invest_movs: { tipo: { aporte: 1, resgate: 1, saldo: 1 } },
-  recorrentes: { ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } },
+  contas_pagar: { forma: { conta: 1, cartao: 1, dinheiro: 1 } },
+  recorrentes: { cobranca: { cartao: 1, debito: 1, boleto: 1 }, ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } },
   despesas: { ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } },
   movimentos: { tipo: { gasto: 1, fatura: 1, transferencia: 1, pessoa: 1, emprestimo: 1, receita: 1, salario: 1, estorno: 1, bolao: 1, investimento: 1, ignorar: 1 }, ir_tipo: { saude: 1, educacao: 1, livro_caixa: 1, previdencia: 1, pensao: 1 } }
 };
@@ -106,6 +109,8 @@ function doPost(e) {
     else if (req.acao === 'cotacoes') r = cotacoes_(req.moedas || []);
     else if (req.acao === 'milhas_sync') r = milhasSync_();
     else if (req.acao === 'ia_ler') r = iaLer_(req);
+    else if (req.acao === 'tarefa_google') r = tarefaGoogle_(req);
+    else if (req.acao === 'lembrete_agora') r = lembretesDiarios();
     else throw erro_('acao_invalida', 'Ação desconhecida: ' + req.acao + '. O servidor pode estar desatualizado.');
     r.ok = true;
     r.agora = agoraISO_();
@@ -486,6 +491,7 @@ function setup() {
   if (padrao && ss.getSheets().length > 1) ss.deleteSheet(padrao);
 
   semear_();
+  try { gatilhoLembretes_(); Logger.log('Lembrete de contas a pagar: e-mail todo dia às 7h (quando houver conta).'); } catch (e) { throw new Error('Falta a permissão de gatilhos/e-mail. Rode o setup de novo e autorize. Detalhe: ' + (e.message || e)); }
   try { gatilhoCotacoes_(); Logger.log('Cotações: atualização automática a cada 6 horas ligada.'); } catch (e) { throw new Error('Falta a permissão de gatilhos (cotações automáticas). Confira se o appsscript.json foi enviado (clasp push) e rode o setup de novo: o Google vai pedir para autorizar — aceite. Detalhe: ' + (e.message || e)); }
   try { Logger.log('Planilha na pasta do Drive: ' + planilhaNaPasta_(ss.getId())); } catch (e) { Logger.log('Atenção: ' + (e.mensagem || e)); }
   Logger.log('Planilha pronta: ' + ss.getUrl());
@@ -575,4 +581,36 @@ function jsonIA_(txt) {
   var a = t.indexOf('{'), b = t.lastIndexOf('}');
   if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch (e2) {} }
   throw erro_('ia_falhou', 'A IA respondeu num formato que não consegui ler. Tente de novo.');
+}
+
+// ---------------------------------------------------------------- Leva 6.1: lembrete diário por e-mail e tarefa no Google Tasks
+/** Roda todo dia de manhã (gatilho criado no setup): manda e-mail se houver conta vencida, vencendo hoje ou nos próximos dias. */
+function lembretesDiarios() {
+  var db = pull_('').dados, cfg = {};
+  (db.config || []).forEach(function (c) { cfg[c.id] = c.valor; });
+  if (String(cfg.lembrete_email || 'sim') === 'nao') return { enviado: false, motivo: 'desligado' };
+  var dias = cfg.lembrete_dias === '' || cfg.lembrete_dias == null ? 3 : Number(cfg.lembrete_dias);
+  var hoje = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
+  var t = MFEngine.textoLembrete(db, hoje, dias), para = permitidos_()[0];
+  if (!t) return { enviado: false, motivo: 'nada a pagar' };
+  if (!para) throw erro_('sem_email', 'Falta a propriedade EMAILS_PERMITIDOS (seu e-mail).');
+  MailApp.sendEmail({ to: para, subject: t.assunto, body: t.corpo, name: 'Minhas Finanças' });
+  return { enviado: true, para: para, itens: t.itens.length, total: t.total };
+}
+function gatilhoLembretes_() {
+  var tem = ScriptApp.getProjectTriggers().filter(function (t) { return t.getHandlerFunction() === 'lembretesDiarios'; });
+  tem.slice(1).forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  if (!tem.length) ScriptApp.newTrigger('lembretesDiarios').timeBased().everyDays(1).atHour(7).inTimezone('America/Sao_Paulo').create();
+}
+/** Cria uma tarefa na sua lista padrão do Google Tasks (aparece no Gmail, Agenda e app Tarefas). */
+function tarefaGoogle_(req) {
+  var titulo = String(req.titulo || '').trim().slice(0, 200);
+  if (!titulo) throw erro_('tarefa_invalida', 'Informe o título da tarefa.');
+  var corpo = { title: titulo, notes: String(req.notas || '').slice(0, 2000) };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(req.vencimento || '')) corpo.due = req.vencimento + 'T12:00:00.000Z';
+  var resp = UrlFetchApp.fetch('https://tasks.googleapis.com/tasks/v1/lists/%40default/tasks', {
+    method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, payload: JSON.stringify(corpo), muteHttpExceptions: true });
+  var cod = resp.getResponseCode(), j = {}; try { j = JSON.parse(resp.getContentText() || '{}'); } catch (e) { j = {}; }
+  if (cod !== 200) throw erro_('tarefa_falhou', 'O Google Tasks não aceitou (' + cod + ')' + (cod === 403 ? ': rode o setup de novo e autorize "Tarefas".' : j.error && j.error.message ? ': ' + j.error.message : '.'));
+  return { tarefa: { id: j.id, link: j.webViewLink || '' } };
 }

@@ -148,3 +148,29 @@ test('previsão até dez/2027: aporta a sobra (não os meses no vermelho) e rend
   assert.equal(p.taxaMeu, 12); assert.ok(p.pctMeta >= 2);
   assert.equal(E.sugerirMov(db, { descricao: 'APLICACAO CDB', detalhe: '', valor: -500 }).tipo, 'investimento');
 });
+
+test('contas a pagar: boleto recorrente (Claro), dívida com amigo e fatura, por data; quitar no cartão separa os juros', () => {
+  const hoje = '2027-01-08';
+  const db = { config: [{ id: 'data_base', valor: '2027-01' }], pessoas: [{ id: 'jo', nome: 'João Exemplo' }],
+    recorrentes: [{ id: 'cl', nome: 'Claro', valor: 120, dia: 10, mes_inicio: '2027-01', cobranca: 'boleto', categoria_id: 'cat-contas' }],
+    contas_pagar: [{ id: 'cp1', descricao: 'Devolver ao João', valor: 200, vencimento: '2027-01-05', pessoa_id: 'jo', paga: false }],
+    cartoes: [{ id: 'c1', nome: 'Visa', dia_fechamento: 1, dia_vencimento: 15 }], compras: [{ id: 'k', cartao_id: 'c1', data: '2026-12-10', descricao: 'LOJA', valor: 300, parcelas: 1 }] };
+  const l = E.contasAPagar(db, hoje, 30);
+  assert.deepEqual(l.map(x => x.origem), ['amigo', 'recorrente', 'fatura']);
+  assert.equal(l[0].situacao, 'vencida'); assert.equal(l[1].vencimento, '2027-01-10'); assert.equal(l[1].situacao, 'semana'); assert.equal(l[2].valor, 300);
+  // previsão do Mês: o boleto da Claro entra até ser quitado (sem duplicar)
+  const q = E.quitacao(l[1], { forma: 'cartao', cartao_id: 'c1', valor_pago: 126, parcelas: 1, data: '2027-01-09' }, { conta: 'cpX', compra: 'kX', juros: 'kJ', despesa: 'd' });
+  assert.equal(q.conta.paga, true); assert.equal(q.conta.recorrente_id, 'cl'); assert.equal(q.conta.mes, '2027-01');
+  assert.equal(q.compras.length, 2); assert.equal(q.compras[0].valor, 120); assert.equal(q.compras[1].valor, 6); assert.equal(q.compras[1].categoria_id, 'cat-tarifas');
+  db.contas_pagar.push(q.conta);
+  assert.ok(!E.contasAPagar(db, hoje, 30).some(x => x.origem === 'recorrente' && x.mes === '2027-01'), 'Claro de janeiro sai da lista depois de quitada');
+  assert.ok(E.recorrenteLancada(db, db.recorrentes[0], '2027-01'), 'e sai da previsão do mês');
+  assert.equal(E.jurosContasCartao(db, '2027'), 6);
+  // dívida com amigo: quitar não vira gasto
+  const qa = E.quitacao(l[0], { forma: 'conta', conta_id: 'cc', data: hoje }, { conta: 'a', compra: 'b', juros: 'c', despesa: 'd' });
+  assert.equal(qa.despesa, null); assert.equal(qa.compras.length, 0);
+  // pela conta: despesa com o valor
+  const qc = E.quitacao({ origem: 'conta', id: 'z', descricao: 'IPVA', valor: 900, vencimento: hoje, categoria_id: 'cat-transporte' }, { forma: 'conta', conta_id: 'cc', data: hoje }, { conta: 'z', compra: 'b', juros: 'c', despesa: 'dz' });
+  assert.equal(qc.despesa.valor, 900); assert.equal(qc.despesa.conta_id, 'cc');
+  const t = E.textoLembrete(db, hoje, 3); assert.ok(t && /VENCIDA/.test(t.corpo) && /Devolver ao João/.test(t.corpo));
+});

@@ -405,6 +405,8 @@
     var gc = gastosContasMes(db, mes);   // Leva 5: gastos nas contas (extrato e despesas à mão)
     var entra = r2(h.liquido + totAvulsas - cl.valor + recMov);
     var prevRec = mes >= mesDe(hojeISO()) ? recorrentesPrevistas(db, mes) : [], totRec = r2(prevRec.reduce(function (s0, r) { return s0 + valorRec(r, mes); }, 0));   // Leva 5.3: recorrentes que ainda vão cobrar
+    var mesHoje = mesDe(hojeISO()), prevCP = mes >= mesHoje ? (db.contas_pagar || []).filter(function (c) { return vivo(c) && !bool(c.paga) && !c.recorrente_id && valida(c.vencimento) && (mesDe(c.vencimento) === mes || (mes === mesHoje && mesDe(c.vencimento) < mes)); }) : [];
+    var totCP = r2(prevCP.reduce(function (s0, c) { return s0 + num(c.valor); }, 0));   // Leva 6.1: contas a pagar lançadas à mão (ainda não quitadas)
     var terminam = [];
     (db.emprestimos || []).forEach(function (e) {
       if (!vivo(e) || !e.primeira) return;
@@ -415,8 +417,8 @@
       mes: mes, holerite: h, avulsas: avulsas, totalAvulsas: totAvulsas, carneLeao: cl,
       entra: entra, salario: h.liquido,
       receitasConta: recMov,
-      comprometido: { emprestimos: fora, foraDaFolha: totFora, faturas: faturas, totalFaturas: totFaturas, contas: gc.total, itensContas: gc.itens, recorrentes: prevRec, totalRecorrentes: totRec, total: r2(totFora + totFaturas + gc.total + totRec) },
-      sobra: r2(entra - totFora - totFaturas - gc.total - totRec), terminam: terminam
+      comprometido: { emprestimos: fora, foraDaFolha: totFora, faturas: faturas, totalFaturas: totFaturas, contas: gc.total, itensContas: gc.itens, recorrentes: prevRec, totalRecorrentes: totRec, contasPagar: prevCP, totalContasPagar: totCP, total: r2(totFora + totFaturas + gc.total + totRec + totCP) },
+      sobra: r2(entra - totFora - totFaturas - gc.total - totRec - totCP), terminam: terminam
     };
   }
   /** Próximos n meses (receitas avulsas só entram no mês em que foram lançadas). */
@@ -1133,6 +1135,68 @@
     if (!entrada) { var s0 = sugerir(db, det || d); out.categoria_id = s0.categoria_id; out.fantasia = s0.fantasia || ''; }
     return out;
   }
+  /* ---------------- Leva 6.1: contas a pagar (boletos, recorrentes por boleto, faturas, dívidas com amigos) ---------------- */
+  function pagaContaRec(db, r, mes) { return (db.contas_pagar || []).find(function (c) { return vivo(c) && c.recorrente_id === r.id && c.mes === mes && bool(c.paga); }) || null; }
+  /** Tudo o que vence: contas lançadas à mão, recorrentes cobradas por boleto e faturas de cartão em aberto. Ordenado pela data. */
+  function contasAPagar(db, hoje, dias) {
+    hoje = hoje || hojeISO(); dias = dias || 45;
+    var lim = dataMaisMeses(hoje, 0), ate = new Date(hoje + 'T12:00:00'); ate.setDate(ate.getDate() + dias); var ateIso = hojeISO(ate), out = [];
+    var base = dataBase(db), m0 = mesAdd(mesDe(hoje), -2); if (base && base > m0) m0 = base;
+    (db.contas_pagar || []).forEach(function (c) {
+      if (!vivo(c) || bool(c.paga) || c.recorrente_id) return;
+      out.push({ origem: c.pessoa_id ? 'amigo' : 'conta', id: c.id, descricao: c.descricao || 'Conta', valor: r2(num(c.valor)), vencimento: c.vencimento, pessoa_id: c.pessoa_id || '', categoria_id: c.categoria_id || '', tarefa_id: c.tarefa_id || '', registro: c });
+    });
+    (db.recorrentes || []).filter(function (r) { return vivo(r) && r.cobranca === 'boleto'; }).forEach(function (r) {
+      for (var m = m0; m <= mesDe(ateIso); m = mesAdd(m, 1)) {
+        if (!recorrenteAtiva(r, m) || pagaContaRec(db, r, m)) continue;
+        var reg = (db.contas_pagar || []).find(function (c) { return vivo(c) && c.recorrente_id === r.id && c.mes === m; });
+        out.push({ origem: 'recorrente', id: reg ? reg.id : '', recorrente_id: r.id, mes: m, descricao: r.nome + ' · ' + mesBR(m), valor: reg && num(reg.valor) ? r2(num(reg.valor)) : valorRec(r, m), vencimento: dataNoMes(m, diaRec(r)), categoria_id: r.categoria_id || '', tarefa_id: reg ? reg.tarefa_id || '' : '', registro: reg || null });
+      }
+    });
+    cartoesAtivos(db).forEach(function (c) {
+      [mesAdd(mesDe(hoje), -1), mesDe(hoje), mesAdd(mesDe(hoje), 1)].forEach(function (m) {
+        var f = fatura(db, c.id, m, hoje), pg = pagamentoFatura(db, c.id, m);
+        if (!(f.total > 0) || (pg && bool(pg.paga))) return;
+        var venc = datasFatura(c, m, db).vencimento; if (venc > ateIso) return;
+        out.push({ origem: 'fatura', id: c.id + '|' + m, cartao_id: c.id, mes: m, descricao: 'Fatura ' + c.nome + ' · ' + mesBR(m), valor: f.total, vencimento: venc, categoria_id: '' });
+      });
+    });
+    out = out.filter(function (x) { return x.vencimento && x.vencimento <= ateIso; });
+    out.forEach(function (x) { var d = diasAte(hoje, x.vencimento); x.dias = d; x.situacao = d < 0 ? 'vencida' : d === 0 ? 'hoje' : d <= 7 ? 'semana' : 'depois'; });
+    return out.sort(function (a, b) { return a.vencimento < b.vencimento ? -1 : a.vencimento > b.vencimento ? 1 : String(a.descricao).localeCompare(String(b.descricao)); });
+  }
+  /** Juros e taxas pagos por quitar contas no cartão (para você enxergar o custo). */
+  function jurosContasCartao(db, ano) {
+    return r2((db.contas_pagar || []).filter(function (c) { return vivo(c) && bool(c.paga) && c.forma === 'cartao' && String(c.pago_em).slice(0, 4) === ano; })
+      .reduce(function (s0, c) { return s0 + Math.max(0, num(c.valor_pago) - num(c.valor)); }, 0));
+  }
+  /** Ao quitar: o que gravar (conta paga + despesa na conta ou compra no cartão com os juros à parte). */
+  function quitacao(item, dados, ids) {
+    var valor = r2(num(item.valor)), pago = r2(num(dados.valor_pago) || valor), juros = r2(Math.max(0, pago - valor)), data = dados.data || hojeISO(), forma = dados.forma || 'conta';
+    var reg = Object.assign({}, item.registro || {}, { id: (item.registro && item.registro.id) || ids.conta, descricao: (item.registro && item.registro.descricao) || item.descricao, valor: valor, vencimento: item.vencimento,
+      recorrente_id: item.recorrente_id || (item.registro && item.registro.recorrente_id) || '', mes: item.mes || (item.registro && item.registro.mes) || '', pessoa_id: item.pessoa_id || '', categoria_id: item.categoria_id || '',
+      paga: true, pago_em: data, forma: forma, conta_id: forma === 'conta' ? dados.conta_id || '' : '', cartao_id: forma === 'cartao' ? dados.cartao_id || '' : '', valor_pago: pago, parcelas: forma === 'cartao' ? Math.max(1, Math.round(num(dados.parcelas)) || 1) : '' });
+    var out = { conta: reg, despesa: null, compras: [], pessoaLanc: null };
+    var desc = String(item.descricao || 'Conta').replace(/ · .*$/, ''), cat = item.categoria_id || '';
+    if (item.pessoa_id) out.pessoaLanc = null;   // dívida com amigo: a conta paga já registra; não é gasto novo
+    else if (forma === 'cartao') {
+      var n = reg.parcelas;
+      out.compras.push({ id: ids.compra, cartao_id: reg.cartao_id, data: data, descricao: desc.toLocaleUpperCase('pt-BR'), fantasia: desc, valor: valor, parcelas: n, parcela_ini: 1, parcela_total: n, tipo: 'compra', categoria_id: cat, conta_pagar_id: reg.id, obs: 'conta paga no cartão' });
+      if (juros > 0) out.compras.push({ id: ids.juros, cartao_id: reg.cartao_id, data: data, descricao: 'JUROS/TAXA · ' + desc.toLocaleUpperCase('pt-BR'), fantasia: 'Juros por pagar ' + desc + ' no cartão', valor: juros, parcelas: n, parcela_ini: 1, parcela_total: n, tipo: 'encargo', categoria_id: 'cat-tarifas', conta_pagar_id: reg.id });
+    } else if (forma === 'conta' || forma === 'dinheiro') {
+      out.despesa = { id: ids.despesa, data: data, descricao: desc, fantasia: desc, valor: pago, categoria_id: cat, conta_id: reg.conta_id, obs: 'conta a pagar quitada', conta_pagar_id: reg.id };
+    }
+    return out;
+  }
+  /** Texto do lembrete por e-mail (o servidor manda todo dia que houver conta vencendo). */
+  function textoLembrete(db, hoje, diasAntes) {
+    var lista = contasAPagar(db, hoje, Math.max(0, diasAntes == null ? 3 : diasAntes)).filter(function (x) { return x.dias <= (diasAntes == null ? 3 : diasAntes); });
+    if (!lista.length) return null;
+    var tot = r2(lista.reduce(function (s0, x) { return s0 + x.valor; }, 0)), venc = lista.filter(function (x) { return x.dias < 0; });
+    var linhas = lista.map(function (x) { return (x.dias < 0 ? '⚠ VENCIDA ' + dataBR(x.vencimento) : x.dias === 0 ? 'HOJE' : dataBR(x.vencimento) + ' (em ' + x.dias + ' dia' + (x.dias > 1 ? 's' : '') + ')') + ' — ' + x.descricao + ': R$ ' + brl(x.valor); });
+    return { assunto: 'Minhas Finanças: ' + lista.length + ' conta' + (lista.length > 1 ? 's' : '') + ' a pagar' + (venc.length ? ' (' + venc.length + ' vencida' + (venc.length > 1 ? 's' : '') + ')' : '') + ' · R$ ' + brl(tot),
+      corpo: 'Contas a pagar:\n\n' + linhas.join('\n') + '\n\nTotal: R$ ' + brl(tot) + '\n\nAbra o Minhas Finanças › Dívidas › A pagar para quitar.', itens: lista, total: tot };
+  }
   /* ---------------- Leva 6: investimentos (Tesouro, CDB, títulos) — seu e de terceiros ---------------- */
   var TIPOS_INV = { tesouro_selic: 'Tesouro Selic', tesouro_ipca: 'Tesouro IPCA+', tesouro_pre: 'Tesouro Prefixado', cdb: 'CDB', lci_lca: 'LCI / LCA', lc: 'LC', poupanca: 'Poupança', caixinha: 'Caixinha / cofrinho', outro: 'Outro' };
   var TAXA_REF_PADRAO = 13.75;   // Selic em dez/2026; o usuário ajusta no plano
@@ -1204,6 +1268,7 @@
   function bateLoja(r, texto) { var l = lojaRec(r); if (!l) return false; return chaveLoja(texto).indexOf(l) >= 0 || semAcento(texto).indexOf(l) >= 0; }
   /** Já veio no mês? (lançada à mão, importada da fatura ou debitada no extrato) */
   function recorrenteLancada(db, r, mes) {
+    if (r.cobranca === 'boleto') return (db.contas_pagar || []).find(function (c) { return vivo(c) && c.recorrente_id === r.id && c.mes === mes && bool(c.paga); }) || null;   // Leva 6.1: boleto só sai da previsão quando você quita
     var k = (db.compras || []).find(function (c) { return vivo(c) && mesDe(c.data) === mes && (c.recorrente_id === r.id || ((!r.cartao_id || c.cartao_id === r.cartao_id) && !r.conta_id && bateLoja(r, c.descricao))); });
     if (k) return k;
     return (db.movimentos || []).find(function (m) { return vivo(m) && mesDe(m.data) === mes && num(m.valor) < 0 && (!r.conta_id || m.conta_id === r.conta_id) && !r.cartao_id && bateLoja(r, (m.descricao || '') + ' ' + (m.detalhe || '')); }) || null;
@@ -1338,7 +1403,7 @@
     taxaImplicita: taxaImplicita, parcelaPrice: parcelaPrice, situacaoEmprestimo: situacaoEmprestimo, TIPOS_EMP: TIPOS_EMP,
     carneLeao: carneLeao, parteDe: parteDe, visaoMes: visaoMes, projecao: projecao,
     CATEGORIAS_PADRAO: CATEGORIAS_PADRAO, chaveLoja: chaveLoja, categorias: categorias, sugerir: sugerir, chaveCompra: chaveCompra, compraDaImportacao: compraDaImportacao,
-    rateioValido: rateioValido, rateioDe: rateioDe, TIPOS_MOV: TIPOS_MOV, TIPOS_INV: TIPOS_INV, TAXA_REF_PADRAO: TAXA_REF_PADRAO, taxaRef: taxaRef, situacaoInvest: situacaoInvest, carteira: carteira, previsaoInvest: previsaoInvest, recorrenteAtiva: recorrenteAtiva, valorRec: valorRec, recorrenteLancada: recorrenteLancada, recorrentesPrevistas: recorrentesPrevistas, recorrenteDe: recorrenteDe, compraDaRecorrente: compraDaRecorrente, resumoRecorrentes: resumoRecorrentes, parcelasEmprestimo: parcelasEmprestimo, turnoRodizio: turnoRodizio, rodizioDaCompra: rodizioDaCompra, rodizioLancado: rodizioLancado, compraDoRodizio: compraDoRodizio, resumoBolao: resumoBolao, boloes: boloes, catBolao: catBolao, participantesBolao: participantesBolao, pessoaPorNome: pessoaPorNome, chaveMov: chaveMov, valorMovBRL: valorMovBRL, sugerirMov: sugerirMov, movimentosDaImportacao: movimentosDaImportacao, gastosContasMes: gastosContasMes, dataBase: dataBase, dividasCartao: dividasCartao, partesPessoas: partesPessoas, raizCategoria: raizCategoria, buscar: buscar, itensCategoria: itensCategoria, dicasMes: dicasMes, TIPOS_IR: TIPOS_IR, docOk: docOk, relatorioIR: relatorioIR, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
+    rateioValido: rateioValido, rateioDe: rateioDe, TIPOS_MOV: TIPOS_MOV, contasAPagar: contasAPagar, jurosContasCartao: jurosContasCartao, quitacao: quitacao, textoLembrete: textoLembrete, TIPOS_INV: TIPOS_INV, TAXA_REF_PADRAO: TAXA_REF_PADRAO, taxaRef: taxaRef, situacaoInvest: situacaoInvest, carteira: carteira, previsaoInvest: previsaoInvest, recorrenteAtiva: recorrenteAtiva, valorRec: valorRec, recorrenteLancada: recorrenteLancada, recorrentesPrevistas: recorrentesPrevistas, recorrenteDe: recorrenteDe, compraDaRecorrente: compraDaRecorrente, resumoRecorrentes: resumoRecorrentes, parcelasEmprestimo: parcelasEmprestimo, turnoRodizio: turnoRodizio, rodizioDaCompra: rodizioDaCompra, rodizioLancado: rodizioLancado, compraDoRodizio: compraDoRodizio, resumoBolao: resumoBolao, boloes: boloes, catBolao: catBolao, participantesBolao: participantesBolao, pessoaPorNome: pessoaPorNome, chaveMov: chaveMov, valorMovBRL: valorMovBRL, sugerirMov: sugerirMov, movimentosDaImportacao: movimentosDaImportacao, gastosContasMes: gastosContasMes, dataBase: dataBase, dividasCartao: dividasCartao, partesPessoas: partesPessoas, raizCategoria: raizCategoria, buscar: buscar, itensCategoria: itensCategoria, dicasMes: dicasMes, TIPOS_IR: TIPOS_IR, docOk: docOk, relatorioIR: relatorioIR, devedores: devedores, cobrancaMes: cobrancaMes, pontosFatura: pontosFatura, gastosPorCategoria: gastosPorCategoria,
     TABELAS_INICIAIS: TABELAS_INICIAIS, NOMES_TABELAS: NOMES_TABELAS, cmpVersao: cmpVersao
   };
 });

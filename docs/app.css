@@ -419,3 +419,19 @@ details summary{list-style:none;cursor:pointer} details summary::-webkit-details
 @media (min-width:700px){.pl-graf{height:180px;gap:8px}.pl-area em{opacity:1}}
 
 .pl-topo .btn{white-space:nowrap;flex:none}
+/* Leva 6.1 — contas a pagar */
+.pg-lista{display:flex;flex-direction:column;gap:8px}
+.pg-item{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid var(--linha);border-radius:var(--raio);padding:10px 12px;flex-wrap:wrap}
+.pg-item.s-vencida{border-color:#E9C3B9;background:linear-gradient(90deg,var(--neg-claro),#fff 40%)}
+.pg-item.s-hoje{border-color:#E7D6A9;background:linear-gradient(90deg,var(--ambar-claro),#fff 40%)}
+.pg-data{width:44px;height:48px;border-radius:12px;background:var(--fundo2);display:flex;flex-direction:column;align-items:center;justify-content:center;flex:none;line-height:1}
+.pg-data b{font-size:18px;font-weight:700} .pg-data small{font-size:10.5px;color:var(--suave);text-transform:uppercase;margin-top:3px}
+.s-vencida .pg-data{background:var(--neg);color:#fff} .s-vencida .pg-data small{color:#fff;opacity:.85}
+.s-hoje .pg-data{background:var(--areia);color:#fff} .s-hoje .pg-data small{color:#fff;opacity:.85}
+.pg-meio{flex:1;min-width:150px;display:flex;flex-direction:column;gap:3px} .pg-meio b{font-size:14.5px;font-weight:600} .pg-meio small{font-size:12px;color:var(--suave)}
+.pg-v{font-size:16px;font-weight:600;white-space:nowrap}
+.pg-acoes{display:flex;gap:6px;align-items:center;margin-left:auto}
+.secao.c-vermelho .lbl{color:var(--neg)}
+.linha-check{display:flex;gap:8px;align-items:center;font-size:13.5px;color:var(--texto)}
+.linha-check input{width:18px;height:18px;accent-color:var(--pri)}
+.acoes select{height:36px;border-radius:10px;border:1px solid var(--linha2);background:#fff;padding:0 10px;font-size:13.5px}
