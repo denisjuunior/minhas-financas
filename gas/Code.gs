@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.17.0';
+var VERSAO_API = '1.18.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -100,8 +100,12 @@ function doPost(e) {
   try {
     var req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var email = verificarLogin_(req.token);
+    CTX_ = contexto_(email);   // Leva 7: cada usuário tem a sua planilha e a sua pasta
+    if (!CTX_.principal && req.acao === 'pull') marcarAcesso_(email);
     var r;
     if (req.acao === 'ping') r = { email: email };
+    else if (req.acao === 'usuarios') r = { usuarios: listarUsuarios_() };
+    else if (req.acao === 'usuario_salvar') r = salvarUsuario_(req);
     else if (req.acao === 'pull') r = pull_(req.desde || '');
     else if (req.acao === 'push') r = push_(req.ops || []);
     else if (req.acao === 'milhas_cartoes') r = milhasCartoes_();
@@ -113,6 +117,7 @@ function doPost(e) {
     else if (req.acao === 'lembrete_agora') r = lembretesDiarios();
     else throw erro_('acao_invalida', 'Ação desconhecida: ' + req.acao + '. O servidor pode estar desatualizado.');
     r.ok = true;
+    r.conta = { email: CTX_.email, nome: CTX_.nome, dono: CTX_.dono, principal: CTX_.principal };
     r.agora = agoraISO_();
     r.versao = VERSAO_API;   // o app compara com o API_MIN dele e avisa "Atualize o servidor"
     return json_(r);
@@ -133,7 +138,7 @@ function verificarLogin_(token) {
   var cache = CacheService.getScriptCache();
   var chave = 'tk_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token)).substring(0, 43);
   var emCache = cache.get(chave);
-  if (emCache) return emCache;
+  if (emCache) { if (!temAcesso_(emCache)) throw erro_('sem_permissao', 'O e-mail ' + emCache + ' não tem acesso.'); return emCache; }
 
   var resp = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(token), { muteHttpExceptions: true });
   if (resp.getResponseCode() !== 200) throw erro_('login_invalido', 'Login expirado. Entre de novo.');
@@ -142,7 +147,7 @@ function verificarLogin_(token) {
   if (info.aud !== props.getProperty('CLIENT_ID')) throw erro_('login_invalido', 'Login de outro aplicativo.');
   if (String(info.email_verified) !== 'true') throw erro_('login_invalido', 'E-mail não verificado.');
   var email = String(info.email || '').toLowerCase();
-  if (permitidos_().indexOf(email) < 0) throw erro_('sem_permissao', 'O e-mail ' + email + ' não tem acesso.');
+  if (!temAcesso_(email)) throw erro_('sem_permissao', 'O e-mail ' + email + ' não tem acesso. Peça ao dono do Minhas Finanças para incluir você.');
 
   var restante = Number(info.exp) - Math.floor(Date.now() / 1000) - 60;
   cache.put(chave, email, Math.max(60, Math.min(21600, restante)));
@@ -154,9 +159,73 @@ function permitidos_() {
     .toLowerCase().split(/[\s,;]+/).filter(function (s) { return s; });
 }
 
+// ---------------------------------------------------------------- Leva 7: vários usuários, cada um com a sua planilha
+/* Conta principal = e-mails de EMAILS_PERMITIDOS (a sua planilha de sempre, PLANILHA_ID). O dono é o 1º deles (ou DONO_EMAIL):
+   só ele inclui, bloqueia ou desbloqueia usuários. Cada usuário incluído ganha uma planilha e uma pasta próprias em
+   <pasta do app>/Usuários/<nome>; o app abre só a dele. A lista fica na propriedade USUARIOS (JSON por e-mail). */
+var CTX_ = null;
+function donoEmail_() { return String(PropertiesService.getScriptProperties().getProperty('DONO_EMAIL') || permitidos_()[0] || '').toLowerCase(); }
+function usuarios_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('USUARIOS') || '{}') || {}; } catch (e) { return {}; } }
+function gravarUsuarios_(u) { PropertiesService.getScriptProperties().setProperty('USUARIOS', JSON.stringify(u)); }
+function temAcesso_(email) { if (permitidos_().indexOf(email) >= 0) return true; var u = usuarios_()[email]; return !!(u && u.ativo !== false && u.planilha_id); }
+function contexto_(email) {
+  if (permitidos_().indexOf(email) >= 0) return { email: email, nome: '', principal: true, dono: email === donoEmail_(), planilhaId: '', pastaId: '' };
+  var u = usuarios_()[email];
+  if (!u || u.ativo === false || !u.planilha_id) throw erro_('sem_permissao', 'O e-mail ' + email + ' não tem acesso.');
+  return { email: email, nome: u.nome || '', principal: false, dono: false, planilhaId: u.planilha_id, pastaId: u.pasta_id || '' };
+}
+function marcarAcesso_(email) {   // no máximo uma vez por dia (para o dono ver quem está usando)
+  var u = usuarios_(), hoje = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
+  if (u[email] && String(u[email].ultimo_acesso || '').slice(0, 10) !== hoje) { u[email].ultimo_acesso = hoje; gravarUsuarios_(u); }
+}
+function soDono_() { if (!CTX_ || !CTX_.dono) throw erro_('sem_permissao', 'Só o dono do Minhas Finanças pode incluir ou bloquear usuários.'); }
+function soPrincipal_(oque) { if (CTX_ && !CTX_.principal) throw erro_('so_principal', oque + ' é só da conta principal.'); }
+function listarUsuarios_() {
+  soDono_();
+  var u = usuarios_();
+  return Object.keys(u).sort(function (a, b) { return String(u[a].nome || a).localeCompare(String(u[b].nome || b), 'pt-BR'); }).map(function (e) {
+    return { email: e, nome: u[e].nome || '', ativo: u[e].ativo !== false, criado_em: u[e].criado_em || '', ultimo_acesso: u[e].ultimo_acesso || '' };
+  });
+}
+function salvarUsuario_(req) {
+  soDono_();
+  var email = String(req.email || '').trim().toLowerCase(), nome = String(req.nome || '').trim().slice(0, 60);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw erro_('usuario_invalido', 'Informe um e-mail válido (o mesmo da conta Google da pessoa).');
+  if (permitidos_().indexOf(email) >= 0) throw erro_('usuario_invalido', 'Esse e-mail já é da conta principal.');
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var u = usuarios_(), atual = u[email];
+    if (!atual) {
+      if (!nome) throw erro_('usuario_invalido', 'Informe o nome.');
+      var pasta = subpastaDoApp_('Usuários').createFolder(nome + ' (' + email + ')');
+      var ss = SpreadsheetApp.create('Minhas Finanças — ' + nome);
+      DriveApp.getFileById(ss.getId()).moveTo(pasta);
+      prepararPlanilha_(ss);
+      var antes = CTX_; CTX_ = { email: email, nome: nome, principal: false, dono: false, planilhaId: ss.getId(), pastaId: pasta.getId() };
+      try { semear_(); } finally { CTX_ = antes; }
+      u[email] = { nome: nome, planilha_id: ss.getId(), pasta_id: pasta.getId(), criado_em: agoraISO_(), ativo: true };
+    } else {
+      if (nome) atual.nome = nome;
+      if (req.ativo !== undefined) atual.ativo = req.ativo === true || req.ativo === 'true';
+    }
+    gravarUsuarios_(u);
+  } finally { lock.releaseLock(); }
+  return { usuarios: listarUsuarios_() };
+}
+/** Roda o que for preciso em cada planilha: a principal e a de cada usuário ativo (lembretes, cotações, setup). */
+function paraCadaConta_(fn) {
+  var feitos = [], antes = CTX_;
+  var contas = [{ email: permitidos_()[0] || '', nome: '', principal: true, dono: true, planilhaId: '', pastaId: '' }];
+  var u = usuarios_(); Object.keys(u).forEach(function (e) { if (u[e].ativo !== false && u[e].planilha_id) contas.push({ email: e, nome: u[e].nome || '', principal: false, dono: false, planilhaId: u[e].planilha_id, pastaId: u[e].pasta_id || '' }); });
+  contas.forEach(function (c) { CTX_ = c; try { feitos.push({ email: c.email, r: fn(c) }); } catch (e) { feitos.push({ email: c.email, erro: String(e.mensagem || e.message || e) }); Logger.log('Conta ' + c.email + ': ' + (e.mensagem || e.message || e)); } });
+  CTX_ = antes;
+  return feitos;
+}
+
 // ---------------------------------------------------------------- planilha
 
 function planilha_() {
+  if (CTX_ && CTX_.planilhaId) return SpreadsheetApp.openById(CTX_.planilhaId);
   var id = PropertiesService.getScriptProperties().getProperty('PLANILHA_ID');
   if (!id) throw erro_('sem_planilha', 'Rode a função setup() no editor do Apps Script.');
   return SpreadsheetApp.openById(id);
@@ -346,9 +415,10 @@ function chamarMilhas_(corpo) {
   return j;
 }
 /** Cartões que já existem no Milhas (para trazer com o mesmo id, sem duplicar). */
-function milhasCartoes_() { var l = chamarMilhas_({ acao: 'fin_cartoes' }).cartoes || []; return { cartoes: l, atualizados: aplicarSituacaoMilhas_(l) }; }
+function milhasCartoes_() { soPrincipal_('A integração com o Minhas Milhas'); var l = chamarMilhas_({ acao: 'fin_cartoes' }).cartoes || []; return { cartoes: l, atualizados: aplicarSituacaoMilhas_(l) }; }
 /** Envia cadastro básico + gasto por mês de fatura de cada cartão. */
 function milhasSync_() {
+  if (CTX_ && !CTX_.principal) throw erro_('sem_milhas', 'A integração com o Minhas Milhas é só da conta principal.');
   configMilhas_();
   var d = pull_('').dados;
   var cartoes = d.cartoes.filter(function (c) { return !c.excluido; }).map(function (c) {
@@ -371,10 +441,16 @@ function gerarTokenMilhas() {
 // ---------------------------------------------------------------- Drive: pasta pai e subpastas
 
 function pastaPai_() {
+  if (CTX_ && CTX_.pastaId) { try { return DriveApp.getFolderById(CTX_.pastaId); } catch (e) { throw erro_('sem_pasta', 'Não consegui abrir a sua pasta no Drive.'); } }
+  return pastaDoApp_();
+}
+/** Pasta do app (a sua, do dono) — a de usuários fica dentro dela. */
+function pastaDoApp_() {
   var id = PropertiesService.getScriptProperties().getProperty('PASTA_DRIVE') || PASTA_PAI_PADRAO;
   try { return DriveApp.getFolderById(id); }
   catch (e) { throw erro_('sem_pasta', 'Não consegui abrir a pasta do Drive (' + id + '). Confira se ela existe e é sua.'); }
 }
+function subpastaDoApp_(nome) { var pai = pastaDoApp_(), it = pai.getFoldersByName(nome); return it.hasNext() ? it.next() : pai.createFolder(nome); }
 /** Subpasta dentro da pasta pai (cria na primeira vez). Toda pasta nova do app passa por aqui. */
 function subpasta_(nome) {
   var pai = pastaPai_(), it = pai.getFoldersByName(nome);
@@ -428,6 +504,11 @@ function moedasEmUso_(d) {
 }
 /** Roda sozinho a cada 6 horas (gatilho criado pelo setup): atualiza as cotações na planilha; o app recebe na próxima sincronização. */
 function atualizarCotacoesAgora() {
+  if (CTX_) return cotacoesDaConta_();
+  var r = paraCadaConta_(function () { return cotacoesDaConta_(); });
+  return r[0] ? (r[0].r || { atualizadas: 0 }) : { atualizadas: 0 };
+}
+function cotacoesDaConta_() {
   var d = pull_('').dados, lista = moedasEmUso_(d);
   if (!lista.length) return { atualizadas: 0 };
   var r = buscarCotacoes_(lista);
@@ -476,7 +557,28 @@ function setup() {
   var id = props.getProperty('PLANILHA_ID');
   var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.create('Minhas Finanças — Banco de dados');
   if (!id) props.setProperty('PLANILHA_ID', ss.getId());
+  CTX_ = null;
+  prepararPlanilha_(ss);
+  semear_();
+  // Leva 7: as planilhas dos usuários também ganham as colunas novas
+  var u = usuarios_();
+  Object.keys(u).forEach(function (e) {
+    if (!u[e].planilha_id) return;
+    try { CTX_ = { email: e, principal: false, dono: false, planilhaId: u[e].planilha_id, pastaId: u[e].pasta_id || '' }; prepararPlanilha_(SpreadsheetApp.openById(u[e].planilha_id)); semear_(); Logger.log('Planilha de ' + (u[e].nome || e) + ' atualizada.'); }
+    catch (err) { Logger.log('Atenção: planilha de ' + e + ': ' + (err.mensagem || err.message || err)); }
+  });
+  CTX_ = null;
+  try { gatilhoLembretes_(); Logger.log('Lembrete de contas a pagar: e-mail todo dia às 7h (quando houver conta).'); } catch (e) { throw new Error('Falta a permissão de gatilhos/e-mail. Rode o setup de novo e autorize. Detalhe: ' + (e.message || e)); }
+  try { gatilhoCotacoes_(); Logger.log('Cotações: atualização automática a cada 6 horas ligada.'); } catch (e) { throw new Error('Falta a permissão de gatilhos (cotações automáticas). Confira se o appsscript.json foi enviado (clasp push) e rode o setup de novo: o Google vai pedir para autorizar — aceite. Detalhe: ' + (e.message || e)); }
+  try { Logger.log('Planilha na pasta do Drive: ' + planilhaNaPasta_(ss.getId())); } catch (e) { Logger.log('Atenção: ' + (e.mensagem || e)); }
+  Logger.log('Planilha pronta: ' + ss.getUrl());
+  if (!props.getProperty('CLIENT_ID')) Logger.log('Falta a propriedade CLIENT_ID (veja o LEIA-ME).');
+  if (!permitidos_().length) Logger.log('Falta a propriedade EMAILS_PERMITIDOS (seu e-mail).');
+  return ss.getUrl();
+}
 
+/** Abas e cabeçalhos de uma planilha (a principal ou a de um usuário). Colunas novas só entram no fim. */
+function prepararPlanilha_(ss) {
   Object.keys(TABELAS).forEach(function (t) {
     var sh = ss.getSheetByName(NOMES_ABAS[t]) || ss.insertSheet(NOMES_ABAS[t]);
     var cols = TABELAS[t];
@@ -489,15 +591,6 @@ function setup() {
   });
   var padrao = ss.getSheetByName('Página1') || ss.getSheetByName('Sheet1');
   if (padrao && ss.getSheets().length > 1) ss.deleteSheet(padrao);
-
-  semear_();
-  try { gatilhoLembretes_(); Logger.log('Lembrete de contas a pagar: e-mail todo dia às 7h (quando houver conta).'); } catch (e) { throw new Error('Falta a permissão de gatilhos/e-mail. Rode o setup de novo e autorize. Detalhe: ' + (e.message || e)); }
-  try { gatilhoCotacoes_(); Logger.log('Cotações: atualização automática a cada 6 horas ligada.'); } catch (e) { throw new Error('Falta a permissão de gatilhos (cotações automáticas). Confira se o appsscript.json foi enviado (clasp push) e rode o setup de novo: o Google vai pedir para autorizar — aceite. Detalhe: ' + (e.message || e)); }
-  try { Logger.log('Planilha na pasta do Drive: ' + planilhaNaPasta_(ss.getId())); } catch (e) { Logger.log('Atenção: ' + (e.mensagem || e)); }
-  Logger.log('Planilha pronta: ' + ss.getUrl());
-  if (!props.getProperty('CLIENT_ID')) Logger.log('Falta a propriedade CLIENT_ID (veja o LEIA-ME).');
-  if (!permitidos_().length) Logger.log('Falta a propriedade EMAILS_PERMITIDOS (seu e-mail).');
-  return ss.getUrl();
 }
 
 /** Dados iniciais: tabelas oficiais (do motor) e configuração padrão. Não sobrescreve o que já existe. */
@@ -585,13 +678,19 @@ function jsonIA_(txt) {
 
 // ---------------------------------------------------------------- Leva 6.1: lembrete diário por e-mail e tarefa no Google Tasks
 /** Roda todo dia de manhã (gatilho criado no setup): manda e-mail se houver conta vencida, vencendo hoje ou nos próximos dias. */
+/** Gatilho diário: a sua conta e a de cada usuário (cada um recebe o seu e-mail). Pelo app, só a de quem pediu. */
 function lembretesDiarios() {
+  if (CTX_) return lembreteDaConta_();
+  var r = paraCadaConta_(function () { return lembreteDaConta_(); });
+  return r[0] ? (r[0].r || { enviado: false, motivo: r[0].erro }) : { enviado: false };
+}
+function lembreteDaConta_() {
   var db = pull_('').dados, cfg = {};
   (db.config || []).forEach(function (c) { cfg[c.id] = c.valor; });
   if (String(cfg.lembrete_email || 'sim') === 'nao') return { enviado: false, motivo: 'desligado' };
   var dias = cfg.lembrete_dias === '' || cfg.lembrete_dias == null ? 3 : Number(cfg.lembrete_dias);
   var hoje = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
-  var t = MFEngine.textoLembrete(db, hoje, dias), para = permitidos_()[0];
+  var t = MFEngine.textoLembrete(db, hoje, dias), para = CTX_ && !CTX_.principal ? CTX_.email : permitidos_()[0];
   if (!t) return { enviado: false, motivo: 'nada a pagar' };
   if (!para) throw erro_('sem_email', 'Falta a propriedade EMAILS_PERMITIDOS (seu e-mail).');
   MailApp.sendEmail({ to: para, subject: t.assunto, body: t.corpo, name: 'Minhas Finanças' });
@@ -604,6 +703,7 @@ function gatilhoLembretes_() {
 }
 /** Cria uma tarefa na sua lista padrão do Google Tasks (aparece no Gmail, Agenda e app Tarefas). */
 function tarefaGoogle_(req) {
+  soPrincipal_('A tarefa no Google');   // a tarefa iria para o Google Tasks do dono do servidor
   var titulo = String(req.titulo || '').trim().slice(0, 200);
   if (!titulo) throw erro_('tarefa_invalida', 'Informe o título da tarefa.');
   var corpo = { title: titulo, notes: String(req.notas || '').slice(0, 2000) };

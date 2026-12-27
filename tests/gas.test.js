@@ -41,7 +41,14 @@ function criarAmbiente(opts = {}) {
         return { getResponseCode: () => r.__codigo || 200, getContentText: () => r.__texto != null ? r.__texto : JSON.stringify(r) }; }
       fetches.push(url); const tok = decodeURIComponent(url.split('id_token=')[1]); const info = opts.tokens && opts.tokens[tok];
       return { getResponseCode: () => info ? 200 : 400, getContentText: () => JSON.stringify(info || {}) }; } },
-    SpreadsheetApp: { create: () => ss, openById: () => ss },
+    SpreadsheetApp: (() => {   // Leva 7: várias planilhas (a 1ª criada é a "ss1" de sempre)
+      const planilhas = {}; let n = 0;
+      const nova = () => { const sh = {}; const id = 'ss_u' + (++n); return (planilhas[id] = { getId: () => id, getUrl: () => 'https://docs.google.com/' + id, getSheetByName: x => sh[x] || null,
+        insertSheet: x => (sh[x] = new Sheet(x)), getSheets: () => Object.values(sh), deleteSheet: s0 => delete sh[s0.name], __sheets: sh }); };
+      planilhas.ss1 = ss; let primeira = true;
+      drv.planilhas = planilhas;
+      return { create: () => { if (primeira) { primeira = false; return ss; } return nova(); }, openById: id => planilhas[id] || ss };
+    })(),
     DriveApp: (() => {
       const pastas = {}, arquivo = { pais: ['ROOT'] };
       const pasta = (id, nome) => pastas[id] || (pastas[id] = { id, nome, filhas: {}, getId: () => id, getName: () => nome,
@@ -67,7 +74,7 @@ function criarAmbiente(opts = {}) {
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../gas/Engine.gs'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../gas/Code.gs'), 'utf8'), ctx);
-  ctx.__props = props; ctx.__sheets = sheets; ctx.__drive = drv; ctx.__fetches = fetches;
+  ctx.__props = props; ctx.__sheets = sheets; ctx.__drive = drv; ctx.__fetches = fetches; ctx.__planilhas = drv.planilhas;
   ctx.post = (body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).s);
   return ctx;
 }
@@ -76,7 +83,9 @@ function amb(extra) {
   return criarAmbiente(Object.assign({ tokens: {
     'T-OK': { aud: 'cid.apps.googleusercontent.com', email: 'Denilson@exemplo.com', email_verified: 'true', exp: fut },
     'T-OUTRO-APP': { aud: 'outro', email: 'denilson@exemplo.com', email_verified: 'true', exp: fut },
-    'T-ESTRANHO': { aud: 'cid.apps.googleusercontent.com', email: 'x@y.com', email_verified: 'true', exp: fut } } }, extra || {}));
+    'T-ESTRANHO': { aud: 'cid.apps.googleusercontent.com', email: 'x@y.com', email_verified: 'true', exp: fut },
+    'T-AMIGO': { aud: 'cid.apps.googleusercontent.com', email: 'Amigo@exemplo.com', email_verified: 'true', exp: fut },
+    'T-AMIGA': { aud: 'cid.apps.googleusercontent.com', email: 'amiga@exemplo.com', email_verified: 'true', exp: fut } } }, extra || {}));
 }
 const ts = (s = 5) => new Date(Date.now() + s * 1000).toISOString();
 
@@ -504,4 +513,63 @@ test('Leva 6.1: lembrete diário por e-mail das contas a pagar e tarefa no Googl
   const t = g.post({ token: 'T-OK', acao: 'tarefa_google', titulo: 'Pagar João', notas: 'R$ 200', vencimento: '2027-01-10' });
   assert.equal(t.tarefa.id, 'tk1'); assert.equal(g.__tasks[0].o.headers.Authorization, 'Bearer tok-oauth'); assert.equal(g.__tasks[0].corpo.due, '2027-01-10T12:00:00.000Z');
   assert.match(g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'contas_pagar', registro: { id: 'x', forma: 'boleto', atualizado_em: ts() } }] }).mensagem, /forma/i);
+});
+
+test('Leva 7: cada usuário tem a sua planilha; só o dono inclui e bloqueia; ninguém vê os dados do outro', () => {
+  const g = amb(); g.setup();
+  // o amigo ainda não tem acesso
+  assert.equal(g.post({ token: 'T-AMIGO', acao: 'pull' }).erro, 'sem_permissao');
+  // o dono inclui o amigo pelo app
+  const r = g.post({ token: 'T-OK', acao: 'usuario_salvar', email: ' Amigo@Exemplo.com ', nome: 'Amigo Exemplo' });
+  assert.equal(r.ok, true); assert.equal(r.usuarios.length, 1); assert.equal(r.usuarios[0].email, 'amigo@exemplo.com'); assert.equal(r.conta.dono, true);
+  const u = JSON.parse(g.__props.USUARIOS)['amigo@exemplo.com'];
+  assert.ok(u.planilha_id && u.planilha_id !== 'ss1' && g.__planilhas[u.planilha_id], 'planilha própria');
+  assert.ok(g.__drive.pastas['1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v'].filhas['Usuários'].filhas['Amigo Exemplo (amigo@exemplo.com)'], 'pasta própria dentro de Usuários');
+  // o amigo entra: planilha dele já tem as tabelas fiscais e categorias, e nada do dono
+  g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'cartoes', registro: { id: 'c_dono', nome: 'Cartão do dono', dia_fechamento: 1, dia_vencimento: 10, atualizado_em: ts() } }] });
+  const pa = g.post({ token: 'T-AMIGO', acao: 'pull' });
+  assert.equal(pa.ok, true); assert.equal(pa.conta.dono, false); assert.equal(pa.conta.principal, false); assert.equal(pa.conta.nome, 'Amigo Exemplo');
+  assert.equal(pa.dados.tabelas_fiscais.length, 5); assert.ok(pa.dados.categorias.length > 0);
+  assert.equal(pa.dados.cartoes.length, 0, 'não vê o cartão do dono');
+  // o que o amigo grava fica só na planilha dele
+  g.post({ token: 'T-AMIGO', acao: 'push', ops: [{ tabela: 'cartoes', registro: { id: 'c_amigo', nome: 'Cartão do amigo', dia_fechamento: 2, dia_vencimento: 12, atualizado_em: ts() } }] });
+  assert.deepEqual(g.post({ token: 'T-OK', acao: 'pull' }).dados.cartoes.map(c => c.id), ['c_dono']);
+  assert.deepEqual(g.post({ token: 'T-AMIGO', acao: 'pull' }).dados.cartoes.map(c => c.id), ['c_amigo']);
+  // o amigo não pode dar acesso a ninguém nem ver a lista
+  assert.equal(g.post({ token: 'T-AMIGO', acao: 'usuario_salvar', email: 'amiga@exemplo.com', nome: 'Amiga' }).erro, 'sem_permissao');
+  assert.equal(g.post({ token: 'T-AMIGO', acao: 'usuarios' }).erro, 'sem_permissao');
+  assert.equal(g.post({ token: 'T-AMIGA', acao: 'pull' }).erro, 'sem_permissao');
+  // Milhas e Google Tasks são só da conta principal
+  assert.equal(g.post({ token: 'T-AMIGO', acao: 'milhas_sync' }).erro, 'sem_milhas');
+  assert.equal(g.post({ token: 'T-AMIGO', acao: 'milhas_cartoes' }).erro, 'so_principal');
+  assert.equal(g.post({ token: 'T-AMIGO', acao: 'tarefa_google', titulo: 'x' }).erro, 'so_principal');
+  // anexo do amigo vai para a pasta dele
+  g.post({ token: 'T-AMIGO', acao: 'upload', pasta: 'outros', nome: 'a.pdf', mime: 'application/pdf', base64: Buffer.from('x').toString('base64') });
+  assert.match(g.__drive.arquivos.slice(-1)[0].pasta, /Usuários\/Amigo Exemplo/);
+  // bloquear: perde o acesso na hora (mesmo com o login guardado no cache); desbloquear devolve
+  assert.equal(g.post({ token: 'T-OK', acao: 'usuario_salvar', email: 'amigo@exemplo.com', ativo: false }).usuarios[0].ativo, false);
+  assert.equal(g.post({ token: 'T-AMIGO', acao: 'pull' }).erro, 'sem_permissao');
+  g.post({ token: 'T-OK', acao: 'usuario_salvar', email: 'amigo@exemplo.com', ativo: true });
+  assert.deepEqual(g.post({ token: 'T-AMIGO', acao: 'pull' }).dados.cartoes.map(c => c.id), ['c_amigo'], 'dados continuam lá');
+  // e-mail da conta principal não vira usuário; e-mail inválido é recusado
+  assert.equal(g.post({ token: 'T-OK', acao: 'usuario_salvar', email: 'denilson@exemplo.com', nome: 'Eu' }).erro, 'usuario_invalido');
+  assert.equal(g.post({ token: 'T-OK', acao: 'usuario_salvar', email: 'sem-arroba', nome: 'X' }).erro, 'usuario_invalido');
+});
+
+test('Leva 7: setup atualiza as planilhas dos usuários e o lembrete diário vai para cada um', () => {
+  const g = amb(); g.setup();
+  g.post({ token: 'T-OK', acao: 'usuario_salvar', email: 'amigo@exemplo.com', nome: 'Amigo' });
+  const id = JSON.parse(g.__props.USUARIOS)['amigo@exemplo.com'].planilha_id;
+  g.TABELAS.cartoes.push('coluna_nova_teste'); g.setup();
+  assert.equal(g.__planilhas[id].__sheets.Cartoes.data[0].slice(-1)[0], 'coluna_nova_teste');
+  g.TABELAS.cartoes.pop();
+  const hoje = g.MFEngine.hojeISO ? g.MFEngine.hojeISO() : new Date().toISOString().slice(0, 10);
+  g.post({ token: 'T-AMIGO', acao: 'push', ops: [{ tabela: 'contas_pagar', registro: { id: 'cp1', descricao: 'Aluguel do amigo', valor: 900, vencimento: hoje, atualizado_em: ts() } }] });
+  g.__emails = [];
+  g.lembretesDiarios();
+  const para = (g.__emails || []).map(e => e.to);
+  assert.ok(para.indexOf('amigo@exemplo.com') >= 0, 'amigo recebe o lembrete dele (' + para + ')');
+  const dele = g.__emails.find(e => e.to === 'amigo@exemplo.com');
+  assert.match(dele.body, /Aluguel do amigo/);
+  assert.ok(!(g.__emails.find(e => e.to === 'denilson@exemplo.com') || { body: '' }).body.includes('Aluguel do amigo'), 'o do dono não traz a conta do amigo');
 });

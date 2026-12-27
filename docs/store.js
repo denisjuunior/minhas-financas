@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var CFG = window.MF_CONFIG || {};
-  var API_MIN = '1.17.0';   // versão mínima do servidor que este app precisa
+  var API_MIN = '1.18.0';   // versão mínima do servidor que este app precisa
   var TABELAS = ['config', 'tabelas_fiscais', 'rubricas', 'aumentos', 'receitas', 'emprestimos', 'emprestimo_pagtos', 'cartoes', 'compras', 'faturas', 'contas', 'categorias', 'regras', 'pessoas', 'pessoa_lanc', 'importacoes', 'despesas', 'movimentos', 'boloes', 'rodizios', 'recorrentes', 'investimentos', 'invest_movs', 'contas_pagar'];
   var MARGEM_PULL_MS = 10 * 60 * 1000;
 
@@ -125,6 +125,7 @@
     botao: function (el) { if (Auth.pronto && el) google.accounts.id.renderButton(el, { theme: 'filled_blue', size: 'large', shape: 'pill', text: 'signin_with', locale: 'pt-BR' }); },
     sair: function () {
       ['mf_token', 'mf_exp', 'mf_email'].forEach(function (k) { localStorage.removeItem(k); });
+      if (!Store.fila.length) { limparLocal(); Store.meta.contaDe = ''; persistir(); }   // Leva 7: saiu → não deixa os dados à vista neste aparelho
       try { google.accounts.id.disableAutoSelect(); } catch (e) {}
       Store.status = 'login'; avisar();
     }
@@ -166,7 +167,7 @@
           try { return JSON.parse(t); } catch (x) { var e = new Error('Resposta inesperada do servidor (HTTP ' + r.status + '). Publique uma nova versão da implantação.'); e.codigo = 'resposta'; throw e; }
         });
       })
-      .then(function (j) { lerVersao(j); if (!j.ok) { var e = new Error(j.mensagem || j.erro); e.codigo = j.erro; throw e; } return j; });
+      .then(function (j) { lerVersao(j); if (j && j.conta) Store.meta.conta = j.conta; if (!j.ok) { var e = new Error(j.mensagem || j.erro); e.codigo = j.erro; throw e; } return j; });
   }
 
   var timer = null, rodando = false, deNovo = false;
@@ -177,6 +178,7 @@
     if (!navigator.onLine) { Store.status = 'offline'; avisar(); return Promise.resolve(); }
     if (!Auth.token()) { Store.status = 'login'; avisar(); Auth.pedir(); return Promise.resolve(); }
     if (rodando) { deNovo = true; return Promise.resolve(); }
+    trocouConta();
     rodando = true; Store.status = 'sincronizando'; avisar();
 
     var enviando = Store.fila.slice(0, 300);
@@ -215,10 +217,37 @@
     });
   };
 
+  /* Leva 7: cada pessoa tem a sua planilha. Se outra conta entrar neste aparelho, o que está guardado aqui
+     (da conta anterior) é apagado antes de sincronizar — nada de uma pessoa vai parar na planilha da outra. */
+  function limparLocal() {
+    TABELAS.forEach(function (t) { Store.db[t] = []; });
+    Store.fila = []; Store.meta.ultimoPull = ''; Store.meta.ultimaSync = ''; Store.meta.milhas = null; Store.meta.milhasPendente = false; Store.meta.conta = null;
+  }
+  function trocouConta() {
+    var em = Auth.email(); if (!em) return;
+    if (Store.meta.contaDe && Store.meta.contaDe !== em) limparLocal();
+    if (Store.meta.contaDe !== em) { Store.meta.contaDe = em; persistir(); }
+  }
+  Store.limparLocal = limparLocal;
+  /** Leva 7: usuários (só o dono). */
+  Store.usuarios = function () {
+    if (Store.meta.modo === 'local' || !configurado() || !Auth.token()) return Promise.reject(new Error('Precisa da nuvem ligada.'));
+    return api('usuarios').then(function (j) { return j.usuarios || []; });
+  };
+  Store.usuarioSalvar = function (dados) {
+    if (Store.meta.modo === 'local' || !configurado() || !Auth.token()) return Promise.reject(new Error('Precisa da nuvem ligada.'));
+    if (!navigator.onLine) return Promise.reject(new Error('Sem internet agora.'));
+    return api('usuario_salvar', dados).then(function (j) { return j.usuarios || []; });
+  };
+  /** Leva 7: conta principal (a sua) ou de um usuário incluído; o dono é quem inclui usuários. */
+  Store.ehPrincipal = function () { return !Store.meta.conta || Store.meta.conta.principal !== false; };
+  Store.ehDono = function () { return !!(Store.meta.conta && Store.meta.conta.dono); };
+
   /* Leva 2: o servidor do Finanças manda cartões e gastos para o Minhas Milhas. Falha aqui não trava a sincronização:
      fica registrada em meta.milhas e aparece na tela de Cartões. */
   Store.enviarMilhas = function () {
     if (Store.meta.modo === 'local' || !configurado() || !Auth.token() || !navigator.onLine) return Promise.resolve();
+    if (!Store.ehPrincipal()) { Store.meta.milhasPendente = false; return Promise.resolve(); }   // Leva 7: integração com o Milhas é só da conta principal
     Store.meta.milhasPendente = false;
     return api('milhas_sync').then(function (j) {
       Store.meta.milhas = { em: Store.agora(), ok: true, enviados: j.enviados || 0 };

@@ -435,16 +435,46 @@
       (ms.length ? '<div class="refs">' + ms.map(function (m) { var c = cots[m]; return '<label>' + m + (c && c.em ? ' · ' + E.dataBR(c.em).slice(0, 5) + (c.fonte === 'manual' ? ' (manual)' : '') : '') + '<input data-cot="' + m + '" value="' + esc(c ? fmtNum(c.valor) : '') + '" inputmode="decimal" placeholder="0,0000"></label>'; }).join('') + '</div>' : '<span style="font-size:13px;color:var(--suave)">Aparecem aqui quando houver saldo ou compra em moeda estrangeira.</span>') +
       (ms.length && S.meta.modo !== 'local' ? '<span style="font-size:12px;color:' + (S.meta.cotErro ? 'var(--neg)' : 'var(--suave)') + '" id="statusCotacoes">' + (S.meta.cotErro ? esc(S.meta.cotErro) : 'Atualiza sozinho a cada 6 horas' + (ms.some(function (m) { return cots[m] && cots[m].fonte && cots[m].fonte !== 'manual'; }) ? ' · fonte: ' + esc(ms.map(function (m) { return cots[m] && cots[m].fonte; }).filter(function (x, i, a) { return x && x !== 'manual' && a.indexOf(x) === i; }).join(', ')) : '')) + '</span>' : '') +
       '<div class="acoes">' + (ms.length && S.meta.modo !== 'local' ? '<button class="btn sec peq" data-a="atualizarCotacoes">Atualizar agora</button>' : '') + '</div></div>';
+    html += secaoUsuarios();
     html += '<div class="cinza" style="display:flex;flex-direction:column;gap:10px"><span class="lbl">Backup</span><div class="acoes"><button class="btn sec peq" data-a="exportar">Baixar backup</button>' +
       '<label class="enviar" style="border-style:solid">Importar arquivo<input type="file" id="importar" accept="application/json,.json" data-importar="1"></label></div></div>';
     // sincronização
     var syncTxt = S.meta.modo === 'local' ? 'Dados só neste aparelho' : (S.meta.ultimaSync ? 'Última: ' + new Date(S.meta.ultimaSync).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'Ainda não sincronizou');
     html += '<div class="cinza" style="display:flex;flex-direction:column;gap:10px"><span class="lbl">Sincronização</span><div style="font-size:14px">' + esc(syncTxt) +
-      (S.meta.versaoApi ? ' · servidor ' + esc(S.meta.versaoApi) : '') + ' · app precisa ' + esc(S.API_MIN) + '</div><div class="acoes">';
+      (S.meta.versaoApi ? ' · servidor ' + esc(S.meta.versaoApi) : '') + ' · app precisa ' + esc(S.API_MIN) + '</div>' +
+      (S.meta.conta && S.meta.conta.principal === false ? '<div style="font-size:12.5px;color:var(--suave)" id="contaUsuario">Conta de <b>' + esc(S.meta.conta.nome || S.meta.conta.email) + '</b> · só você vê os seus dados</div>' : '') + '<div class="acoes">';
     if (S.meta.modo === 'local') html += S.configurado() ? '<button class="btn peq" data-a="nuvem">Levar para a nuvem</button>' : '';
     else html += '<button class="btn sec peq" data-a="sync">' + ic('sync', 16) + ' Sincronizar agora</button>' + (S.auth.email() ? '<button class="btn sec peq" data-a="sair">' + ic('sair', 16) + ' Sair (' + esc(S.auth.email()) + ')</button>' : '');
     html += '</div></div>';
     return html + '</main>';
+  }
+
+  // ------------------------------------------------------------ Leva 7: usuários (só o dono inclui e bloqueia)
+  function secaoUsuarios() {
+    if (!S.ehDono() || S.meta.modo === 'local') return '';
+    if (st.usuarios === undefined && !st.carregandoUsuarios) {
+      st.carregandoUsuarios = true;
+      S.usuarios().then(function (l) { st.usuarios = l; }).catch(function (e) { st.usuarios = null; st.erroUsuarios = e.message; }).then(function () { st.carregandoUsuarios = false; render(); });
+    }
+    var l = st.usuarios || [];
+    var h = '<div class="cinza" style="display:flex;flex-direction:column;gap:10px" id="secaoUsuarios"><span class="lbl">Usuários · ' + l.length + '</span>' +
+      '<small style="color:var(--suave);font-size:12px;line-height:1.45">Cada pessoa tem a própria planilha e só vê as finanças dela. Só você inclui ou bloqueia.</small>';
+    if (st.carregandoUsuarios) h += '<div style="font-size:13px;color:var(--suave)">Carregando…</div>';
+    else if (st.usuarios === null) h += '<div style="font-size:13px;color:var(--neg)">' + esc(st.erroUsuarios || 'Não consegui carregar') + '</div>';
+    if (l.length) h += '<div class="lista" id="listaUsuarios">' + l.map(function (u) {
+      return linha(esc(u.nome || u.email), esc(u.email) + (u.ultimo_acesso ? ' · último acesso ' + E.dataBR(u.ultimo_acesso).slice(0, 5) : ' · ainda não entrou'), u.ativo ? '<span class="badge verde">ativo</span>' : '<span class="badge verm">bloqueado</span>', 'data-a="editUsuario" data-id="' + esc(u.email) + '"');
+    }).join('') + '</div>';
+    return h + '<div class="acoes"><button class="btn sec peq" data-a="novoUsuario" id="btnNovoUsuario">+ Usuário</button></div></div>';
+  }
+  function folhaUsuario() {
+    var f = st.f, novo = !f.existente, h = cabFolha(novo ? 'Novo usuário' : (f.nome || f.email));
+    h += campo('Nome', inTxt('nome', 'Ex.: João'));
+    h += novo ? campo('E-mail da conta Google', inTxt('email', 'amigo@gmail.com', 'type="email" autocomplete="off" inputmode="email"'), 'É com esse e-mail que a pessoa entra no app.') : campo('E-mail', '<div style="padding:10px 0;font-size:15px">' + esc(f.email) + '</div>');
+    if (novo) h += '<div class="cinza" style="font-size:12.5px;line-height:1.5;color:var(--suave)">Crio uma planilha e uma pasta só dela em <b>Minhas Finanças › Usuários</b>. Ela entra pelo mesmo endereço do app, com a conta Google dela, e começa do zero. A integração com o Minhas Milhas e as tarefas no Google ficam só na sua conta.</div>';
+    h += '<button class="btn lin" data-a="salvarUsuario" id="btnSalvar"' + (st.salvandoUsuario ? ' disabled' : '') + '>' + (st.salvandoUsuario ? 'Criando…' : novo ? 'Incluir' : 'Salvar nome') + '</button>';
+    if (!novo) h += '<button class="btn sec lin" data-a="usuarioAtivo" id="btnAtivo">' + (f.ativo ? 'Bloquear acesso' : 'Desbloquear acesso') + '</button>' +
+      '<small style="color:var(--suave);font-size:12px">Bloquear tira o acesso na hora; os dados continuam guardados na pasta dela.</small>';
+    return h;
   }
 
   // ------------------------------------------------------------ TABELAS FISCAIS
@@ -554,6 +584,7 @@
   }
   function corCartao(c) { return '<span class="cor-cartao" style="background:' + esc(c.cor || '#141414') + '"></span>'; }
   function avisoMilhas() {
+    if (!S.ehPrincipal()) return '';   // Leva 7: usuários não têm a integração com o Milhas
     var m = S.meta.milhas;
     if (!m || m.ok || S.meta.modo === 'local') return m && m.ok ? '<div class="sync">' + 'Minhas Milhas: ' + m.enviados + ' cartão(ões) enviados ' + new Date(m.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + '</div>' : '';
     if (m.codigo === 'sem_milhas') return '<div class="sync">Integração com o Minhas Milhas ainda não configurada</div>';
@@ -592,7 +623,7 @@
       (prox ? '<div class="k2">Próximo: <b>' + esc(prox.c.nome) + '</b> · ' + E.dataBR(prox.f.vencimento).slice(0, 5) + ' · ' + brl(prox.f.total) + '</div>' : '') + '</div>' +
       '<div class="mini tres"><div><small>Abertas</small><b class="num" id="totalAbertas">' + brl(abertas) + '</b></div><div><small>Limite usado</small><b class="num">' + brl(usado) + '</b></div><div><small>Disponível</small><b class="num">' + (total > 0 ? brl(total - usado) : '—') + '</b></div></div></section>';
     html += '<div class="acoes"><button class="btn sec peq" data-a="novoCartao">+ Cartão</button>' + (cs.length ? '<button class="btn sec peq" data-a="novaCompra">+ Compra</button>' : '') +
-      (S.meta.modo !== 'local' && S.configurado() ? '<button class="btn sec peq" data-a="trazerMilhas">Trazer do Minhas Milhas</button>' : '') +
+      (S.meta.modo !== 'local' && S.configurado() && S.ehPrincipal() ? '<button class="btn sec peq" data-a="trazerMilhas">Trazer do Minhas Milhas</button>' : '') +
       (cs.length ? '<button class="btn sec peq" data-a="abrirImportar">Importar fatura</button><button class="btn sec peq" data-a="abrirCores">Repaginar cores</button>' : '') + '</div>';
     html += avisoMilhas();
     if (!cs.length) html += '<div class="vazio">Nenhum cartão. Cadastre aqui ou traga os que já estão no Minhas Milhas.</div>';
@@ -954,7 +985,7 @@
     h += campo('Devo para (opcional)', '<select data-f="pessoa_id"><option value="">Ninguém (é uma conta)</option>' + pessoasL().map(function (p) { return '<option value="' + esc(p.id) + '"' + (f.pessoa_id === p.id ? ' selected' : '') + '>' + esc(p.nome) + '</option>'; }).join('') + '</select>', 'Dívida com amigo: ao quitar, não vira gasto novo');
     if (!f.pessoa_id) h += campo('Categoria', '<select data-f="categoria_id">' + opcoesCat(f.categoria_id || '') + '</select>');
     h += campo('Observação', inTxt('obs', ''));
-    if (!f.tarefa_id) h += '<label class="linha-check"><input type="checkbox" data-f="criar_tarefa"' + (f.criar_tarefa === 'on' || f.criar_tarefa === true ? ' checked' : '') + '> Criar tarefa no Google (aparece no app Tarefas, Gmail e Agenda)</label>';
+    if (!f.tarefa_id && S.ehPrincipal()) h += '<label class="linha-check"><input type="checkbox" data-f="criar_tarefa"' + (f.criar_tarefa === 'on' || f.criar_tarefa === true ? ' checked' : '') + '> Criar tarefa no Google (aparece no app Tarefas, Gmail e Agenda)</label>';
     else h += '<small style="color:var(--suave)">✓ Já tem tarefa no Google</small>';
     h += '<button class="btn lin" data-a="salvarContaPagar" id="btnSalvar">Salvar</button>' + botaoExcluir('contas_pagar');
     return h;
@@ -2105,6 +2136,22 @@
     escolherCartaoCompra: function (d) { A.set({ f: 'cartao_id', v: d.v }); st.f._todosCartoes = false; render(); },   // Leva 6.2: recolhe os outros
     // Leva 6.2: importar extrato ou fatura a partir de um lugar só (Lançar e Mais)
     abrirImportar: function () { abrirFolha('importarArq'); },
+    // Leva 7: usuários
+    novoUsuario: function () { abrirFolha('usuario', { nome: '', email: '' }); },
+    editUsuario: function (d) { var u = (st.usuarios || []).find(function (x) { return x.email === d.id; }); if (u) abrirFolha('usuario', Object.assign({ existente: true }, u)); },
+    salvarUsuario: function () {
+      var f = st.f, nome = String(f.nome || '').trim(), email = String(f.email || '').trim().toLowerCase();
+      if (!f.existente && (!nome || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))) { toast('Informe nome e e-mail'); return; }
+      st.salvandoUsuario = true; render();
+      S.usuarioSalvar(f.existente ? { email: f.email, nome: nome } : { email: email, nome: nome }).then(function (l) {
+        st.usuarios = l; st.folha = null; try { history.back(); } catch (e) {} toast(f.existente ? 'Usuário salvo' : nome + ' incluído — já pode entrar com ' + email);
+      }).catch(function (e) { toast(e.message || 'Não consegui salvar'); }).then(function () { st.salvandoUsuario = false; render(); });
+    },
+    usuarioAtivo: function () {
+      var f = st.f;
+      S.usuarioSalvar({ email: f.email, ativo: !f.ativo }).then(function (l) { st.usuarios = l; st.folha = null; try { history.back(); } catch (e) {} toast(f.ativo ? 'Acesso bloqueado' : 'Acesso liberado'); render(); })
+        .catch(function (e) { toast(e.message || 'Não consegui salvar'); });
+    },
     // Leva 6.2: repaginar as cores dos cartões e das contas pelo banco/bandeira
     abrirCores: function () { st.coresSel = null; abrirFolha('cores'); },
     coresMarcar: function (d) { var k = d.t + ':' + d.id; st.coresSel[k] = !st.coresSel[k]; render(); },
@@ -2668,7 +2715,7 @@
       '<button class="mais" data-a="lancar" aria-label="Lançar">' + ic('lancar', 22, '#fff', 2) + '</button>' + b('dividas', 'dividas', 'Dívidas') + b('vida', 'salario', 'Vida profissional', 'so-desk') + b('mais', 'config', 'Mais') + '</nav>';
   }
   var TELAS = { mes: telaMes, vida: telaVida, salario: telaVida, dividas: telaDividas, mais: telaMais, tabelas: telaTabelas, cartoes: telaCartoes, cartao: telaCartao, importar: telaImportar, extrato: telaExtrato, categorias: telaCategorias, ir: telaIR, busca: telaBusca };
-  var FOLHAS = { importarArq: folhaImportarArq, cores: folhaCores, lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
+  var FOLHAS = { usuario: folhaUsuario, importarArq: folhaImportarArq, cores: folhaCores, lancar: folhaLancar, rubrica: folhaRubrica, aumento: folhaAumento, receita: folhaReceita, emprestimo: folhaEmprestimo, tabela: folhaTabela, compra: folhaCompra, cartao: folhaCartao, funcional: folhaFuncional, conta: folhaConta, categoria: folhaCategoria, pessoa: folhaPessoa, despesa: folhaDespesa, catmes: folhaCategoriaMes, bolao: folhaBolao, rodizio: folhaRodizio, recorrente: folhaRecorrente, invest: folhaInvest, plano: folhaPlano, contapagar: folhaContaPagar, quitar: folhaQuitar };
   function campoEmFoco() { var a = document.activeElement; return !!(a && raiz.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); }
   function render() {
     var html;
