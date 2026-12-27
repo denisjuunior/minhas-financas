@@ -770,9 +770,24 @@
   function titular() { return String(cfg().titular || 'Denilson Vargas Lima'); }
   function digitos(s) { return String(s || '').replace(/\D/g, ''); }
   function contaDoExtrato(l) {
-    var n = digitos(l.conta);
-    return vivos('contas').find(function (c) { var d = digitos(c.numero); return d && n && (d === n || n.indexOf(d) >= 0 || d.indexOf(n) >= 0); }) || null;
+    var n = digitos(l.conta), cs = vivos('contas');
+    var porNum = cs.find(function (c) { var d = digitos(c.numero); return d && n && d.length >= 4 && (d === n || n.indexOf(d) >= 0 || d.indexOf(n) >= 0); });
+    if (porNum) return porNum;
+    var nome = String(l.bancoNome || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), apel = { 'banco do brasil': /banco do brasil|\bbb\b/, 'mercado pago': /mercado ?pago|\bmp\b/ }[nome] || new RegExp(nome.split(' ')[0]);
+    var porNome = cs.filter(function (c) { return apel.test(String((c.banco || '') + ' ' + (c.apelido || '')).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')); });
+    return porNome.length === 1 ? porNome[0] : null;
   }
+  /** Conta com o saldo do extrato, na moeda dele (a Wise manda um extrato por moeda). */
+  function contaComSaldo(ct, l) {
+    var v = l.saldoAtual != null ? l.saldoAtual : l.saldoFinal, moeda = l.moeda || 'BRL', principal = ct.moeda || 'BRL';
+    if (v == null) return null;
+    if (moeda === principal) return Object.assign({}, ct, { saldo: v, saldo_em: l.ate, negativo_desde: v < 0 ? ct.negativo_desde || l.ate : '' });
+    var lista = []; try { lista = JSON.parse(ct.saldos_moedas || '[]') || []; } catch (e) { lista = []; }
+    var it = lista.find(function (x) { return x && x.moeda === moeda; });
+    if (it) { if (E.r2(it.valor) === E.r2(v)) return null; it.valor = v; } else { if (!v) return null; lista.push({ moeda: moeda, valor: v }); }
+    return Object.assign({}, ct, { saldos_moedas: JSON.stringify(lista) });
+  }
+  function fmtExt(v, l) { return v == null ? '—' : (l.moeda && l.moeda !== 'BRL' ? E.fmtMoeda(v, l.moeda) : brl(v)); }
   function escolhaMov(it, s) {
     return { tipo: s.tipo, categoria_id: s.categoria_id || '', pessoa_id: s.pessoa_id || '', cartao_id: s.cartao_id || '', fatura_mes: s.fatura_mes || '', fantasia: s.fantasia || '', obs: '', ignorar: false, fonte: s.fonte, contra: s.contra, ir_tipo: '', ir_prestador: '', ir_doc: '', ir_beneficiario: '' };
   }
@@ -787,6 +802,7 @@
     st.lendoExtrato = true; render();
     arq.arrayBuffer().then(paginasPdf).then(function (pgs) {
       var l = MFImportar.lerExtrato(pgs, desdeControle());
+      if (l.erro && l.imagem) throw new Error(l.erro);
       if (l.erro) { var f = MFImportar.ler(pgs); if (!f.erro) throw new Error('Este PDF é uma fatura de cartão: importe pela tela do cartão'); throw new Error(l.erro); }
       st.lendoExtrato = false; abrirExtrato(l, arq.name, contaId);
     }).catch(function (e) { st.lendoExtrato = false; toast(e.message || 'Não consegui ler este PDF'); render(); });
@@ -802,10 +818,11 @@
     if (!x) { st.tela = 'cartoes'; return telaCartoes(); }
     var l = x.leitura, rep = repetidosExt(), ct = porId('contas', x.conta_id) || {};
     var html = '<main class="tela"><div class="titulo"><button class="icone" data-a="extVoltar" aria-label="Voltar">' + ic('voltar', 18) + '</button><h1>Importar extrato</h1></div>';
-    html += '<section class="total" id="resumoExt"><div><div class="k">' + esc(l.bancoNome) + ' · ' + (l.modelo === 'consolidado' ? 'extrato mensal' : 'extrato do app') + ' · ' + E.dataBR(l.de) + ' a ' + E.dataBR(l.ate) + '</div><div class="v num">' + brl(l.saldoFinal) + '</div></div>' +
-      '<div class="mini tres"><div><small>Saldo inicial</small><b class="num">' + brl(l.saldoInicial) + '</b></div><div><small>Entradas</small><b class="num">' + brl(l.entradas) + '</b></div><div><small>Saídas</small><b class="num">' + brl(l.saidas) + '</b></div></div></section>';
+    html += '<section class="total" id="resumoExt"><div><div class="k">' + esc(l.bancoNome) + ' · ' + (l.modelo === 'consolidado' ? 'extrato mensal' : 'extrato do app') + ' · ' + E.dataBR(l.de) + ' a ' + E.dataBR(l.ate) + '</div><div class="v num">' + fmtExt(l.saldoAtual != null ? l.saldoAtual : l.saldoFinal, l) + '</div></div>' +
+      '<div class="mini tres"><div><small>Saldo inicial</small><b class="num">' + fmtExt(l.saldoInicial, l) + '</b></div><div><small>Entradas</small><b class="num">' + fmtExt(l.entradas, l) + '</b></div><div><small>Saídas</small><b class="num">' + fmtExt(l.saidas, l) + '</b></div></div></section>';
+    if (l.rendimentos && l.saldoAtual != null) html += '<div class="aviso" id="rendWise"><span>O saldo de ' + fmtExt(l.saldoAtual, l) + ' inclui ' + fmtExt(l.rendimentos, l) + ' de rendimento do investimento, que não aparece nos lançamentos.</span></div>';
     html += l.confere ? '<div class="aviso verde" id="confereExt"><span>Confere: saldo inicial + movimentos = saldo final.</span></div>'
-      : '<div class="aviso vermelho" id="confereExt"><span>Diferença de <b>' + brl(l.diferenca) + '</b> entre os movimentos e o saldo final. Confira antes de importar.</span></div>';
+      : '<div class="aviso vermelho" id="confereExt"><span>Diferença de <b>' + fmtExt(l.diferenca, l) + '</b> entre os movimentos e o saldo final. Confira antes de importar.</span></div>';
     var antes = l.itens.filter(function (it) { return it.antes; }).length;
     if (l.desde) html += '<div class="aviso ambar" id="trava"><span>Só entram lançamentos a partir de <b>' + E.dataBR(l.desde) + '</b> (início do controle).' + (antes ? ' ' + antes + ' anterior' + (antes > 1 ? 'es ficam' : ' fica') + ' de fora.' : '') + '</span></div>';
     else html += '<div class="aviso" id="trava"><span>Sem início do controle definido: entram todos os lançamentos. Defina em Mais › Início do controle.</span></div>';
@@ -823,7 +840,7 @@
       var tags = (e.ignorar ? '<span class="etq">não importar</span>' : '<span class="etq ' + ETQ_MOV[e.tipo] + '">' + esc(E.TIPOS_MOV[e.tipo]) + '</span>' + (e.tipo === 'gasto' || e.tipo === 'receita' || e.tipo === 'estorno' ? etqCat(e.categoria_id) : '') + (e.tipo === 'pessoa' ? etqPessoa(e.pessoa_id) : '') +
         (e.tipo === 'fatura' && e.cartao_id ? '<span class="etq azul">' + esc((porId('cartoes', e.cartao_id) || {}).nome || '') + ' ' + esc(E.mesBR(e.fatura_mes)) + '</span>' : '') + (e.ir_tipo ? '<span class="etq verde">IR</span>' : '') + (e.fonte === 'aprendido' ? '<span class="etq">aprendido</span>' : '')) + (r0 ? '<span class="etq verde">✓ já no app</span>' : '');
       var sub = [E.dataBR(it.data).slice(0, 5), e.fantasia ? it.descricao : '', it.detalhe, e.obs ? '“' + e.obs + '”' : ''].filter(Boolean).join(' · ');
-      var h = '<button class="linha imp' + (e.ignorar ? ' apagada' : '') + (r0 ? ' repetida' : '') + '" data-a="extAbre" data-i="' + i + '"><span class="meio"><span class="n">' + esc(e.fantasia || it.descricao) + '</span><span class="s">' + esc(sub) + '</span><span class="etiquetas">' + tags + '</span></span><span class="v num' + (it.valor > 0 ? ' pos' : '') + '">' + (it.valor > 0 ? '+' : '') + brl(it.valor) + '</span></button>';
+      var h = '<button class="linha imp' + (e.ignorar ? ' apagada' : '') + (r0 ? ' repetida' : '') + '" data-a="extAbre" data-i="' + i + '"><span class="meio"><span class="n">' + esc(e.fantasia || it.descricao) + '</span><span class="s">' + esc(sub) + '</span><span class="etiquetas">' + tags + '</span></span><span class="v num' + (it.valor > 0 ? ' pos' : '') + '">' + (it.valor > 0 ? '+' : '') + fmtExt(it.valor, l) + '</span></button>';
       if (x.aberto !== i) return h;
       if (r0) return h + '<div class="cinza editorImp" id="editorExt"><span>✓ Este lançamento já foi importado (' + esc(E.TIPOS_MOV[r0.mov.tipo] || '') + ').</span></div>';
       var t = e.tipo, ops = Object.keys(E.TIPOS_MOV).filter(function (k) { return k !== 'ignorar'; }).map(function (k) { return '<option value="' + k + '"' + (k === t ? ' selected' : '') + '>' + esc(E.TIPOS_MOV[k]) + '</option>'; }).join('');
@@ -1610,7 +1627,8 @@
         S.salvar('movimentos', m);
       });
       x.esc.forEach(function (e, i) { if (!l.itens[i].antes && !e.ignorar && e.tipo !== 'fatura' && e.tipo !== 'emprestimo' && (e.fonte !== 'aprendido' || e.tipo !== 'gasto' || e.categoria_id)) aprenderMov(e); });
-      if (l.saldoFinal != null && (!ct.saldo_em || l.ate >= ct.saldo_em)) S.salvar('contas', Object.assign({}, ct, { saldo: l.saldoFinal, saldo_em: l.ate, negativo_desde: l.saldoFinal < 0 ? ct.negativo_desde || '' : '' }));
+      var outraMoeda = (l.moeda || 'BRL') !== (ct.moeda || 'BRL'), nct = (outraMoeda || !ct.saldo_em || l.ate >= ct.saldo_em) ? contaComSaldo(ct, l) : null;
+      if (nct) S.salvar('contas', nct);
       S.salvar('importacoes', { id: impId, cartao_id: '', conta_id: x.conta_id, mes: E.mesDe(l.ate), banco: l.bancoNome + ' · extrato', vencimento: '', total: l.saldoFinal == null ? '' : l.saldoFinal, soma: l.soma, linhas: l.itens.length, novas: r.novos.length, repetidas: r.repetidos.length, arquivo: String(x.arquivo || '').slice(0, 120) });
       st.ext = null; st.abaBancos = 'contas';
       toast(r.novos.length ? r.novos.length + ' lançamentos importados · saldo da conta atualizado' : 'Nada novo · saldo da conta atualizado'); ir('cartoes');

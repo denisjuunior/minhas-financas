@@ -58,6 +58,8 @@
 
   /* ---------- leitores ---------- */
   var BANCOS = [
+    { id: 'porto', nome: 'Porto Seguro', acha: /PORTOSEG|PORTO SEGURO/i, col: [285, 600], dataX: [285, 300], descX: [320, 480], moedaX: [515, 600],
+      cartao: /NR\.(\d{4})/, total: /Total desta fatura:/i },
     { id: 'bradesco', nome: 'Bradesco', acha: /Bradesco/i, col: [0, 355], dataX: [40, 50], descX: [60, 200], cidadeX: [200, 300], moedaX: [300, 355],
       cartao: /Cart[aã]o\s+\d{4}\s+[X ]+\s*(\d{4,5})\s*$/, fim: /^Total da fatura em real/i, total: /Total da fatura em real/i,
       encargo: /^(Encargos sobre parcelado|IOF di[aá]rio sobre parcelado|IOF adicional sobre parcelado)/i, continua: true },
@@ -99,7 +101,7 @@
     var ls = linhas(paginas), tudo = ls.map(function (l) { return l.texto; }).join('\n');
     var b = null;
     for (var i = 0; i < BANCOS.length; i++) if (BANCOS[i].acha.test(tudo)) { b = BANCOS[i]; break; }
-    if (!b) return { erro: 'Não reconheci o banco desta fatura. Hoje leio Bradesco, Caixa, Santander, Banco do Brasil, Itaú e Mercado Pago.' };
+    if (!b) return { erro: 'Não reconheci o banco desta fatura. Hoje leio Bradesco, Caixa, Santander, Banco do Brasil, Itaú, Mercado Pago e Porto Seguro.' };
     var venc = dataISO(depoisDe(ls, /Vencimento|VENCIMENTO|Vence em/, function (t) { return /\d{2}\/\d{2}\/\d{4}/.test(t) ? t : ''; }, 3));
     var total = null;
     for (i = 0; i < ls.length && total == null; i++) if (b.total.test(ls[i].texto)) {
@@ -118,7 +120,7 @@
       if (!its.length && !(b.cartaoLinha && b.cartao.test(l.texto))) return;
       var mc = b.cartao.exec(b.cartaoLinha ? l.texto : tx); if (mc) { final = mc[1].slice(-4); if (finais.indexOf(final) < 0) finais.push(final); ult = uc = null; return; }
       if (b.fim && b.fim.test(tx)) { parou = true; return; }
-      var p0 = its[0], md = /^(\d{2}\/\d{2})(?:\s+(.*))?$/.exec(p0.s);
+      var p0 = its[0], md = /^(\d{2}\/\d{2})(?:\/\d{1,4})?(?:\s+(.*))?$/.exec(p0.s);
       if (md && dentro(p0.x, b.dataX)) {
         var desc = [], moe = null, credito = false, moeda = '', vm = null;
         if (md[2]) desc.push(md[2]);
@@ -234,15 +236,139 @@
     });
     return { banco: 'santander', bancoNome: 'Santander', modelo: 'consolidado', agencia: conta ? conta[1] : '', conta: conta ? conta[2] : '', de: de, ate: ate, saldoInicial: saldoIni, saldoFinal: saldoFim, itens: itens };
   }
+  /** Linhas de descrição soltas (sem valor) presas ao lançamento mais próximo da mesma página: acima = título, abaixo = detalhe. */
+  function ancorar(ls, ehAncora, ehTexto, dist) {
+    var anc = [];
+    ls.forEach(function (l, i) { if (ehAncora(l)) anc.push({ i: i, l: l, acima: [], abaixo: [] }); });
+    ls.forEach(function (l, i) {
+      if (ehAncora(l) || !l.its.length || !l.its.every(ehTexto)) return;
+      var melhor = null, md = 1e9;
+      anc.forEach(function (a) { if (a.l.pagina !== l.pagina) return; var d = Math.abs(a.l.y - l.y); if (d < md || (d === md && l.y > a.l.y)) { md = d; melhor = a; } });
+      if (melhor && md <= dist) (l.y < melhor.l.y ? melhor.acima : melhor.abaixo).push(l.texto.trim());
+    });
+    return anc;
+  }
+  var MESES_PT = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  function semAc(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+  function dataExtenso(s) { var m = /(\d{1,2}) de ([a-zç]+) de (\d{4})/i.exec(semAc(s)); if (!m) return ''; var k = MESES_PT.indexOf(m[2].toLowerCase()); return k < 0 ? '' : m[3] + '-' + ('0' + (k + 1)).slice(-2) + '-' + ('0' + m[1]).slice(-2); }
+  function numBR(s) { var t = String(s || '').replace(/\s/g, ''), m = /^(-)?(?:R\$)?(-)?(\d{1,3}(?:\.\d{3})*,\d{2})(-)?$/.exec(t); return m ? ((m[1] || m[2] || m[4]) ? -1 : 1) * Number(m[3].replace(/\./g, '').replace(',', '.')) : null; }
+  /** Saldo mostrado sem sinal (Bradesco): descobre o sinal encadeando os movimentos. */
+  function encadear(itens, absoluto) {
+    var c = itens.filter(function (it) { return it.saldo != null; });
+    if (!itens.length || itens[0].saldo == null) return null;
+    var sinais = absoluto ? [1, -1] : [1];
+    for (var k = 0; k < sinais.length; k++) {
+      var cur = sinais[k] * itens[0].saldo, ok = true, out = [r2(cur)];
+      for (var i = 1; i < itens.length; i++) {
+        cur = r2(cur + itens[i].valor);
+        if (itens[i].saldo != null && Math.abs((absoluto ? Math.abs(cur) : cur) - itens[i].saldo) > 0.015) { ok = false; break; }
+        out.push(cur);
+      }
+      if (ok) return { ini: r2(sinais[k] * itens[0].saldo - itens[0].valor), fim: r2(cur), saldos: out };
+    }
+    return c.length ? false : null;
+  }
+  function limparContra(s) { return String(s || '').replace(/^(REM|DES):\s*/i, '').replace(/\s+\d{2}\/\d{2}$/, '').trim(); }
+  /** Banco do Brasil: histórico acima da data, detalhe abaixo; valor "46,00 (+)". */
+  function extratoBB(ls) {
+    var tudo = ls.map(function (l) { return l.texto; }).join('\n');
+    var per = /Per.odo:\s*(\d{2})\s*a\s*(\d{2})\/(\d{2})\/(\d{4})/.exec(tudo), conta = /Conta:\s*([\d.\-X]+)/i.exec(tudo), ag = /Ag.ncia:\s*([\d\-]+)/.exec(tudo);
+    var fimSec = ls.findIndex(function (l) { return /Informa..es Adicionais|Lan.amentos Futuros/i.test(l.texto); }); if (fimSec < 0) fimSec = ls.length;
+    var sec = ls.slice(0, fimSec);
+    var valBB = function (l) { var v = l.its.filter(function (it) { return it.x > 450 && /\d,\d{2}\s*\([+-]\)/.test(it.s); })[0]; if (!v) return null; var m = /([\d.]+,\d{2})\s*\(([+-])\)/.exec(v.s); return (m[2] === '-' ? -1 : 1) * Number(m[1].replace(/\./g, '').replace(',', '.')); };
+    var ehAnc = function (l) { return l.its[0] && /^\d{2}\/\d{2}\/\d{4}$/.test(l.its[0].s) && l.its[0].x < 60 && valBB(l) != null; };
+    var anc = ancorar(sec, ehAnc, function (it) { return it.x > 200 && it.x < 450; }, 9), itens = [], ini = null, fim = null;
+    anc.forEach(function (a) {
+      var l = a.l, v = valBB(l), hist = l.its.filter(function (it) { return it.x > 200 && it.x < 450; }).map(function (it) { return it.s; }).join(' ').trim();
+      var h = semAc(hist).replace(/\s/g, '').toUpperCase();
+      if (/^SALDOANTERIOR/.test(h)) { ini = v; return; }
+      if (h === 'SALDO') { fim = v; return; }
+      if (/^SALDODODIA/.test(h)) return;
+      itens.push({ data: dmy(l.its[0].s), descricao: (a.acima.join(' ') || hist || 'Movimento'), detalhe: a.abaixo.join(' · '), valor: v, saldo: null });
+    });
+    var mes = per ? per[4] + '-' + per[3] + '-' : '';
+    return { banco: 'bb', bancoNome: 'Banco do Brasil', modelo: 'conta corrente', agencia: ag ? ag[1] : '', conta: conta ? conta[1] : '', de: per ? mes + per[1] : '', ate: per ? mes + per[2] : '', saldoInicial: ini, saldoFinal: fim, itens: itens };
+  }
+  /** Bradesco (app/celular): data só no 1º do dia, colunas crédito/débito, saldo sem sinal. */
+  function extratoBradesco(ls) {
+    var tudo = ls.map(function (l) { return l.texto; }).join('\n');
+    var conta = /Conta:\s*([\d.\-]+)/.exec(tudo), ag = /Ag.ncia:\s*(\d+)/.exec(tudo), emi = /Data:\s*(\d{2}\/\d{2}\/\d{4})/.exec(tudo);
+    var num0 = function (it) { return /^\d{1,3}(?:\.\d{3})*,\d{2}$/.test(it.s.trim()); };
+    var mov = function (l) { return l.its.filter(function (it) { return it.x >= 370 && it.x < 515 && num0(it); })[0]; };
+    var ehAnc = function (l) { return !!mov(l) && !/^Total/i.test(l.texto); };
+    var anc = ancorar(ls, ehAnc, function (it) { return it.x >= 90 && it.x < 300; }, 8), itens = [], dia = '', totSaldo = null;
+    ls.forEach(function (l) { if (/^Total/i.test(l.texto)) { var s = l.its.filter(function (it) { return it.x >= 515 && num0(it); })[0]; if (s) totSaldo = numBR(s.s); } });
+    anc.forEach(function (a) {
+      var l = a.l, d = l.its[0] && /^\d{2}\/\d{2}\/\d{4}$/.test(l.its[0].s) && l.its[0].x < 90 ? l.its[0].s : '';
+      if (d) dia = d;
+      var m = mov(l), sd = l.its.filter(function (it) { return it.x >= 515 && num0(it); })[0];
+      var inline = l.its.filter(function (it) { return it.x >= 90 && it.x < 300; }).map(function (it) { return it.s; }).join(' ').trim();
+      var v = numBR(m.s) * (m.x >= 445 ? -1 : 1);
+      itens.push({ data: dmy(dia), descricao: a.acima.join(' ') || inline || 'Movimento', detalhe: limparContra(a.acima.length ? [inline].concat(a.abaixo).filter(Boolean).join(' · ') : a.abaixo.join(' · ')), valor: v, saldo: sd ? numBR(sd.s) : null });
+    });
+    var ch = encadear(itens, true);
+    var r = { banco: 'bradesco', bancoNome: 'Bradesco', modelo: 'celular', agencia: ag ? ag[1] : '', conta: conta ? conta[1] : '', de: itens.length ? itens[0].data : '', ate: emi ? dmy(emi[1]) : (itens.length ? itens[itens.length - 1].data : ''), saldoInicial: ch ? ch.ini : null, saldoFinal: ch ? ch.fim : null, itens: itens };
+    if (ch) itens.forEach(function (it, i) { it.saldo = ch.saldos[i]; });
+    if (ch && totSaldo != null && Math.abs(Math.abs(ch.fim) - totSaldo) > 0.015) r.saldoFinal = null;
+    return r;
+  }
+  /** Mercado Pago: data dd-mm-aaaa; a descrição pode quebrar acima e abaixo da linha da data. */
+  function extratoMercadoPago(ls) {
+    var tudo = ls.map(function (l) { return l.texto; }).join('\n');
+    var per = /De\s*(\d{2})-(\d{2})-(\d{4})\s*al\s*(\d{2})-(\d{2})-(\d{4})/.exec(tudo), conta = /Conta:\s*(\d+)/.exec(tudo), ag = /Ag.ncia:\s*(\d+)/.exec(tudo);
+    var ini = /Saldo inicial:\s*(-?R\$\s?-?[\d.]+,\d{2})/.exec(tudo), fim = /Saldo final:\s*(-?R\$\s?-?[\d.]+,\d{2})/.exec(tudo);
+    var dmy2 = function (s) { var m = /(\d{2})-(\d{2})-(\d{4})/.exec(s); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; };
+    var ehAnc = function (l) { return l.its[0] && /^\d{2}-\d{2}-\d{4}$/.test(l.its[0].s.trim()) && l.its[0].x < 70 && l.its.some(function (it) { return /R\$/.test(it.s); }); };
+    var anc = ancorar(ls, ehAnc, function (it) { return it.x >= 75 && it.x < 195; }, 9), itens = [];
+    anc.forEach(function (a) {
+      var l = a.l, rs0 = l.its.filter(function (it) { return /R\$/.test(it.s); }).sort(function (p, q) { return p.x - q.x; });
+      var inline = l.its.filter(function (it) { return it.x >= 75 && it.x < 195; }).map(function (it) { return it.s; }).join(' ');
+      var desc = [a.acima.join(' '), inline, a.abaixo.join(' ')].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(), det = '';
+      var mp = /^(Pix (?:recebido|enviado)|Transfer.ncia (?:recebida|enviada))\s+(.+)$/i.exec(desc); if (mp) { desc = mp[1]; det = mp[2]; }
+      itens.push({ data: dmy2(l.its[0].s), descricao: desc || 'Movimento', detalhe: det, valor: numBR(rs0[0].s), saldo: rs0[1] ? numBR(rs0[1].s) : null });
+    });
+    return { banco: 'mercadopago', bancoNome: 'Mercado Pago', modelo: 'conta', agencia: ag ? ag[1] : '', conta: conta ? conta[1] : '', de: per ? per[3] + '-' + per[2] + '-' + per[1] : '', ate: per ? per[6] + '-' + per[5] + '-' + per[4] : '', saldoInicial: ini ? numBR(ini[1]) : null, saldoFinal: fim ? numBR(fim[1]) : null, itens: itens };
+  }
+  /** Wise: um extrato por moeda; a coluna "Valor" é o saldo em dinheiro; o rendimento do investimento fica fora. */
+  function extratoWise(ls) {
+    var tudo = ls.map(function (l) { return l.texto; }).join('\n'), moeda = (/Extrato em ([A-Z]{3})/.exec(tudo) || [])[1];
+    var per = /Extrato em [A-Z]{3}\s*\n\s*(.+?) - (.+)/.exec(tudo), atual = new RegExp(moeda + ' em .+?(-?[\\d.]+,\\d{2}) ' + moeda).exec(tudo), dev = /Devolu..es desde o in.cio\s*(-?[\d.]+,\d{2})/.exec(tudo);
+    var numero = '', iban = '';
+    ls.forEach(function (l, i) { var n = ls[i + 1]; if (!n) return; l.its.forEach(function (h) { var abaixo = n.its.filter(function (it) { return Math.abs(it.x - h.x) < 3; })[0]; if (!abaixo) return; if (/^N.mero da conta$/.test(h.s.trim())) numero = abaixo.s.trim(); if (/^IBAN$/.test(h.s.trim())) iban = abaixo.s.trim(); }); });
+    var cab = ls.findIndex(function (l) { return /^Descri..o/.test(l.texto) && /Entrada/.test(l.texto); }), itens = [];
+    if (cab >= 0) for (var i = cab + 1; i < ls.length; i++) {
+      var l = ls[i]; if (/^Ativo\b|^A Wise|^Precisa de ajuda|^ref:/.test(l.texto.trim())) break;
+      var vals = l.its.filter(function (it) { return it.x >= 370 && numBR(it.s) != null; });
+      if (!vals.length) continue;
+      var ent = vals.filter(function (it) { return it.x < 445; })[0], sai = vals.filter(function (it) { return it.x >= 445 && it.x < 515; })[0], sd = vals.filter(function (it) { return it.x >= 515; })[0];
+      var prox = ls[i + 1] && dataExtenso(ls[i + 1].texto) ? ls[i + 1] : null, desc = l.its.filter(function (it) { return it.x < 370; }).map(function (it) { return it.s; }).join(' ').trim();
+      itens.push({ data: prox ? dataExtenso(prox.texto) : '', descricao: desc, detalhe: prox ? (prox.texto.split('|')[1] || '').replace(/Transa..o:\s*/, '').trim() : '', valor: ent ? Math.abs(numBR(ent.s)) : -Math.abs(numBR(sai.s)), saldo: sd ? numBR(sd.s) : null });
+      if (prox) i++;
+    }
+    var ch1 = encadear(itens, false), rev = itens.slice().reverse(), ch2 = itens.length > 1 ? encadear(rev, false) : null;
+    if (!ch1 && ch2) { itens = rev; ch1 = ch2; } else if (itens.length > 1 && itens[0].data > itens[itens.length - 1].data) { itens = rev; ch1 = encadear(itens, false); }
+    var saldoAtual = atual ? numBR(atual[1]) : null, devol = dev ? numBR(dev[1]) : 0;
+    var r = { banco: 'wise', bancoNome: 'Wise', modelo: 'extrato em ' + moeda, moeda: moeda, agencia: '', conta: numero || iban.replace(/\s/g, ''), iban: iban, de: per ? dataExtenso(per[1]) : '', ate: per ? dataExtenso(per[2]) : '', itens: itens, saldoAtual: saldoAtual, rendimentos: devol };
+    if (itens.length && ch1) { r.saldoInicial = ch1.ini; r.saldoFinal = ch1.fim; r.confereExtra = saldoAtual == null || Math.abs(ch1.fim + devol - saldoAtual) < 0.015; }
+    else { r.saldoInicial = saldoAtual; r.saldoFinal = saldoAtual; r.confereExtra = !itens.length; }
+    return r;
+  }
   /** Lê um extrato de conta em PDF. desde (AAAA-MM-DD): só devolve como "novos" os lançamentos a partir dessa data (trava do início do controle). */
   function lerExtrato(paginas, desde) {
     var ls = linhas(paginas), tudo = ls.map(function (l) { return l.texto; }).join('\n'), r = null;
+    if (!tudo.replace(/\s/g, '').length) return { erro: 'Este PDF é só uma imagem, sem texto para ler (a Caixa gera assim). Atualize o saldo da conta à mão.', imagem: true };
     if (/EXTRATO CONSOLIDADO INTELIGENTE/i.test(tudo)) r = extratoSantanderConsolidado(ls);
+    else if (/Mercado Pago/i.test(tudo) && /Periodo:\s*De/i.test(tudo)) r = extratoMercadoPago(ls);
+    else if (/Wise/.test(tudo) && /Extrato em [A-Z]{3}/.test(tudo)) r = extratoWise(ls);
+    else if (/Extrato de Conta Corrente/i.test(tudo) && /Saldo Anterior/i.test(tudo)) r = extratoBB(ls);
+    else if (/Bradesco/i.test(tudo) && /Extrato de:/i.test(tudo)) r = extratoBradesco(ls);
     else if (/EXTRATO DE CONTA/i.test(tudo) && /DETALHE DOS MOVIMENTOS/i.test(tudo)) r = extratoSantanderApp(ls);
-    if (!r) return { erro: 'Não reconheci este extrato. Hoje leio o Santander (extrato do app e consolidado).' };
+    if (!r) return { erro: 'Não reconheci este extrato. Hoje leio Santander, Bradesco, Banco do Brasil, Mercado Pago e Wise.' };
+    r.moeda = r.moeda || 'BRL';
     var soma = r2(r.itens.reduce(function (s0, it) { return s0 + it.valor; }, 0));
     r.soma = soma; r.entradas = r2(r.itens.reduce(function (s0, it) { return s0 + (it.valor > 0 ? it.valor : 0); }, 0)); r.saidas = r2(r.itens.reduce(function (s0, it) { return s0 + (it.valor < 0 ? -it.valor : 0); }, 0));
     r.confere = r.saldoInicial != null && r.saldoFinal != null && Math.abs(r.saldoInicial + soma - r.saldoFinal) < 0.015;
+    if (r.confereExtra === false) r.confere = false;
     r.diferenca = r.saldoInicial != null && r.saldoFinal != null ? r2(r.saldoFinal - r.saldoInicial - soma) : null;
     r.desde = desde || '';
     r.itens.forEach(function (it) { it.descricao = it.descricao.replace(/\s+/g, ' ').toLocaleUpperCase('pt-BR'); it.detalhe = String(it.detalhe || '').replace(/\s+/g, ' ').trim(); it.antes = !!(desde && it.data < desde); });

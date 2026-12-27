@@ -6,6 +6,7 @@ DOCS = os.path.join(tempfile.mkdtemp(), 'docs'); shutil.copytree(os.path.join(AQ
 open(os.path.join(DOCS, 'config.js'), 'w').write("window.MF_CONFIG = { API_URL: '', CLIENT_ID: '', NOME: 'Denilson' };")
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(tempfile.gettempdir(), 'mf_shots5'); os.makedirs(OUT, exist_ok=True)
 PDF = os.path.join(tempfile.mkdtemp(), 'extrato.pdf'); extrato_ficticio.gerar(PDF)
+WISE = os.path.join(tempfile.mkdtemp(), 'wise.pdf'); extrato_ficticio.gerar_wise(WISE)
 PDFJS = next((c for c in [os.environ.get('PDFJS_DIR', ''), os.path.join(AQUI, '..', 'node_modules', 'pdfjs-dist', 'build'), '/tmp/pj/node_modules/pdfjs-dist/build'] if c and os.path.exists(os.path.join(c, 'pdf.min.js'))), None)
 if not PDFJS: print('Falta o pdfjs-dist'); sys.exit(1)
 PORTA = '8777'
@@ -26,7 +27,7 @@ try:
         pg.goto(f'http://localhost:{PORTA}/index.html'); pg.click('text=Experimentar só neste aparelho'); pg.wait_for_selector('#sobra')
         pg.evaluate("""(function(){ var S = MFStore;
           S.salvar('config', { id: 'data_base', valor: '2026-12' });
-          S.salvar('pessoas', { id: 'pB', nome: 'Bruna Carolina Nobre' });
+          S.salvar('pessoas', { id: 'pB', nome: 'Maria Exemplo Silva' });
           S.salvar('contas', { id: 'ccS', banco: 'Santander', numero: '12.345678-9', agencia: '0001', saldo: 0, saldo_em: '2026-11-01', tipo: 'corrente', moeda: 'BRL' });
           S.salvar('contas', { id: 'ccN', banco: 'Nubank', numero: '999', saldo: 10, tipo: 'corrente', moeda: 'BRL' });
           S.salvar('cartoes', { id: 'cV', nome: 'Visa', final: '1111', dia_fechamento: 20, dia_vencimento: 2, limite_total: 5000 });
@@ -39,7 +40,7 @@ try:
         ok(pg.locator('#listaExt .linha').count() == 3, 'mostra só os 3 lançamentos de dezembro')
         t = pg.locator('#listaExt').inner_text()
         ok('Pagamento de fatura' in t and 'Visa' in t, 'pagamento do cartão ligado à fatura do Visa pelo valor')
-        ok('De/para uma pessoa' in t and 'Bruna' in t, 'PIX da Bruna reconhecido pelo nome')
+        ok('De/para uma pessoa' in t and 'Maria' in t, 'PIX da Maria reconhecido pelo nome')
         pg.screenshot(path=f'{OUT}/01-extrato.png', full_page=True)
         pg.click('.linha.imp:has-text("Farmacia")'); pg.select_option('#editorExt [data-extcat]', 'cat-saude')
         pg.fill('#editorExt [data-extfant]', 'Drogaria São João'); pg.select_option('#editorExt [data-extir]', 'saude')
@@ -50,7 +51,7 @@ try:
         ok(len(db['m']) == 3 and sorted(x['tipo'] for x in db['m']) == ['fatura', 'gasto', 'pessoa'], f"gravou 3 movimentos ({[x['tipo'] for x in db['m']]})")
         g = next(x for x in db['m'] if x['tipo'] == 'gasto')
         ok(g['valor'] == -50 and g['categoria_id'] == 'cat-saude' and g['fantasia'] == 'Drogaria São João' and g['ir_tipo'] == 'saude', 'gasto com categoria, fantasia e IR')
-        ok(len(db['pl']) == 1 and db['pl'][0]['tipo'] == 'recebi' and db['pl'][0]['valor'] == 500 and db['pl'][0]['pessoa_id'] == 'pB', 'PIX da Bruna virou "recebi" e abate o que ela deve')
+        ok(len(db['pl']) == 1 and db['pl'][0]['tipo'] == 'recebi' and db['pl'][0]['valor'] == 500 and db['pl'][0]['pessoa_id'] == 'pB', 'PIX da Maria virou "recebi" e abate o que ela deve')
         fv = next((x for x in db['f'] if x['cartao_id'] == 'cV' and x['mes'] == '2026-12'), None)
         ok(fv and fv['paga'] and fv['pago_em'] == '2026-12-02', 'fatura de dez do Visa marcada como paga')
         cs = next(x for x in db['c'] if x['id'] == 'ccS')
@@ -65,6 +66,17 @@ try:
         pg.set_input_files('[data-pdfext]', PDF); pg.wait_for_selector('#resumoExt', timeout=20000)
         ok('Nada novo' in pg.locator('#btnImportarExt').inner_text() and pg.locator('#listaExt .repetida').count() == 3, 'segundo envio: tudo já no app')
         pg.click('[data-a="extVoltar"]')
+        # Wise em libras: acha a conta pelo nome, grava o movimento em GBP e o saldo da moeda
+        pg.evaluate("MFStore.salvar('contas', { id: 'ccW', banco: 'Wise', tipo: 'virtual', moeda: 'BRL', saldo: 0, saldos_moedas: JSON.stringify([{ moeda: 'USD', valor: 197.7 }]) }); MFStore.salvar('config', { id: 'cotacoes', valor: JSON.stringify({ GBP: { valor: 7 }, USD: { valor: 5 } }) })")
+        pg.set_input_files('[data-pdfext]', WISE); pg.wait_for_selector('#resumoExt', timeout=20000)
+        ok('Wise' in pg.locator('#extConta .chip.on').inner_text() and '£' in pg.locator('#resumoExt').inner_text(), 'Wise: conta achada pelo nome e valores em libra')
+        ok('Confere' in pg.locator('#confereExt').inner_text() and pg.locator('#rendWise').count() == 1, 'Wise: confere e explica o rendimento fora dos lançamentos')
+        pg.screenshot(path=f'{OUT}/03-wise.png', full_page=True)
+        pg.click('#btnImportarExt'); pg.wait_for_timeout(300)
+        w = pg.evaluate("JSON.parse(JSON.stringify(MFStore.db.contas.filter(function(c){return c.id==='ccW'})[0]))")
+        sm = sorted((x['moeda'], x['valor']) for x in json.loads(w['saldos_moedas']))
+        ok(sm == [('GBP', 59.13), ('USD', 197.7)], f'Wise: saldo em libra guardado junto do dólar ({sm})')
+        ok(pg.evaluate("MFStore.db.movimentos.filter(function(m){return m.moeda==='GBP'}).length") == 2, 'Wise: movimentos gravados em GBP')
         # pelo Compartilhar do celular: detecta que é extrato
         pdfb = open(PDF, 'rb').read()
         pg.evaluate("(b) => caches.open('mf-compartilhado').then(c => c.put('./compartilhado.pdf', new Response(new Uint8Array(b), { headers: { 'Content-Type': 'application/pdf', 'X-Nome': 'extrato.pdf' } })))", list(pdfb))

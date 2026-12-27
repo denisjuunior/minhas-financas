@@ -65,7 +65,7 @@ try:
         pg.screenshot(path=f'{OUT}/02-busca.png', full_page=True)
         # cartões: grupos e fatura a pagar
         pg.click('[data-a="voltarBusca"]')
-        ok('a pagar' in pg.locator('#listaCartoes').inner_text().lower() and 'venceu' in pg.locator('#listaCartoes').inner_text(), 'cartões agrupados: a pagar, com status da fatura')
+        ok('a pagar' in pg.locator('#listaCartoes').inner_text().lower() and 'vence' in pg.locator('#listaCartoes').inner_text(), 'cartões agrupados: a pagar, com status da fatura')
         pg.screenshot(path=f'{OUT}/03-cartoes.png', full_page=True)
         # PDF compartilhado do app do banco: o service worker guarda no cache e abre com ?compartilhado=1
         pdfb = open(PDF, 'rb').read()

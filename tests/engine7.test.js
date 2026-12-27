@@ -8,7 +8,7 @@ const I = require('../docs/importar.js');
 function pg(linhas) { const itens = []; linhas.forEach(([y, cols]) => cols.forEach(([x, s]) => itens.push({ x, y, w: s.length * 2.5, s }))); return { itens }; }
 
 const app = [pg([
-  [40, [[40, 'EXTRATO DE CONTA']]], [60, [[40, 'Agência: 0434 | Conta: 01.039542.5']]], [70, [[40, 'Período: 27/11/2026 a 26/12/2026']]],
+  [40, [[40, 'EXTRATO DE CONTA']]], [60, [[40, 'Agência: 0001 | Conta: 12.345678.9']]], [70, [[40, 'Período: 27/11/2026 a 26/12/2026']]],
   [90, [[48, 'Saldo inicial'], [177, 'Entradas'], [306, 'Saídas'], [434, 'Saldo final']]],
   [100, [[48, '-R$ 100,00'], [177, 'R$ 700,00'], [306, 'R$ 450,00'], [434, 'R$ 150,00']]],
   [120, [[40, 'DETALHE DOS MOVIMENTOS']]],
@@ -16,7 +16,7 @@ const app = [pg([
   [155, [[112, 'Pagamento cartao credito bce']]], [165, [[40, '02/12/2026'], [416, '-R$ 300,00'], [505, 'R$ 150,00']]], [175, [[112, '02/12 14:06 cartao visa']]],
   [190, [[112, 'Pix enviado']]], [200, [[40, '02/12/2026'], [416, '-R$ 50,00'], [505, 'R$ 450,00']]], [210, [[112, 'Farmacia sao joao']]],
   [230, [[44, 'Terça, 01 de dezembro de 2026']]],
-  [245, [[112, 'Pix recebido']]], [255, [[40, '01/12/2026'], [420, 'R$ 500,00'], [505, 'R$ 500,00']]], [265, [[112, 'Bruna carolina nobre']]],
+  [245, [[112, 'Pix recebido']]], [255, [[40, '01/12/2026'], [420, 'R$ 500,00'], [505, 'R$ 500,00']]], [265, [[112, 'Maria exemplo silva']]],
   [285, [[44, 'Segunda, 30 de novembro de 2026']]],
   [300, [[40, '30/11/2026'], [112, 'Dep dinheiro atm'], [420, 'R$ 200,00'], [505, 'R$ 0,00']]],
   [315, [[112, 'Pix enviado']]], [325, [[40, '30/11/2026'], [416, '-R$ 100,00'], [505, '-R$ 200,00']]], [335, [[112, 'Denilson vargas lima juni']]]
@@ -28,14 +28,14 @@ test('extrato do app Santander: lê, confere saldos e aplica a trava de 01/12', 
   assert.equal(r.itens.length, 5); assert.ok(r.confere);
   assert.deepEqual(r.itens.map(i => i.data), ['2026-11-30', '2026-11-30', '2026-12-01', '2026-12-02', '2026-12-02']);
   assert.deepEqual(r.itens.map(i => i.antes), [true, true, false, false, false]);
-  const pix = r.itens[2]; assert.equal(pix.descricao, 'PIX RECEBIDO'); assert.equal(pix.detalhe, 'Bruna carolina nobre'); assert.equal(pix.valor, 500);
+  const pix = r.itens[2]; assert.equal(pix.descricao, 'PIX RECEBIDO'); assert.equal(pix.detalhe, 'Maria exemplo silva'); assert.equal(pix.valor, 500);
   assert.equal(r.itens[0].descricao, 'PIX ENVIADO'); assert.equal(r.itens[1].descricao, 'DEP DINHEIRO ATM');
   assert.equal(I.lerExtrato(app, '').itens.filter(i => i.antes).length, 0);
 });
 
 const cons = [pg([
   [27, [[421, 'EXTRATO CONSOLIDADO INTELIGENTE']]], [36, [[502, 'novembro/2026']]],
-  [80, [[34, 'Conta Corrente']]], [90, [[34, '0434'], [133, '01.039542-5']]],
+  [80, [[34, 'Conta Corrente']]], [90, [[34, '0001'], [133, '12.345678-9']]],
   [532, [[34, 'Movimentação']]], [554, [[34, 'Data'], [65, 'Descrição'], [409, 'Movimento (R$)'], [508, 'Saldo (R$)']]],
   [565, [[65, 'SALDO EM 31/10'], [519, '598,11']]],
   [574, [[34, '03/11'], [65, 'PIX RECEBIDO'], [319, '-'], [433, '506,00']]], [584, [[65, 'ELITE COQUETELARIA LTDA']]],
@@ -52,7 +52,7 @@ const cons = [pg([
 test('extrato consolidado Santander: débito com "-" no fim, data só no 1º do dia, detalhe embaixo', () => {
   cons[0].itens = cons[0].itens.filter(i => i.s !== 'x');
   const r = I.lerExtrato(cons, '2026-12-01');
-  assert.equal(r.modelo, 'consolidado'); assert.equal(r.agencia, '0434'); assert.equal(r.conta, '01.039542-5');
+  assert.equal(r.modelo, 'consolidado'); assert.equal(r.agencia, '0001'); assert.equal(r.conta, '12.345678-9');
   assert.equal(r.saldoInicial, 598.11); assert.equal(r.saldoFinal, -724.49); assert.equal(r.de, '2026-10-31'); assert.equal(r.ate, '2026-11-30');
   assert.equal(r.itens.length, 4); assert.ok(r.confere, 'dif ' + r.diferenca);
   assert.equal(r.itens[1].data, '2026-11-03'); assert.equal(r.itens[1].valor, -3240.6); assert.equal(r.itens[1].detalhe, '03/11 20:30 CARTAO VISA');
@@ -67,7 +67,7 @@ const db0 = () => ({
   config: [{ id: 'data_base', valor: '2026-12' }],
   cartoes: [{ id: 'c1', nome: 'Visa', dia_fechamento: 20, dia_vencimento: 2 }],
   compras: [{ id: 'k1', cartao_id: 'c1', data: '2026-11-10', descricao: 'LOJA', valor: 300, parcelas: 1 }],
-  pessoas: [{ id: 'p1', nome: 'Bruna Carolina Nobre' }], contas: [{ id: 'cc', banco: 'Santander', numero: '01.039542-5', saldo: 0 }],
+  pessoas: [{ id: 'p1', nome: 'Maria Exemplo Silva' }], contas: [{ id: 'cc', banco: 'Santander', numero: '12.345678-9', saldo: 0 }],
   regras: [], movimentos: [], pessoa_lanc: [], categorias: []
 });
 

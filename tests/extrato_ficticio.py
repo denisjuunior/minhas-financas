@@ -12,7 +12,7 @@ def gerar(caminho):
     blocos = [
         ('Quarta, 02 de dezembro de 2026', [('Pagamento cartao credito bce', '02/12/2026', '-R$ 300,00', 'R$ 150,00', '02/12 14:06 cartao visa'),
                                             ('Pix enviado', '02/12/2026', '-R$ 50,00', 'R$ 450,00', 'Farmacia sao joao')]),
-        ('Terça, 01 de dezembro de 2026', [('Pix recebido', '01/12/2026', 'R$ 500,00', 'R$ 500,00', 'Bruna carolina nobre')]),
+        ('Terça, 01 de dezembro de 2026', [('Pix recebido', '01/12/2026', 'R$ 500,00', 'R$ 500,00', 'Maria exemplo silva')]),
         ('Segunda, 30 de novembro de 2026', [('Dep dinheiro atm', '30/11/2026', 'R$ 200,00', 'R$ 0,00', ''),
                                              ('Pix enviado', '30/11/2026', '-R$ 100,00', '-R$ 200,00', 'Fulano de tal')])]
     for dia, movs in blocos:
@@ -24,3 +24,19 @@ def gerar(caminho):
             y += 6
     t(542, 820, '1/1'); c.save()
 if __name__ == '__main__': gerar('/tmp/extrato_ficticio.pdf')
+
+def gerar_wise(caminho):
+    """Extrato fictício da Wise em libras, no layout real (mais novo primeiro)."""
+    c = canvas.Canvas(caminho, pagesize=A4); H = A4[1]
+    def t(x, y, s, tam=9): c.setFont('Helvetica', tam); c.drawString(x, H - y, s)
+    t(42, 40, 'Wise Payments Ltd.'); t(42, 190, 'Extrato em GBP', 14)
+    t(42, 204, '1 de dezembro de 2026 [GMT-03:00] - 27 de dezembro de 2026 [GMT-03:00]')
+    t(44, 259, 'Titular da Conta'); t(303, 259, 'Número da conta'); t(44, 276, 'Fulano'); t(303, 276, '11223344')
+    t(44, 378, 'GBP em 27 de dezembro de 2026 [GMT-03:00]'); t(504, 378, '59,13 GBP')
+    t(44, 392, 'Devoluções desde o início'); t(517, 392, '2,73 GBP')
+    t(42, 445, 'Descrição'); t(391, 445, 'Entrada'); t(467, 445, 'Saída'); t(537, 445, 'Valor')
+    t(42, 469, 'Pagamento para Loja Londres'); t(468, 469, '-10,00'); t(534, 469, '56,40')
+    t(42, 482, '5 de dezembro de 2026 | Transação: CARD-1', 8)
+    t(42, 510, 'Tarifa de serviços dos Investimentos de GBP'); t(468, 510, '-0,02'); t(534, 510, '66,40')
+    t(42, 523, '2 de dezembro de 2026 | Transação: ACCRUAL-1', 8)
+    t(44, 600, 'Ativo'); t(81, 600, 'Empresa de investimento'); c.save()
