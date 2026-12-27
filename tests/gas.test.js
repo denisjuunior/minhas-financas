@@ -573,3 +573,12 @@ test('Leva 7: setup atualiza as planilhas dos usuários e o lembrete diário vai
   assert.match(dele.body, /Aluguel do amigo/);
   assert.ok(!(g.__emails.find(e => e.to === 'denilson@exemplo.com') || { body: '' }).body.includes('Aluguel do amigo'), 'o do dono não traz a conta do amigo');
 });
+
+test('Leva 7.1: importação guarda a conta de antes e a data em que foi desfeita', () => {
+  const g = amb(); g.setup();
+  assert.deepEqual(JSON.parse(JSON.stringify(g.TABELAS.importacoes.slice(-2))), ['antes', 'estornada_em']);
+  const antes = JSON.stringify({ conta_id: 'cc', saldo: 1000, saldo_em: '2026-01-01' });
+  g.post({ token: 'T-OK', acao: 'push', ops: [{ tabela: 'importacoes', registro: { id: 'im1', conta_id: 'cc', banco: 'X', antes, estornada_em: '2026-12-27T14:00:00.000Z', atualizado_em: ts() } }] });
+  const im = g.post({ token: 'T-OK', acao: 'pull' }).dados.importacoes[0];
+  assert.equal(im.antes, antes); assert.equal(im.estornada_em, '2026-12-27T14:00:00.000Z');
+});
