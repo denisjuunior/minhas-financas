@@ -110,3 +110,41 @@ test('recorrentes: academia todo mês até cancelar, prevista no Comprometido e 
   assert.ok(!E.recorrenteAtiva(r, prox)); assert.ok(E.recorrenteAtiva(r, hoje));
   r.cancelada_em = prox + '-15'; assert.ok(E.recorrenteAtiva(r, prox)); assert.ok(!E.recorrenteAtiva(r, E.mesAdd(prox, 1)));
 });
+
+test('recorrente com reajuste em junho: jan–mai no valor antigo, de junho em diante no novo', () => {
+  const r = { id: 'c', nome: 'Convênio', valor: 500, mes_inicio: '2027-01', dia: 5, reajustes: JSON.stringify([{ mes: '2027-06', valor: 560 }]) };
+  assert.equal(E.valorRec(r, '2027-01'), 500); assert.equal(E.valorRec(r, '2027-05'), 500);
+  assert.equal(E.valorRec(r, '2027-06'), 560); assert.equal(E.valorRec(r, '2027-12'), 560);
+  assert.equal(E.compraDaRecorrente(r, '2027-07', 'k').valor, 560);
+});
+
+test('dar de presente: sai da dívida da pessoa e vira gasto seu na categoria', () => {
+  const db = { pessoas: [{ id: 'pi', nome: 'Irmã Exemplo' }], pessoa_lanc: [{ id: 'e', pessoa_id: 'pi', tipo: 'emprestei', valor: 40.9, data: '2027-01-05' }, { id: 'p', pessoa_id: 'pi', tipo: 'perdoei', valor: 40.9, data: '2027-01-06', categoria_id: 'cat-presentes', obs: 'Spotify' }] };
+  const d = E.devedores(db, '2027-01-31')[0];
+  assert.equal(d.total, 0); assert.equal(d.perdoado, 40.9);
+  assert.equal(E.gastosPorCategoria(db, '2027-01')['cat-presentes'], 40.9);
+  assert.equal(E.itensCategoria(db, '2027-01', 'cat-presentes')[0].origem, 'presente');
+  assert.equal(E.cobrancaMes(db, 'pi', '2027-01', '2027-01-31').aPagar, 0);
+});
+
+test('investimentos: saldo, rendimento e a parte do avô separada da sua', () => {
+  const db = { pessoas: [{ id: 'av', nome: 'Avô Exemplo' }], investimentos: [{ id: 'i1', nome: 'CDB 110%', tipo: 'cdb', taxa_aa: 12 }], invest_movs: [
+    { id: 'a', investimento_id: 'i1', data: '2026-12-01', tipo: 'aporte', valor: 6000, dono: 'eu' },
+    { id: 'b', investimento_id: 'i1', data: '2026-12-02', tipo: 'aporte', valor: 4000, dono: 'av' },
+    { id: 'c', investimento_id: 'i1', data: '2026-12-26', tipo: 'saldo', valor: 10100 }] };
+  const s = E.situacaoInvest(db, 'i1');
+  assert.equal(s.saldo, 10100); assert.equal(s.aplicado, 10000); assert.equal(s.rendimento, 100);
+  assert.equal(s.porDono.eu, 6060); assert.equal(s.porDono.av, 4040);
+  db.invest_movs.push({ id: 'd', investimento_id: 'i1', data: '2026-12-27', tipo: 'resgate', valor: 1000, dono: 'av' });
+  const c = E.carteira(db); assert.equal(c.total, 9100); assert.equal(c.meu, E.r2(9100 * 6000 / 9000)); assert.equal(c.terceiros, E.r2(9100 - c.meu));
+});
+
+test('previsão até dez/2027: aporta a sobra (não os meses no vermelho) e rende', () => {
+  const db = { config: [{ id: 'meta_invest_valor', valor: 50000 }, { id: 'taxa_ref_aa', valor: 12 }], investimentos: [{ id: 'i1', nome: 'Tesouro Selic', tipo: 'tesouro_selic' }], invest_movs: [{ id: 'a', investimento_id: 'i1', data: '2026-12-01', tipo: 'aporte', valor: 1000, dono: 'eu' }] };
+  const p = E.previsaoInvest(db, '2027-12', '2026-12-27');
+  assert.equal(p.serie.length, 13); assert.equal(p.serie[0].mes, '2026-12'); assert.equal(p.ate, '2027-12');
+  assert.equal(p.aportes, 0, 'sem receita cadastrada não há sobra para aportar');
+  assert.ok(p.final > 1000 && p.final < 1140, 'rende ~12% a.a. em 13 meses: ' + p.final);
+  assert.equal(p.taxaMeu, 12); assert.ok(p.pctMeta >= 2);
+  assert.equal(E.sugerirMov(db, { descricao: 'APLICACAO CDB', detalhe: '', valor: -500 }).tipo, 'investimento');
+});

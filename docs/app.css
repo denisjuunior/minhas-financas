@@ -391,3 +391,31 @@ details summary{list-style:none;cursor:pointer} details summary::-webkit-details
 .rec-v{font-size:16px;font-weight:600;white-space:nowrap}
 .etq.ambar{background:var(--ambar-claro);color:var(--ambar)}
 .rec-item .cc-nome b,.rec-item .cc-nome small{white-space:normal}
+/* Leva 6 — investimentos: plano e previsão */
+.plano{background:#fff;border:1px solid var(--linha);border-radius:var(--raio);padding:16px;display:flex;flex-direction:column;gap:12px;position:relative;overflow:hidden}
+.plano::before{content:"";position:absolute;inset:0 0 auto 0;height:80px;background:linear-gradient(180deg,var(--pri-claro),rgba(255,255,255,0));pointer-events:none}
+.pl-topo{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;position:relative}
+.pl-titulo{font-size:19px;font-weight:600;letter-spacing:-.02em;margin-top:2px}
+.pl-sub{font-size:12.5px;color:var(--suave);margin-top:3px} .pl-sub b{color:var(--pos)}
+.pl-barra{position:relative;height:10px;border-radius:6px;background:var(--fundo2);overflow:hidden}
+.pl-barra i{position:absolute;left:0;top:0;bottom:0;border-radius:6px}
+.pl-barra i.prev{background:repeating-linear-gradient(45deg,#B9D7C8 0 6px,#D6E8DE 6px 12px)} .pl-barra i.hoje{background:linear-gradient(90deg,#4F9A76,#1F5A45)}
+.pl-leg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11.5px;color:var(--suave)}
+.pl-leg i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.pl-leg i.hoje{background:#2F6B4F} .pl-leg i.prev{background:#B9D7C8}
+.pl-graf{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;height:170px;padding-top:18px}
+.pl-col{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}
+.pl-area{flex:1;width:100%;position:relative;display:block}
+.pl-area i{position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:min(70%,24px);border-radius:6px 6px 3px 3px;background:linear-gradient(180deg,#9CC7B1,#6FA88B);transform-origin:bottom;animation:hzSobe .7s cubic-bezier(.2,.8,.2,1) both}
+.pl-col.dest .pl-area i{background:linear-gradient(180deg,#4F9A76,#1F5A45)}
+.pl-col.sem .pl-area i{background:repeating-linear-gradient(0deg,#E2E1DC 0 4px,#EEEDE9 4px 8px)}
+.pl-area em{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(100% + 2px);font-style:normal;font-size:10px;font-weight:600;color:var(--pos);white-space:nowrap;opacity:0}
+.pl-col.dest .pl-area em{opacity:1;position:absolute;bottom:auto;top:-14px}
+.pl-mes{font-size:10.5px;color:var(--suave);display:flex;flex-direction:column;align-items:center;height:26px;line-height:1.1;text-transform:capitalize} .pl-mes small{font-size:9px;color:var(--cinza)}
+.pl-nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.pl-nums div{background:var(--fundo2);border-radius:12px;padding:8px 10px;display:flex;flex-direction:column;gap:2px}
+.pl-nums small{font-size:10.5px;color:var(--cinza)} .pl-nums b{font-size:15px;font-weight:600}
+.pl-nota{font-size:11.5px;color:var(--cinza);line-height:1.4}
+@media (min-width:700px){.pl-graf{height:180px;gap:8px}.pl-area em{opacity:1}}
+
+.pl-topo .btn{white-space:nowrap;flex:none}

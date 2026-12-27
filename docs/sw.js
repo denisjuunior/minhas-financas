@@ -1,6 +1,6 @@
 /* Minhas Finanças — service worker: abre na hora e funciona sem internet. Troque VERSAO e os ?v= a cada leva. */
-var VERSAO = 'mf-v30';
-var ARQUIVOS = ['./', 'index.html', 'app.css?v=30', 'config.js?v=30', 'engine.js?v=30', 'importar.js?v=30', 'store.js?v=30', 'app.js?v=30', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/favicon-32.png', 'icons/icon-512.png'];
+var VERSAO = 'mf-v31';
+var ARQUIVOS = ['./', 'index.html', 'app.css?v=31', 'config.js?v=31', 'engine.js?v=31', 'importar.js?v=31', 'store.js?v=31', 'app.js?v=31', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/favicon-32.png', 'icons/icon-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(VERSAO).then(function (c) { return c.addAll(ARQUIVOS); }).then(function () { return self.skipWaiting(); }));
 });
