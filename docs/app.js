@@ -1602,7 +1602,9 @@
     return '<button class="aviso azul caixa-aviso" data-a="abrirCaixa" id="avisoCaixa"><span>📥 <b>' + l.length + ' lançamento' + (l.length > 1 ? 's' : '') + '</b> esperando você' + (tot > 0 ? ' · ' + brl(tot) : '') + '</span><span>›</span></button>';
   }
   /* o cartão/conta é recalculado na tela: o que você já lançou com o mesmo final vale também para as pendentes */
-  function comDestino(c) { var d = E.destinoCaptura(S.db, c, hoje()); return Object.assign({}, c, { cartao_id: d.cartao_id || c.cartao_id || '', conta_id: d.conta_id || c.conta_id || '' }); }
+  function comDestino(c) { var d = E.destinoCaptura(S.db, c, hoje()), loja = c.loja;
+    if (!loja) { var relida = E.lerNotificacao(c.texto, c.titulo, c.app, c.recebida_em); loja = relida ? relida.loja : ''; }   // o que chegou antes de o leitor aprender o formato
+    return Object.assign({}, c, { loja: loja, cartao_id: d.cartao_id || c.cartao_id || '', conta_id: d.conta_id || c.conta_id || '' }); }
   function ondeCap(c0) { var c = comDestino(c0), k = c.cartao_id && porId('cartoes', c.cartao_id), ct = c.conta_id && porId('contas', c.conta_id); return k ? k.nome : ct ? (ct.apelido || ct.banco) : (c.banco ? c.banco + (c.final ? ' •••• ' + c.final : '') + ' — escolha ao lançar' : 'escolha ao lançar'); }
   function horaCap(c) { var t = Date.parse(c.recebida_em || ''); if (!t) return ''; var d = new Date(t), z = function (n) { return ('0' + n).slice(-2); }, dia = diaLocal(t); return (dia === hoje() ? 'hoje' : dia === ontemDe(hoje()) ? 'ontem' : E.dataBR(dia).slice(0, 5)) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()); }
   function telaCaixa() {
@@ -1620,7 +1622,7 @@
     l = l.filter(function (c) { return !noPar[c.id]; });
     if (!l.length) html += '<div class="vazio" id="caixaVazia">Nada esperando. O que chegar do celular (compras, Pix, SMS do banco) aparece aqui para você lançar com um toque.' + (E.num(cfg().captura_ok) ? '' : '<br><br><button class="btn sec peq" data-a="ir" data-t="captura">Configurar o celular</button>') + '</div>';
     html += '<div class="lista-cap" id="listaCaixa">' + l.map(function (c) {
-      var par = E.lancamentoParecido(S.db, c), sign = c.tipo === 'pix_recebido' || c.tipo === 'estorno' ? '+' : '';
+      c = comDestino(c); var par = E.lancamentoParecido(S.db, c), sign = c.tipo === 'pix_recebido' || c.tipo === 'estorno' ? '+' : '';
       return '<div class="cap" data-id="' + esc(c.id) + '"><div class="cap-top"><span class="cap-tipo">' + esc(TIPOS_CAP[c.tipo] || c.tipo) + '</span><span class="cap-hora">' + esc(horaCap(c)) + '</span></div>' +
         '<div class="cap-meio"><b class="cap-loja">' + esc(c.loja || E.resumoCaptura(c) || '(sem descrição)') + '</b><b class="num cap-valor' + (sign ? ' pos' : '') + '">' + sign + (c.moeda && c.moeda !== 'BRL' ? esc(E.fmtMoeda(c.valor, c.moeda)) : brl(c.valor)) + '</b></div>' +
         '<div class="cap-onde">' + esc(ondeCap(c)) + (c.data && c.data !== diaLocal(Date.parse(c.recebida_em || '') || Date.now()) ? ' · ' + E.dataBR(c.data) : '') + '</div>' +
@@ -2863,8 +2865,8 @@
         if (c.tipo === 'estorno') f.tipo = 'credito';
         if (c.moeda && c.moeda !== 'BRL') { f.moeda = c.moeda; f.valor_moeda_txt = brl(c.valor); var cot = E.cotacao(S.db, c.moeda); if (cot) f.cotacao_txt = fmtNum(cot); f.iof_txt = fmtNum(E.IOF_CARTAO_EXTERIOR); } else f.valor_txt = brl(c.valor);
         f._cat0 = f.categoria_id; abrirFolha('compra', f);
-      } else if (c.tipo === 'pix_recebido') abrirFolha('receita', Object.assign(base, { descricao: 'Pix de ' + (c.loja || ''), valor_txt: brl(c.valor), parte_txt: '100' }));
-      else abrirFolha('despesa', Object.assign(base, { descricao: (c.tipo === 'pix_enviado' ? 'Pix para ' : '') + (c.loja || ''), valor_txt: brl(c.valor), conta_id: c.conta_id || '', anexos: [] }));
+      } else if (c.tipo === 'pix_recebido') abrirFolha('receita', Object.assign(base, { descricao: ('Pix de ' + (c.loja || '')).trim().toLocaleUpperCase('pt-BR'), valor_txt: brl(c.valor), parte_txt: '100' }));
+      else abrirFolha('despesa', Object.assign(base, { descricao: ((c.tipo === 'pix_enviado' ? 'Pix para ' : '') + (c.loja || '')).trim().toLocaleUpperCase('pt-BR'), valor_txt: brl(c.valor), conta_id: c.conta_id || '', anexos: [] }));
     },
     verNoticia: function (d) { var x = (noticiasCfg().itens || [])[+d.i]; if (x) abrirFolha('noticia', { item: x }); },
     atualizarNoticias: function () { atualizarNoticias(true, false); },

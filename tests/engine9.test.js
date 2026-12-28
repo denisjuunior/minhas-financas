@@ -222,3 +222,8 @@ test('Leva 11.2: aprende o cartão pelo final da notificação já lançada', ()
   db.compras[0].cartao_id = 'a';
   assert.equal(E.destinoCaptura(db, nova, '2026-12-28').cartao_id, 'a', 'corrigiu o lançamento, aprende o certo');
 });
+
+test('Leva 11.3: Pix enviado "pra" alguém traz o nome', () => {
+  const r = E.lerNotificacao('Você enviou um Pix de R$ 5,00 pra FULANA DE TAL', 'Pix enviado', 'Bradesco', '2026-12-28');
+  assert.deepEqual([r.tipo, r.valor, r.loja], ['pix_enviado', 5, 'FULANA DE TAL']);
+});

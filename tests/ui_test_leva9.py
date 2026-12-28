@@ -43,7 +43,7 @@ try:
         pg.click('.cap[data-id="cp2"] [data-a="capLancar"]'); pg.wait_for_selector('#btnSalvar')
         pg.click('#btnSalvar'); pg.wait_for_timeout(300)
         r = pg.evaluate("(function(){ var d = MFStore.db.despesas[0]; return [d && d.conta_id, d && d.valor, d && d.descricao, MFStore.db.capturas.find(function(x){return x.id==='cp2'}).status]; })()")
-        ok(r == ['cnu', 80, 'Pix para PADARIA DO ZE', 'lancado'], 'Pix vira despesa da conta (%s)' % r)
+        ok(r == ['cnu', 80, 'PIX PARA PADARIA DO ZE', 'lancado'], 'Pix vira despesa da conta (%s)' % r)
         # ignorar
         pg.evaluate("MFApp.st.tela='caixa'; MFApp.render()"); pg.wait_for_timeout(150)
         pg.click('.cap[data-id="cp3"] [data-a="capIgnorar"]'); pg.wait_for_timeout(150)

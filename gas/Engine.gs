@@ -1522,7 +1522,7 @@
     // SMS do Bradesco: "... VALOR DE R$ 23,99 LOJA CIDADE~COMPOSTA." — a loja é o que vem depois do valor
     var br = /bradesco cartoes/.test(sa) && /valor de (?:R\$|US\$) ?[\d.,]+ (.+?)(?: [^ ]*~[^ ]*)?\.?$/i.exec(t);
     if (br) loja = limpa(br[1]);
-    else if (tipo === 'pix_enviado') { var mp = /\bpara\s+(?:o |a )?((?:[^.,\n]|\.(?=\S)){2,60})/i.exec(t); if (mp) loja = limpa(mp[1]); }
+    else if (tipo === 'pix_enviado') { var mp = /\b(?:para|pra|pro)\s+(?:o |a )?((?:[^.,\n]|\.(?=\S)){2,60})/i.exec(t); if (mp) loja = limpa(mp[1]); }
     else if (tipo === 'pix_recebido') { var mr = /\bde\s+(?!R\$)([A-ZÀ-Ú][^.,\n]{1,60})/.exec(t.slice(mv.index + mv[0].length)) || /\b(?:de|por)\s+(?!R\$)([A-ZÀ-Ú][^.,\n]{1,60})/.exec(t); if (mr) loja = limpa(mr[1]); }
     if (!br && !loja && tipo !== 'pix_recebido') {
       var re = /\bem\s+(?!\d{1,2}\/\d{1,2})(?!seu\b)(?!sua\b)(?!R\$)((?:[^,.;!\n]|\.(?=\S)){2,60})/gi, m;
