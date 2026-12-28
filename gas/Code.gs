@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.30.0';
+var VERSAO_API = '1.31.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -58,7 +58,7 @@ var TABELAS = {
   // Leva 5.2 — rodízio (assinatura dividida: cada mês um paga; sequencia: JSON ['eu', pessoa_id, …])
   rodizios:          ['id', 'nome', 'valor', 'dia', 'mes_inicio', 'sequencia', 'cartao_id', 'loja', 'categoria_id', 'ativo', 'obs', 'atualizado_em', 'excluido'],
   // Leva 5.3 — compras recorrentes (todo mês até cancelar): academia, celular, convênio, clubes…
-  recorrentes:       ['id', 'nome', 'valor', 'dia', 'mes_inicio', 'cancelada_em', 'cartao_id', 'conta_id', 'loja', 'categoria_id', 'ir_tipo', 'ir_prestador', 'ir_doc', 'obs', 'atualizado_em', 'excluido', 'reajustes', 'cobranca'],
+  recorrentes:       ['id', 'nome', 'valor', 'dia', 'mes_inicio', 'cancelada_em', 'cartao_id', 'conta_id', 'loja', 'categoria_id', 'ir_tipo', 'ir_prestador', 'ir_doc', 'obs', 'atualizado_em', 'excluido', 'reajustes', 'cobranca', 'itens'],
   // Leva 6 — investimentos (Tesouro, CDB, títulos) e seus movimentos (aporte, resgate, saldo atualizado), com o dono do dinheiro
   investimentos:     ['id', 'nome', 'tipo', 'instituicao', 'conta_id', 'indexador', 'taxa_aa', 'vencimento', 'liquidez', 'encerrado', 'obs', 'atualizado_em', 'excluido', 'cnpj', 'regime_ir'],
   invest_movs:       ['id', 'investimento_id', 'data', 'tipo', 'valor', 'dono', 'obs', 'mov_id', 'atualizado_em', 'excluido'],

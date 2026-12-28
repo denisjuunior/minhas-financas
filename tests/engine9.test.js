@@ -227,3 +227,19 @@ test('Leva 11.3: Pix enviado "pra" alguém traz o nome', () => {
   const r = E.lerNotificacao('Você enviou um Pix de R$ 5,00 pra FULANA DE TAL', 'Pix enviado', 'Bradesco', '2026-12-28');
   assert.deepEqual([r.tipo, r.valor, r.loja], ['pix_enviado', 5, 'FULANA DE TAL']);
 });
+
+test('Leva 12: conta dividida em itens, paga no cartão com juros ou na conta', () => {
+  const itens = JSON.stringify([{ nome: 'Celular', categoria_id: 'cat-a', valor: 90 }, { nome: 'Internet', categoria_id: 'cat-b', valor: 120 }, { nome: 'TV', categoria_id: 'cat-a', valor: 80 }]);
+  const item = { origem: 'recorrente', recorrente_id: 'r1', mes: '2027-01', descricao: 'Operadora · jan/27', valor: 290, vencimento: '2027-01-10', categoria_id: 'cat-a', itens };
+  const ids = { conta: 'p', compra: 'k', juros: 'j', despesa: 'd' };
+  const q = E.quitacao(item, { forma: 'cartao', cartao_id: 'c', valor_pago: 310, data: '2027-01-08' }, ids);
+  assert.equal(q.compras.length, 2); assert.equal(q.compras[0].valor, 290); assert.equal(q.compras[1].valor, 20);
+  assert.deepEqual(JSON.parse(q.compras[0].rateio), [{ categoria_id: 'cat-a', valor: 170 }, { categoria_id: 'cat-b', valor: 120 }]);
+  assert.match(q.compras[0].obs, /Internet 120,00/);
+  const c = E.quitacao(item, { forma: 'conta', conta_id: 'x', data: '2027-01-08' }, ids);
+  const l = [c.despesa].concat(c.despesasExtra);
+  assert.deepEqual(l.map(d => [d.valor, d.categoria_id]), [[90, 'cat-a'], [120, 'cat-b'], [80, 'cat-a']]);
+  assert.equal(new Set(l.map(d => d.id)).size, 3);
+  assert.equal(E.itensNoTotal(itens, 300).reduce((s, p) => s + p.valor, 0), 300);
+  assert.equal(JSON.parse(E.compraDaRecorrente({ id: 'r1', nome: 'Operadora', valor: 290, dia: 10, itens }, '2027-01', 'z').rateio).length, 2);
+});
