@@ -196,3 +196,19 @@ test('Leva 11: Pix que saiu do Bradesco e entrou no Santander é transferência 
   assert.equal(E.paresTransferencia([l[0], Object.assign({}, l[1], { recebida_em: '2026-12-27T19:30:00Z' })]).length, 0, 'mais de 15 min: não junta');
   assert.equal(E.resumoCaptura({ texto: 'Você recebeu um Pix de R$ 0,01' }), 'Você recebeu um Pix de R$ 0,01');
 });
+
+test('Leva 11.1: SMS do Bradesco, cópia da notificação e filtro de notícias', () => {
+  const sms = E.lerNotificacao('BRADESCO CARTOES: COMPRA APROVADA NO CARTAO FINAL 1234 EM 27/12/2026 20:11. VALOR DE R$ 23,99 42GooglePlayBR SAO~PAULO.', 'Bradesco Cartões', 'Mensagens', '2026-12-27');
+  assert.equal(sms.loja, '42GooglePlayBR'); assert.equal(sms.valor, 23.99); assert.equal(sms.final, '1234'); assert.equal(sms.tipo, 'compra');
+  const c = (id, extra) => Object.assign({ id, tipo: 'pix_recebido', valor: 0.01, banco: 'Santander', texto: 'PIX recebido', recebida_em: '2026-12-27T18:28:00Z' }, extra);
+  assert.deepEqual(E.capturasPendentes({ capturas: [c('a1'), c('a2')] }).map(x => x.id), ['a1'], 'duas cópias: uma só');
+  assert.equal(E.capturasPendentes({ capturas: [c('a1', { status: 'lancado' }), c('a2')] }).length, 0, 'cópia de uma já tratada não volta');
+  assert.equal(E.capturasPendentes({ capturas: [c('a1'), c('a2', { recebida_em: '2026-12-27T20:00:00Z' })] }).length, 2, 'horas depois é outra');
+  const rel = (titulo, bancos) => { const k = E.classificarNoticiaFin(titulo, '', bancos || []); return E.noticiaRelevante({ titulo, tipo: k.tipo }); };
+  assert.equal(rel('Mais de 77 mil contribuintes pagaram IPTU de Porto Alegre com desconto', ['Porto']), false);
+  assert.equal(rel('FC Porto x Nacional: Dragões procuram manter invencibilidade na Liga', ['Porto']), false);
+  assert.equal(rel('Bradesco anuncia novo diretor', ['Bradesco']), false);
+  assert.equal(rel('Porto Bank dá cashback no cartão', ['Porto']), true);
+  assert.deepEqual(E.classificarNoticiaFin('Desconto em Porto Alegre', '', ['Porto']).bancos, []);
+  assert.deepEqual(E.bancosDoApp({ cartoes: [{ nome: 'Porto Visa' }], contas: [] }), ['Porto']);
+});

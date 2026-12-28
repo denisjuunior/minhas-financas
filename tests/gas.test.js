@@ -29,8 +29,8 @@ function criarAmbiente(opts = {}) {
     console,
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
     CacheService: { getScriptCache: () => ({ get: k => cacheMem[k] || null, put: (k, v) => { cacheMem[k] = v; } }) },
-    Utilities: { base64EncodeWebSafe: b => Buffer.from(b).toString('base64url'), computeDigest: (_, s) => require('crypto').createHash('sha256').update(s).digest(),
-      DigestAlgorithm: { SHA_256: 'sha256' }, getUuid: () => require('crypto').randomUUID(), base64Decode: b => Buffer.from(b, 'base64'), newBlob: (bytes, mime, nome) => ({ bytes, mime, nome }), formatDate: (d, tz, f) => f.includes('HH') ? d.toISOString() : d.toISOString().slice(0, 10) },
+    Utilities: { computeHmacSha256Signature: (s, k) => require('crypto').createHmac('sha256', k).update(s).digest(), base64DecodeWebSafe: s => Buffer.from(s, 'base64url'), base64EncodeWebSafe: b => Buffer.from(b).toString('base64url'), computeDigest: (_, s) => require('crypto').createHash('sha256').update(s).digest(),
+      DigestAlgorithm: { SHA_256: 'sha256' }, getUuid: () => require('crypto').randomUUID(), base64Decode: b => Buffer.from(b, 'base64'), newBlob: (bytes, mime, nome) => ({ bytes, mime, nome, getDataAsString: () => Buffer.from(bytes).toString('utf8') }), formatDate: (d, tz, f) => f.includes('HH') ? d.toISOString() : d.toISOString().slice(0, 10) },
     UrlFetchApp: { fetchAll: function (reqs) { (ctx.__fetchAll = ctx.__fetchAll || []).push(reqs.map(r => r.url)); return reqs.map(r => this.fetch(r.url, r)); }, fetch: (url, o) => {
       if (/news\.google\.com/.test(url)) { (ctx.__rss = ctx.__rss || []).push(url); const x = opts.rss ? opts.rss(url) : '<rss><channel></channel></rss>'; return { getResponseCode: () => 200, getContentText: () => x }; }
       if (/awesomeapi|frankfurter|er-api/.test(url)) { (ctx.__cot = ctx.__cot || []).push(url); const r = opts.cot ? opts.cot(url) : { USDBRL: { bid: '5.4321', create_date: '2026-12-26 10:00:00' }, EURBRL: { bid: '6.10', create_date: '2026-12-26 10:00:00' }, GBPBRL: { bid: '7.2', create_date: '2026-12-26' } };
@@ -715,4 +715,14 @@ test('Leva 11: promoções dos seus bancos pelo Google Notícias (RSS), com tipo
   assert.equal(r.itens[1].tipo, 'investimento');
   const n = g.__rss.length; g.post({ token: 'T-OK', acao: 'noticias_fin', bancos: ['Bradesco', 'Santander'] });
   assert.equal(g.__rss.length, n, 'segunda vez vem do cache'); g.post({ token: 'T-OK', acao: 'noticias_fin', bancos: ['Bradesco', 'Santander'], forcar: true }); assert.ok(g.__rss.length > n, 'Atualizar força');
+});
+
+test('Leva 11.1: sessão longa assinada pelo servidor entra sem o token do Google', () => {
+  const g = amb();
+  const s = g.novaSessao_('denilson@exemplo.com');
+  assert.ok(s.exp > Date.now() + 80 * 864e5);
+  assert.equal(g.verificarLogin_(s.token), 'denilson@exemplo.com');
+  assert.throws(() => g.verificarLogin_(s.token.slice(0, -2) + 'xx'), /Sessão/);
+  g.__props.EMAILS_PERMITIDOS = 'outro@exemplo.com';
+  assert.throws(() => g.verificarLogin_(s.token), /não tem acesso/);
 });

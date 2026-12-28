@@ -1519,9 +1519,12 @@
     if (!tipo) return null;
     var mf = /(?:final|terminad[oa] em|\*{2,4}|x{2,4})\s*(\d{4})\b/i.exec(t), final = mf ? mf[1] : '';
     var loja = '', limpa = function (x) { return String(x || '').replace(/\s+(no|com|para|pelo|pela|do|da|via|usando)\s+(seu\s+|o\s+)?(cartao|cartão|app|aplicativo).*$/i, '').replace(/\s+(as|às)\s+\d{1,2}[:h]\d{2}.*$/i, '').replace(/\s+em\s+\d{2}\/\d{2}.*$/i, '').replace(/[.,;:!]+$/, '').replace(/\s{2,}/g, ' ').trim().slice(0, 60); };
-    if (tipo === 'pix_enviado') { var mp = /\bpara\s+(?:o |a )?((?:[^.,\n]|\.(?=\S)){2,60})/i.exec(t); if (mp) loja = limpa(mp[1]); }
+    // SMS do Bradesco: "... VALOR DE R$ 23,99 LOJA CIDADE~COMPOSTA." — a loja é o que vem depois do valor
+    var br = /bradesco cartoes/.test(sa) && /valor de (?:R\$|US\$) ?[\d.,]+ (.+?)(?: [^ ]*~[^ ]*)?\.?$/i.exec(t);
+    if (br) loja = limpa(br[1]);
+    else if (tipo === 'pix_enviado') { var mp = /\bpara\s+(?:o |a )?((?:[^.,\n]|\.(?=\S)){2,60})/i.exec(t); if (mp) loja = limpa(mp[1]); }
     else if (tipo === 'pix_recebido') { var mr = /\bde\s+(?!R\$)([A-ZÀ-Ú][^.,\n]{1,60})/.exec(t.slice(mv.index + mv[0].length)) || /\b(?:de|por)\s+(?!R\$)([A-ZÀ-Ú][^.,\n]{1,60})/.exec(t); if (mr) loja = limpa(mr[1]); }
-    if (!loja && tipo !== 'pix_recebido') {
+    if (!br && !loja && tipo !== 'pix_recebido') {
       var re = /\bem\s+(?!\d{1,2}\/\d{1,2})(?!seu\b)(?!sua\b)(?!R\$)((?:[^,.;!\n]|\.(?=\S)){2,60})/gi, m;
       while ((m = re.exec(t))) { var c0 = limpa(m[1]); if (c0 && !/^(\d|seu |sua |cartao|cartão|conta)/i.test(c0)) { loja = c0; break; } }
       if (!loja) { var depois = t.slice(mv.index + mv[0].length).replace(/^[\s,.:;-]+/, ''); var md = /^(?:em\s+)?([A-Z0-9*][A-Z0-9 *&.'\/-]{2,50})/.exec(depois); if (md) loja = limpa(md[1]); }
@@ -1568,7 +1571,17 @@
     var t = Date.parse(nova.recebida_em || '') || 0;
     return (lista || []).find(function (c) { return vivo(c) && num(c.valor) === num(nova.valor) && c.tipo === nova.tipo && (!c.final || !nova.final || c.final === nova.final) && Math.abs((Date.parse(c.recebida_em || '') || 0) - t) <= 10 * 60000; }) || null;
   }
-  function capturasPendentes(db) { return (db.capturas || []).filter(function (c) { return vivo(c) && (c.status || 'pendente') === 'pendente'; }).sort(function (a, b) { return String(b.recebida_em).localeCompare(String(a.recebida_em)); }); }
+  function mesmaNotificacao(a, b) {
+    var tx = function (c) { return String(c.texto || '').replace(/\s+/g, ' ').trim(); };
+    return tx(a) !== '' && tx(a) === tx(b) && a.tipo === b.tipo && num(a.valor) === num(b.valor) && String(a.banco || '') === String(b.banco || '') && Math.abs((Date.parse(a.recebida_em || '') || 0) - (Date.parse(b.recebida_em || '') || 0)) <= 10 * 60000;
+  }
+  function capturasPendentes(db) {
+    var todas = (db.capturas || []).filter(vivo), pend = function (c) { return (c.status || 'pendente') === 'pendente'; };
+    return todas.filter(function (c) {
+      // cópia de uma já tratada, ou de outra pendente que veio antes: esconde
+      return pend(c) && !todas.some(function (o) { return o.id !== c.id && mesmaNotificacao(o, c) && (!pend(o) || String(o.id) < String(c.id)); });
+    }).sort(function (a, b) { return String(b.recebida_em).localeCompare(String(a.recebida_em)); });
+  }
   /** Já tem lançamento parecido? (mesmo valor, até 2 dias de diferença, mesmo cartão/conta se souber) */
   function lancamentoParecido(db, cap) {
     var perto = function (d) { return valida(d) && Math.abs(diasAte(cap.data, d)) <= 2; }, v = num(cap.valor);
@@ -1908,8 +1921,8 @@
   }
 
   /* ---------------- Leva 11: barra de promoções dos seus bancos e cartões ---------------- */
-  var MARCAS_BANCO = [['Banco do Brasil', /banco do brasil|\bbb\b|ourocard/i], ['Bradesco', /bradesco/i], ['Itaú', /ita[uú]/i], ['Santander', /santander/i], ['Caixa', /\bcaixa\b/i],
-    ['Mercado Pago', /mercado ?pago/i], ['Nubank', /nubank|\bnu\b/i], ['Inter', /banco inter|\binter\b/i], ['C6 Bank', /\bc6\b/i], ['American Express', /american express|\bamex\b/i], ['Porto', /porto ?seguro|portoseg|\bporto\b/i],
+  var MARCAS_BANCO = [['Banco do Brasil', /banco do brasil|\bbb\b|ourocard/i], ['Bradesco', /bradesco/i], ['Itaú', /ita[uú]/i], ['Santander', /santander/i], ['Caixa', /[Cc]aixa [Ee]con[ôo]mica|(?<!de |em |no |do )\bCaixa\b(?! d[eo]\b)/],
+    ['Mercado Pago', /mercado ?pago/i], ['Nubank', /nubank|\bnu\b/i], ['Inter', /banco inter|\binter\b/i], ['C6 Bank', /\bc6\b/i], ['American Express', /american express|\bamex\b/i], ['Porto', /porto ?bank|porto seguro (?:bank|cart|seguros)|cart[aã]o (?:de cr[ée]dito )?porto\b|portoseg\b/i],
     ['Wise', /\bwise\b/i], ['XP', /\bxp\b/i], ['BTG', /\bbtg\b/i], ['PicPay', /picpay/i], ['Sicoob', /sicoob/i], ['Sicredi', /sicredi/i], ['Neon', /\bneon\b/i], ['PagBank', /pagbank|pagseguro/i], ['Next', /\bnext\b/i],
     ['Livelo', /livelo/i], ['Esfera', /esfera/i], ['Méliuz', /m[ée]liuz/i], ['Smiles', /smiles/i], ['LATAM Pass', /latam pass/i], ['Azul Fidelidade', /azul fidelidade|tudoazul/i], ['AAdvantage', /aadvantage/i]];
   /** Os bancos e cartões que você tem no app (nomes de marca, para buscar notícias e destacar as suas). */
@@ -1918,7 +1931,8 @@
     (db.cartoes || []).filter(vivo).forEach(function (c) { txt.push(c.nome || '', c.banco || '', c.emissor || ''); });
     (db.contas || []).filter(vivo).forEach(function (c) { txt.push(c.banco || '', c.apelido || ''); });
     var t = txt.join(' | '), out = [];
-    MARCAS_BANCO.forEach(function (m) { if (m[1].test(t) && out.indexOf(m[0]) < 0) out.push(m[0]); });
+    var NO_APP = { Porto: /\bporto\b|portoseg/i, Caixa: /\bcaixa\b/i };   // no nome do cartão/conta basta a palavra; na notícia, não
+    MARCAS_BANCO.forEach(function (m) { if ((NO_APP[m[0]] || m[1]).test(t) && out.indexOf(m[0]) < 0) out.push(m[0]); });
     return out;
   }
   var TIPOS_NOT = { cashback: 'Cashback', investimento: 'Investimento', pontos: 'Pontos e milhas', compras: 'Compras e descontos', cartao: 'Cartão', promocao: 'Promoção', noticia: 'Notícia' };
@@ -1934,6 +1948,13 @@
     var meus = (bancos || []).filter(function (b) { var m = MARCAS_BANCO.find(function (x) { return x[0] === b; }); return m ? m[1].test(titulo + ' ' + resumo) : semAcento(titulo + ' ' + resumo).indexOf(semAcento(b)) >= 0; });
     return { tipo: tipo, bancos: meus };
   }
+  /** Só promoção/oportunidade de banco, cartão, pontos ou investimento: fora futebol, IPTU, loteria e notícia geral. */
+  function noticiaRelevante(x) {
+    var t = semAcento((x.titulo || '') + ' ' + (x.resumo || '')).toLowerCase();
+    if (x.tipo === 'noticia') return false;
+    if (/\biptu\b|\bipva\b|futebol|\bfc\b|campeonato|brasileirao|libertadores|rodada|porto alegre|porto velho|loteria|mega.?sena|concurso publico|prefeitura|policia|vestibular/.test(t)) return false;
+    return /cartao|cartoes|banco|bank|cashback|pontos|milhas|\bcdb\b|\blci\b|\blca\b|tesouro|\bcdi\b|anuidade|\bpix\b|credito|fatura|livelo|esfera|smiles|latam|tudoazul|mercado pago|nubank|bradesco|itau|santander|investi|meliuz/.test(t);
+  }
   /** Para a barra: as mais novas (até 10 dias), as dos seus bancos e as de oportunidade primeiro. */
   function itensBarraNoticias(cfgNot, hoje, n) {
     var lista = ((cfgNot && cfgNot.itens) || []).filter(function (x) { return x.titulo && (!x.data || diasAte(x.data, hoje) <= 10); });
@@ -1948,7 +1969,7 @@
 
   return {
     pad: pad, num: num, bool: bool, vivo: vivo, r2: r2, json: json,
-    freioMes: freioMes, freioDaCompra: freioDaCompra, resumoSemanal: resumoSemanal, contextoConselho: contextoConselho, emailLembrete: emailLembrete, emailResumoSemanal: emailResumoSemanal, parcelasConta: parcelasConta, APP_URL_PADRAO: APP_URL_PADRAO, lerNotificacao: lerNotificacao, destinoCaptura: destinoCaptura, capturaRepetida: capturaRepetida, capturasPendentes: capturasPendentes, lancamentoParecido: lancamentoParecido, bancoDoTexto: bancoDoTexto, planoDividas: planoDividas, dividasParaPlano: dividasParaPlano,
+    freioMes: freioMes, freioDaCompra: freioDaCompra, resumoSemanal: resumoSemanal, contextoConselho: contextoConselho, emailLembrete: emailLembrete, emailResumoSemanal: emailResumoSemanal, parcelasConta: parcelasConta, APP_URL_PADRAO: APP_URL_PADRAO, lerNotificacao: lerNotificacao, destinoCaptura: destinoCaptura, capturaRepetida: capturaRepetida, capturasPendentes: capturasPendentes, lancamentoParecido: lancamentoParecido, noticiaRelevante: noticiaRelevante, bancoDoTexto: bancoDoTexto, planoDividas: planoDividas, dividasParaPlano: dividasParaPlano,
     hojeISO: hojeISO, mesDe: mesDe, mesAdd: mesAdd, mesesEntre: mesesEntre, mesBR: mesBR, dataBR: dataBR, valida: valida,
     brl: brl, lerBRL: lerBRL, mascara: mascara, pct: pct, configObj: configObj,
     tabelaVigente: tabelaVigente, progressiva: progressiva, previdencia: previdencia, irpf: irpf, redutor: redutor,

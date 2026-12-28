@@ -1636,7 +1636,7 @@
   }
   /* ------------------------------------------------------------ Leva 11: barra de promoções dos seus bancos e cartões */
   var TK_COR = { cashback: ['#2F9E6E', '#fff'], investimento: ['#2D5A84', '#fff'], pontos: ['#6C4BC4', '#fff'], compras: ['#E8A33D', '#1B1B1B'], cartao: ['#3F4A55', '#fff'], promocao: ['#C25B3A', '#fff'], noticia: ['#7D8790', '#fff'] };
-  function noticiasCfg() { var r = porId('config', 'noticias_fin'); if (!r || !E.vivo(r)) return { itens: [] }; try { return JSON.parse(r.valor) || { itens: [] }; } catch (e) { return { itens: [] }; } }
+  function noticiasCfg() { var r = porId('config', 'noticias_fin'); if (!r || !E.vivo(r)) return { itens: [] }; try { var j = JSON.parse(r.valor) || { itens: [] }; j.itens = (j.itens || []).filter(E.noticiaRelevante); return j; } catch (e) { return { itens: [] }; } }
   function atualizarNoticias(forcar, silencioso) {
     if (st.notBuscando) return Promise.resolve(null);
     st.notBuscando = true; st.notTentou = Date.now(); if (!silencioso) render();
@@ -1679,7 +1679,7 @@
     var html = '<main class="tela"><div class="titulo"><button class="icone" data-a="ir" data-t="mes" aria-label="Voltar">' + ic('voltar', 18) + '</button><h1>Promoções</h1></div>';
     html += '<p class="suave" style="font-size:13.5px;line-height:1.55;margin:0">Promoções, cashback, pontos e oportunidades de investimento dos bancos e cartões que você tem no app' + (c.bancos && c.bancos.length ? ' (' + esc(c.bancos.join(', ')) + ')' : '') + '. Toque para ver a prévia e abrir o site.</p>';
     if (!nuvem) html += '<div class="aviso ambar"><span>Precisa da nuvem ligada: quem busca as notícias é o servidor.</span></div>';
-    html += '<div class="acoes"><button class="btn sec peq" data-a="atualizarNoticias" id="btnAtualizarNot">' + (st.notBuscando ? 'Buscando…' : 'Atualizar') + '</button>' + (c.coletado_em ? '<small class="suave" style="font-size:12px;align-self:center">atualizado ' + esc(E.dataBR(String(c.coletado_em).slice(0, 10))) + ' ' + esc(String(new Date(c.coletado_em).toTimeString()).slice(0, 5)) + '</small>' : '') + '</div>';
+    html += '<div class="acoes"><button class="btn sec peq" data-a="atualizarNoticias" id="btnAtualizarNot">' + (st.notBuscando ? 'Buscando…' : 'Atualizar') + '</button>' + (c.coletado_em ? '<small class="suave" style="font-size:12px;align-self:center">atualizado ' + esc(E.dataBR(diaLocal(Date.parse(c.coletado_em)))) + ' ' + esc(String(new Date(c.coletado_em).toTimeString()).slice(0, 5)) + '</small>' : '') + '</div>';
     var tipos = {}; todos.forEach(function (x) { tipos[x.tipo] = (tipos[x.tipo] || 0) + 1; });
     html += '<div class="chips" id="filtroNot"><button class="chip ' + (!f ? 'on' : '') + '" data-a="notFiltro" data-v="">Tudo (' + todos.length + ')</button>' + Object.keys(E.TIPOS_NOT).filter(function (k) { return tipos[k]; }).map(function (k) { return '<button class="chip ' + (f === k ? 'on' : '') + '" data-a="notFiltro" data-v="' + k + '">' + esc(E.TIPOS_NOT[k]) + ' (' + tipos[k] + ')</button>'; }).join('') + '</div>';
     var meus = {}; todos.forEach(function (x) { (x.bancos || []).forEach(function (n) { meus[n] = 1; }); });

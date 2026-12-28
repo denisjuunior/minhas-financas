@@ -12,7 +12,7 @@
  *   (levas futuras: GEMINI_KEY, ANTHROPIC_KEY — nunca no código)
  */
 
-var VERSAO_API = '1.29.0';
+var VERSAO_API = '1.30.0';
 var PASTA_PAI_PADRAO = '1CTGcH6iUfOkiI-dJ5kz1sSyXjuVABr4v';   // pasta pai no Drive: planilha e todas as subpastas ficam dentro dela
 
 // colunas novas entram SEMPRE no fim da lista (a planilha existente continua válida)
@@ -104,6 +104,7 @@ function doPost(e) {
     var req = lerPedido_(e);
     if (req.acao === 'captura') return json_(capturaRecebida_(req));   // Leva 9: vem do celular (MacroDroid/Atalhos), com a chave de captura, sem login Google
     var email = verificarLogin_(req.token);
+    var sessao = novaSessao_(email);
     CTX_ = contexto_(email);   // Leva 7: cada usuário tem a sua planilha e a sua pasta
     if (!CTX_.principal && req.acao === 'pull') marcarAcesso_(email);
     var r;
@@ -129,6 +130,7 @@ function doPost(e) {
     else if (req.acao === 'lembrete_agora') r = lembretesDiarios();
     else throw erro_('acao_invalida', 'Ação desconhecida: ' + req.acao + '. O servidor pode estar desatualizado.');
     r.ok = true;
+    r.sessao = sessao;   // o app passa a usar isto no lugar do token do Google (que vence em 1h)
     r.conta = { email: CTX_.email, nome: CTX_.nome, dono: CTX_.dono, principal: CTX_.principal };
     r.agora = agoraISO_();
     r.versao = VERSAO_API;   // o app compara com o API_MIN dele e avisa "Atualize o servidor"
@@ -180,9 +182,10 @@ function capturaRecebida_(req) {
     var agora = new Date().toISOString(), hoje = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
     var l = MFEngine.lerNotificacao(texto, titulo, app, hoje);
     if (!l) return { ok: true, ignorada: true, versao: VERSAO_API };   // não é lançamento (código, propaganda…): nem guarda
+    LockService.getScriptLock().waitLock(20000);   // duas cópias ao mesmo tempo não passam juntas pela checagem de repetida
     var db = pull_('').dados, nova = { recebida_em: agora, valor: l.valor, tipo: l.tipo, final: l.final };
     var rep = MFEngine.capturaRepetida(db.capturas || [], nova);
-    if (rep) return { ok: true, repetida: true, id: rep.id, versao: VERSAO_API };
+    if (rep) { LockService.getScriptLock().releaseLock(); return { ok: true, repetida: true, id: rep.id, versao: VERSAO_API }; }
     var dest = MFEngine.destinoCaptura(db, l, hoje);
     var reg = { id: 'cp_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), recebida_em: agora, origem: String(req.origem || (req.de ? 'sms' : 'app')).slice(0, 20), app: app, titulo: titulo, texto: texto,
       valor: l.valor, moeda: l.moeda, tipo: l.tipo, final: l.final, loja: l.loja, data: l.data, banco: l.banco, cartao_id: dest.cartao_id, conta_id: dest.conta_id, status: 'pendente', lancamento_id: '', atualizado_em: agora };
@@ -199,8 +202,30 @@ function agoraISO_() { return new Date().toISOString(); }
 
 // ---------------------------------------------------------------- login (só o seu e-mail)
 
+var SESSAO_DIAS_ = 90;
+/* Sessão do app: e-mail + validade assinados com um segredo que só o servidor tem (criado sozinho).
+   Renova a cada uso. Para derrubar todos os aparelhos, apague a propriedade SESSAO_SEGREDO. */
+function segredoSessao_() {
+  var p = PropertiesService.getScriptProperties(), s = p.getProperty('SESSAO_SEGREDO');
+  if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('SESSAO_SEGREDO', s); }
+  return s;
+}
+function assinar_(corpo) { return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(corpo, segredoSessao_())); }
+function novaSessao_(email) {
+  var exp = Date.now() + SESSAO_DIAS_ * 864e5, corpo = 'mfs.' + Utilities.base64EncodeWebSafe(email) + '.' + exp;
+  return { token: corpo + '.' + assinar_(corpo), exp: exp };
+}
+function lerSessao_(token) {
+  var p = String(token).split('.');
+  if (p.length !== 4 || assinar_(p.slice(0, 3).join('.')) !== p[3] || Number(p[2]) < Date.now()) throw erro_('login_invalido', 'Sessão vencida. Entre de novo.');
+  var email = Utilities.newBlob(Utilities.base64DecodeWebSafe(p[1])).getDataAsString();
+  if (!temAcesso_(email)) throw erro_('sem_permissao', 'O e-mail ' + email + ' não tem acesso.');
+  return email;
+}
+
 function verificarLogin_(token) {
   if (!token) throw erro_('sem_login', 'Entre com a sua conta Google.');
+  if (String(token).indexOf('mfs.') === 0) return lerSessao_(token);
   var props = PropertiesService.getScriptProperties();
   var cache = CacheService.getScriptCache();
   var chave = 'tk_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token)).substring(0, 43);
@@ -968,11 +993,12 @@ function lerFeed_(xml) {
 }
 function gnews_(q, dias) { return 'https://news.google.com/rss/search?q=' + encodeURIComponent(q + ' when:' + (dias || 10) + 'd').replace(/%20/g, '+') + '&hl=pt-BR&gl=BR&ceid=BR:pt-419'; }
 /** As buscas: promoções dos bancos/cartões que você tem + cashback, investimentos de renda fixa e cartões em geral. */
+var BUSCA_BANCO_ = { Porto: 'Porto Bank', Caixa: 'Caixa Econômica', Inter: 'Banco Inter', Next: 'banco Next', Neon: 'banco Neon' };
 function feedsFin_(bancos) {
   var out = [], nomes = (bancos || []).map(function (b) { return String(b).replace(/["()]/g, '').trim(); }).filter(function (b) { return b.length > 1; }).slice(0, 24);
   for (var i = 0; i < nomes.length; i += 6) {
     var g = nomes.slice(i, i + 6);
-    out.push(['Seus bancos: ' + g.join(', '), gnews_('(' + g.map(function (n) { return '"' + n + '"'; }).join(' OR ') + ') (promoção OR cashback OR desconto OR pontos OR anuidade OR benefício OR oferta OR bônus)', 10)]);
+    out.push(['Seus bancos: ' + g.join(', '), gnews_('(' + g.map(function (n) { return '"' + (BUSCA_BANCO_[n] || n) + '"'; }).join(' OR ') + ') (promoção OR cashback OR desconto OR pontos OR anuidade OR benefício OR oferta OR bônus)', 10)]);
   }
   out.push(['Cashback', gnews_('(cashback OR "dinheiro de volta") (cartão OR banco OR conta OR Pix)', 7)]);
   out.push(['Renda fixa', gnews_('(CDB OR "Tesouro Direto" OR LCI OR LCA) (taxa OR "do CDI" OR rende OR oportunidade OR promocional)', 7)]);
@@ -981,7 +1007,7 @@ function feedsFin_(bancos) {
 }
 function noticiasFin_(req) {
   var bancos = (req.bancos || []).slice(0, 24).map(function (x) { return String(x).slice(0, 40); });
-  var cache = CacheService.getScriptCache(), chave = 'not_fin_' + Utilities.base64EncodeWebSafe(bancos.join('|')).slice(0, 180);
+  var cache = CacheService.getScriptCache(), chave = 'not_fin2_' + Utilities.base64EncodeWebSafe(bancos.join('|')).slice(0, 180);
   if (!req.forcar) { var c = cache.get(chave); if (c) return JSON.parse(c); }
   var feeds = feedsFin_(bancos), resps;
   try { resps = UrlFetchApp.fetchAll(feeds.map(function (f) { return { url: f[1], muteHttpExceptions: true, followRedirects: true, headers: { 'User-Agent': 'Mozilla/5.0 (MinhasFinancas; leitor RSS)' } }; })); }
@@ -996,6 +1022,7 @@ function noticiasFin_(req) {
       var k = n.titulo.toLowerCase().replace(/[^a-z0-9à-ú]+/g, ' ').slice(0, 70);
       if (vistos[k]) return; vistos[k] = 1;
       var cl = MFEngine.classificarNoticiaFin(n.titulo, n.resumo, bancos);
+      if (!MFEngine.noticiaRelevante({ titulo: n.titulo, resumo: n.resumo, tipo: cl.tipo })) return;
       itens.push({ titulo: n.titulo.slice(0, 200), resumo: n.resumo, fonte: n.link, veiculo: n.veiculo || '', data: n.data, ts: n.ts, tipo: cl.tipo, bancos: cl.bancos, busca: f[0] });
     });
   });

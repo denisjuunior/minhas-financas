@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var CFG = window.MF_CONFIG || {};
-  var API_MIN = '1.29.0';   // versão mínima do servidor que este app precisa
+  var API_MIN = '1.30.0';   // versão mínima do servidor que este app precisa
   var TABELAS = ['config', 'tabelas_fiscais', 'rubricas', 'aumentos', 'receitas', 'emprestimos', 'emprestimo_pagtos', 'cartoes', 'compras', 'faturas', 'contas', 'categorias', 'regras', 'pessoas', 'pessoa_lanc', 'importacoes', 'despesas', 'movimentos', 'boloes', 'rodizios', 'recorrentes', 'investimentos', 'invest_movs', 'contas_pagar', 'capturas'];
   var MARGEM_PULL_MS = 10 * 60 * 1000;
 
@@ -107,6 +107,8 @@
     pronto: false,
     token: function () {
       var t = localStorage.getItem('mf_token'), exp = Number(localStorage.getItem('mf_exp') || 0);
+      var s = localStorage.getItem('mf_sessao');   // sessão longa do servidor: não pede o Google de novo
+      if (s && Number(localStorage.getItem('mf_sessao_exp') || 0) > Date.now() + 60000) return s;
       return t && exp > Date.now() + 60000 ? t : null;
     },
     email: function () { return localStorage.getItem('mf_email') || ''; },
@@ -124,7 +126,7 @@
     pedir: function () { if (Auth.pronto) try { google.accounts.id.prompt(); } catch (e) {} },
     botao: function (el) { if (Auth.pronto && el) google.accounts.id.renderButton(el, { theme: 'filled_blue', size: 'large', shape: 'pill', text: 'signin_with', locale: 'pt-BR' }); },
     sair: function () {
-      ['mf_token', 'mf_exp', 'mf_email'].forEach(function (k) { localStorage.removeItem(k); });
+      ['mf_token', 'mf_exp', 'mf_email', 'mf_sessao', 'mf_sessao_exp'].forEach(function (k) { localStorage.removeItem(k); });
       if (!Store.fila.length) { limparLocal(); Store.meta.contaDe = ''; persistir(); }   // Leva 7: saiu → não deixa os dados à vista neste aparelho
       try { google.accounts.id.disableAutoSelect(); } catch (e) {}
       Store.status = 'login'; avisar();
@@ -136,6 +138,7 @@
       callback: function (resp) {
         try {
           var payload = JSON.parse(atob(resp.credential.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+          localStorage.removeItem('mf_sessao');   // pode ser outra conta
           localStorage.setItem('mf_token', resp.credential);
           localStorage.setItem('mf_exp', String(payload.exp * 1000));
           localStorage.setItem('mf_email', String(payload.email || '').toLowerCase());
@@ -167,7 +170,9 @@
           try { return JSON.parse(t); } catch (x) { var e = new Error('Resposta inesperada do servidor (HTTP ' + r.status + '). Publique uma nova versão da implantação.'); e.codigo = 'resposta'; throw e; }
         });
       })
-      .then(function (j) { lerVersao(j); if (j && j.conta) Store.meta.conta = j.conta; if (!j.ok) { var e = new Error(j.mensagem || j.erro); e.codigo = j.erro; throw e; } return j; });
+      .then(function (j) { lerVersao(j);
+        if (j && j.sessao && Auth.token() && j.conta && j.conta.email === Auth.email()) { localStorage.setItem('mf_sessao', j.sessao.token); localStorage.setItem('mf_sessao_exp', String(j.sessao.exp)); }
+        if (j && j.conta) Store.meta.conta = j.conta; if (!j.ok) { var e = new Error(j.mensagem || j.erro); e.codigo = j.erro; throw e; } return j; });
   }
 
   var timer = null, rodando = false, deNovo = false;
@@ -204,7 +209,7 @@
       if (!Store.fila.length && (Store.meta.milhasPendente || (Date.now() - ultM > 3600e3 && !(Store.meta.milhas && Store.meta.milhas.codigo === 'sem_milhas')))) setTimeout(Store.enviarMilhas, 50);
       return persistir();
     }).catch(function (e) {
-      if (e.codigo === 'sem_login' || e.codigo === 'login_invalido') { localStorage.removeItem('mf_token'); Store.status = 'login'; Store.erro = e.message; Auth.pedir(); }
+      if (e.codigo === 'sem_login' || e.codigo === 'login_invalido') { localStorage.removeItem('mf_token'); localStorage.removeItem('mf_sessao'); Store.status = 'login'; Store.erro = e.message; Auth.pedir(); }
       else if (e.codigo === 'offline') { Store.status = 'offline'; }
       else {
         Store.status = 'erro';
