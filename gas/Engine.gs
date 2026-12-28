@@ -1551,10 +1551,27 @@
     return t.length > 90 ? t.slice(0, 88) + '…' : t;
   }
   /** Cartão ou conta mais provável: pelo final; senão, pelo banco do app (se só houver um). */
+  /** Aprende com o que você já lançou: a última notificação lançada com o mesmo final (e banco) diz o cartão ou a conta.
+      Trocou o cartão do lançamento depois? O aprendizado segue a troca. */
+  function destinoAprendido(db, cap, cartoes) {
+    var out = { cartao_id: '', conta_id: '' };
+    if (!cap.final) return out;
+    var cred = cap.tipo === 'compra' || cap.tipo === 'estorno';
+    var usadas = (db.capturas || []).filter(function (c) { return vivo(c) && c.status === 'lancado' && c.lancamento_id && c.final === cap.final && (!c.banco || !cap.banco || chaveBanco(c.banco) === chaveBanco(cap.banco)) && (c.tipo === 'compra' || c.tipo === 'estorno') === cred; })
+      .sort(function (a, b) { return String(b.atualizado_em).localeCompare(String(a.atualizado_em)); });
+    for (var i = 0; i < usadas.length; i++) {
+      var id = usadas[i].lancamento_id, achou = function (t) { return (db[t] || []).find(function (x) { return vivo(x) && x.id === id; }); };
+      if (cred) { var k = achou('compras'); if (k && cartoes.some(function (c) { return c.id === k.cartao_id; })) { out.cartao_id = k.cartao_id; return out; } }
+      else { var d = achou('despesas') || achou('receitas') || achou('movimentos'); if (d && d.conta_id) { out.conta_id = d.conta_id; return out; } }
+    }
+    return out;
+  }
   function destinoCaptura(db, cap, hoje) {
     var cs = (db.cartoes || []).filter(function (c) { return vivo(c) && !cartaoForaDeUso(c, hoje); }), out = { cartao_id: '', conta_id: '' };
     var porFinal = cap.final ? cs.filter(function (c) { return String(c.final || '') === cap.final; }) : [];
     var doBanco = function (l, campo) { return cap.banco ? l.filter(function (x) { return chaveBanco(x[campo] || x.banco || '').indexOf(chaveBanco(cap.banco)) >= 0 || chaveBanco(cap.banco).indexOf(chaveBanco(x.banco || '')) >= 0 && x.banco; }) : []; };
+    var ap = destinoAprendido(db, cap, cs);
+    if (ap.cartao_id || ap.conta_id) return ap;
     if (cap.tipo === 'compra' || cap.tipo === 'estorno') {
       var cc = porFinal.filter(function (c) { return c.funcao !== 'debito'; });
       if (cc.length === 1) out.cartao_id = cc[0].id;

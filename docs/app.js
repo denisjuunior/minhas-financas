@@ -1601,7 +1601,9 @@
     var tot = l.reduce(function (t, c) { return t + (c.tipo === 'pix_recebido' || c.tipo === 'estorno' ? 0 : E.num(c.valor)); }, 0);
     return '<button class="aviso azul caixa-aviso" data-a="abrirCaixa" id="avisoCaixa"><span>📥 <b>' + l.length + ' lançamento' + (l.length > 1 ? 's' : '') + '</b> esperando você' + (tot > 0 ? ' · ' + brl(tot) : '') + '</span><span>›</span></button>';
   }
-  function ondeCap(c) { var k = c.cartao_id && porId('cartoes', c.cartao_id), ct = c.conta_id && porId('contas', c.conta_id); return k ? k.nome : ct ? (ct.apelido || ct.banco) : (c.banco ? c.banco + (c.final ? ' •••• ' + c.final : '') + ' — escolha ao lançar' : 'escolha ao lançar'); }
+  /* o cartão/conta é recalculado na tela: o que você já lançou com o mesmo final vale também para as pendentes */
+  function comDestino(c) { var d = E.destinoCaptura(S.db, c, hoje()); return Object.assign({}, c, { cartao_id: d.cartao_id || c.cartao_id || '', conta_id: d.conta_id || c.conta_id || '' }); }
+  function ondeCap(c0) { var c = comDestino(c0), k = c.cartao_id && porId('cartoes', c.cartao_id), ct = c.conta_id && porId('contas', c.conta_id); return k ? k.nome : ct ? (ct.apelido || ct.banco) : (c.banco ? c.banco + (c.final ? ' •••• ' + c.final : '') + ' — escolha ao lançar' : 'escolha ao lançar'); }
   function horaCap(c) { var t = Date.parse(c.recebida_em || ''); if (!t) return ''; var d = new Date(t), z = function (n) { return ('0' + n).slice(-2); }, dia = diaLocal(t); return (dia === hoje() ? 'hoje' : dia === ontemDe(hoje()) ? 'ontem' : E.dataBR(dia).slice(0, 5)) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()); }
   function telaCaixa() {
     var l = E.capturasPendentes(S.db), sep = st.capSeparados || {};
@@ -2853,7 +2855,7 @@
     // Leva 9: caixa de entrada
     abrirCaixa: function () { st.folha = null; ir('caixa'); },
     capLancar: function (d) {
-      var c = porId('capturas', d.id); if (!c) return;
+      var c = porId('capturas', d.id); if (!c) return; c = comDestino(c);
       var sg = E.sugerir(S.db, c.loja || '', 'compra'), base = { data: E.valida(c.data) ? c.data : hoje(), _captura: c.id, categoria_id: sg.categoria_id || '', fantasia: sg.fantasia || '' };
       if (c.tipo === 'compra' || c.tipo === 'estorno') {
         var cs = cartoesCredito(); if (!cs.length) { toast('Cadastre um cartão primeiro'); return; }

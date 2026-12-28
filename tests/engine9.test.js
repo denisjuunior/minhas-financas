@@ -212,3 +212,13 @@ test('Leva 11.1: SMS do Bradesco, cópia da notificação e filtro de notícias'
   assert.deepEqual(E.classificarNoticiaFin('Desconto em Porto Alegre', '', ['Porto']).bancos, []);
   assert.deepEqual(E.bancosDoApp({ cartoes: [{ nome: 'Porto Visa' }], contas: [] }), ['Porto']);
 });
+
+test('Leva 11.2: aprende o cartão pelo final da notificação já lançada', () => {
+  const db = { cartoes: [{ id: 'a', nome: 'Bradesco Um', banco: 'Bradesco' }, { id: 'b', nome: 'Bradesco Dois', banco: 'Bradesco' }], contas: [], compras: [{ id: 'k1', cartao_id: 'b' }],
+    capturas: [{ id: 'c1', status: 'lancado', lancamento_id: 'k1', final: '1234', banco: 'Bradesco', tipo: 'compra', atualizado_em: '2026-12-28T10:00:00Z' }] };
+  const nova = { final: '1234', banco: 'Bradesco', tipo: 'compra' };
+  assert.equal(E.destinoCaptura(db, nova, '2026-12-28').cartao_id, 'b');
+  assert.equal(E.destinoCaptura(db, Object.assign({}, nova, { final: '9999' }), '2026-12-28').cartao_id, '', 'outro final: não chuta');
+  db.compras[0].cartao_id = 'a';
+  assert.equal(E.destinoCaptura(db, nova, '2026-12-28').cartao_id, 'a', 'corrigiu o lançamento, aprende o certo');
+});
