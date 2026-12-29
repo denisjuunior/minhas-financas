@@ -959,7 +959,7 @@ function tarefaGoogle_(req) {
   var resp = UrlFetchApp.fetch('https://tasks.googleapis.com/tasks/v1/lists/%40default/tasks', {
     method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, payload: JSON.stringify(corpo), muteHttpExceptions: true });
   var cod = resp.getResponseCode(), j = {}; try { j = JSON.parse(resp.getContentText() || '{}'); } catch (e) { j = {}; }
-  if (cod !== 200) throw erro_('tarefa_falhou', 'O Google Tasks não aceitou (' + cod + ')' + (cod === 403 ? ': rode o setup de novo e autorize "Tarefas".' : j.error && j.error.message ? ': ' + j.error.message : '.'));
+  if (cod !== 200) throw erro_('tarefa_falhou', 'O Google Tasks não aceitou (' + cod + ')' + (cod === 403 ? ': no editor do Apps Script, em Serviços (+), adicione "Google Tasks API" e publique uma nova versão.' : '.') + (j.error && j.error.message ? ' Google: ' + String(j.error.message).slice(0, 160) : ''));
   return { tarefa: { id: j.id, link: j.webViewLink || '' } };
 }
 
