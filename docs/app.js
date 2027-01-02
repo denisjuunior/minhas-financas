@@ -1611,9 +1611,9 @@
     return '<button class="aviso azul caixa-aviso" data-a="abrirCaixa" id="avisoCaixa"><span><i class="alerta-pisca" aria-hidden="true">!</i> <b>' + l.length + ' lançamento' + (l.length > 1 ? 's' : '') + '</b> esperando você' + (tot > 0 ? ' · ' + brl(tot) : '') + '</span><span>›</span></button>';
   }
   /* o cartão/conta é recalculado na tela: o que você já lançou com o mesmo final vale também para as pendentes */
-  function comDestino(c) { var d = E.destinoCaptura(S.db, c, hoje()), loja = c.loja;
-    if (!loja) { var relida = E.lerNotificacao(c.texto, c.titulo, c.app, c.recebida_em); loja = relida ? relida.loja : ''; }   // o que chegou antes de o leitor aprender o formato
-    return Object.assign({}, c, { loja: loja, cartao_id: d.cartao_id || c.cartao_id || '', conta_id: d.conta_id || c.conta_id || '' }); }
+  function comDestino(c) { var d = E.destinoCaptura(S.db, c, hoje());
+    var relida = E.lerNotificacao(c.texto, c.titulo, c.app, c.recebida_em);   // relê com o leitor atual (pega o que ele aprendeu depois)
+    return Object.assign({}, c, { loja: (relida && relida.loja) || c.loja || '', parcelas: (relida && relida.parcelas) || 1, cartao_id: d.cartao_id || c.cartao_id || '', conta_id: d.conta_id || c.conta_id || '' }); }
   function ondeCap(c0) { var c = comDestino(c0), k = c.cartao_id && porId('cartoes', c.cartao_id), ct = c.conta_id && porId('contas', c.conta_id); return k ? k.nome : ct ? (ct.apelido || ct.banco) : (c.banco ? c.banco + (c.final ? ' •••• ' + c.final : '') + ' — escolha ao lançar' : 'escolha ao lançar'); }
   function horaCap(c) { var t = Date.parse(c.recebida_em || ''); if (!t) return ''; var d = new Date(t), z = function (n) { return ('0' + n).slice(-2); }, dia = diaLocal(t); return (dia === hoje() ? 'hoje' : dia === ontemDe(hoje()) ? 'ontem' : E.dataBR(dia).slice(0, 5)) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()); }
   function telaCaixa() {
@@ -1633,7 +1633,7 @@
     html += '<div class="lista-cap" id="listaCaixa">' + l.map(function (c) {
       c = comDestino(c); var par = E.lancamentoParecido(S.db, c), sign = c.tipo === 'pix_recebido' || c.tipo === 'estorno' ? '+' : '';
       return '<div class="cap" data-id="' + esc(c.id) + '"><div class="cap-top"><span class="cap-tipo">' + esc(TIPOS_CAP[c.tipo] || c.tipo) + '</span><span class="cap-hora">' + esc(horaCap(c)) + '</span></div>' +
-        '<div class="cap-meio"><b class="cap-loja">' + esc(c.loja || E.resumoCaptura(c) || '(sem descrição)') + '</b><b class="num cap-valor' + (sign ? ' pos' : '') + '">' + sign + (c.moeda && c.moeda !== 'BRL' ? esc(E.fmtMoeda(c.valor, c.moeda)) : brl(c.valor)) + '</b></div>' +
+        '<div class="cap-meio"><b class="cap-loja">' + esc(c.loja || E.resumoCaptura(c) || '(sem descrição)') + (c.parcelas > 1 ? ' <span class="etq azul">em ' + c.parcelas + 'x</span>' : '') + '</b><b class="num cap-valor' + (sign ? ' pos' : '') + '">' + sign + (c.moeda && c.moeda !== 'BRL' ? esc(E.fmtMoeda(c.valor, c.moeda)) : brl(c.valor)) + '</b></div>' +
         '<div class="cap-onde">' + esc(ondeCap(c)) + (c.data && c.data !== diaLocal(Date.parse(c.recebida_em || '') || Date.now()) ? ' · ' + E.dataBR(c.data) : '') + '</div>' +
         (par ? '<div class="cap-par">Parece que já está lançado: <b>' + esc(par.fantasia || par.descricao || '') + '</b> ' + E.dataBR(par.data) + ' · ' + brl(Math.abs(E.num(par.valor))) + ' <button class="link" data-a="capJa" data-id="' + esc(c.id) + '" data-l="' + esc(par.id) + '">Já lancei</button></div>' : '') +
         (c.loja ? '<details class="cap-txt"><summary>notificação</summary>' + esc([c.titulo, c.texto].filter(Boolean).join(' — ')) + '</details>' : '<div class="cap-txt cap-txt-aberto">' + esc([c.titulo, c.texto].filter(Boolean).join(' — ') || 'A notificação chegou sem texto: confira no MacroDroid se o parâmetro texto está com {notification}.') + '</div>') +
@@ -2883,7 +2883,7 @@
       var sg = E.sugerir(S.db, c.loja || '', 'compra'), base = { data: E.valida(c.data) ? c.data : hoje(), _captura: c.id, categoria_id: sg.categoria_id || '', fantasia: sg.fantasia || '' };
       if (c.tipo === 'compra' || c.tipo === 'estorno') {
         var cs = cartoesCredito(); if (!cs.length) { toast('Cadastre um cartão primeiro'); return; }
-        var f = Object.assign(base, { parcelas: 1, cartao_id: c.cartao_id || (st.ultimoCartao && porId('cartoes', st.ultimoCartao) ? st.ultimoCartao : cs[0].id), descricao: String(c.loja || '').toLocaleUpperCase('pt-BR'), origem: 'notificacao' });
+        var f = Object.assign(base, { parcelas: c.tipo === 'compra' ? c.parcelas || 1 : 1, cartao_id: c.cartao_id || (st.ultimoCartao && porId('cartoes', st.ultimoCartao) ? st.ultimoCartao : cs[0].id), descricao: String(c.loja || '').toLocaleUpperCase('pt-BR'), origem: 'notificacao' });
         if (c.tipo === 'estorno') f.tipo = 'credito';
         if (c.moeda && c.moeda !== 'BRL') { f.moeda = c.moeda; f.valor_moeda_txt = brl(c.valor); var cot = E.cotacao(S.db, c.moeda); if (cot) f.cotacao_txt = fmtNum(cot); f.iof_txt = fmtNum(E.IOF_CARTAO_EXTERIOR); } else f.valor_txt = brl(c.valor);
         f._cat0 = f.categoria_id; abrirFolha('compra', f);

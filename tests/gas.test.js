@@ -661,7 +661,7 @@ test('Leva 9: notificação do celular entra na caixa de entrada da conta certa 
 test('Leva 10: Selic do Banco Central e tabela do IRPF da Receita (verificar, aplicar, rotina semanal com e-mail)', () => {
   const PAG = require('fs').readFileSync(__dirname + '/engine17.test.js', 'utf8').split('const PAGINA = `')[1].split('`;')[0];
   let pagina = PAG;
-  const g = amb({ props: { GEMINI_KEY: 'k' }, web: (url) => /bcb/.test(url) ? { __texto: '[{"data":"27/01/2027","valor":"13.75"}]' } : /tabelas\/2026$/.test(url) ? { __texto: pagina } : { __codigo: 404, __texto: '' } });
+  const g = amb({ props: { GEMINI_KEY: 'k' }, web: (url) => /bcb/.test(url) ? { __texto: '[{"data":"27/01/2027","valor":"13.75"}]' } : /tabelas\/\d{4}$/.test(url) ? { __texto: pagina } : { __codigo: 404, __texto: '' } });
   g.setup();
   const s1 = g.post({ token: 'T-OK', acao: 'selic' });
   assert.equal(s1.selic.valor, 13.75); assert.equal(s1.selic.data, '2027-01-27');

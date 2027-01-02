@@ -1551,7 +1551,8 @@
     var loja = '', limpa = function (x) { return String(x || '').replace(/\s+(no|com|para|pelo|pela|do|da|via|usando)\s+(seu\s+|o\s+)?(cartao|cartão|app|aplicativo).*$/i, '').replace(/\s+(as|às)\s+\d{1,2}[:h]\d{2}.*$/i, '').replace(/\s+em\s+\d{2}\/\d{2}.*$/i, '').replace(/[.,;:!]+$/, '').replace(/\s{2,}/g, ' ').trim().slice(0, 60); };
     // SMS do Bradesco: "... VALOR DE R$ 23,99 LOJA CIDADE~COMPOSTA." — a loja é o que vem depois do valor
     var br = /bradesco cartoes/.test(sa) && /valor de (?:R\$|US\$) ?[\d.,]+ (.+?)(?: [^ ]*~[^ ]*)?\.?$/i.exec(t);
-    if (br) loja = limpa(br[1]);
+    // o Bradesco cola a cidade (às vezes cortada) no fim: "DROGARIA EXEMPLO SAO JOSE DO", "HOTEL SAO PAULO"
+    if (br) loja = limpa(br[1]).replace(/ +(S(?:AO|\.)? ?J(?:OSE)? ?(?:DO|D)?(?: R[A-Z]*(?: P[A-Z]*)?)?|SAO PAULO|SAO PAUL|RIO PRETO|MIRASSOL|CAMPINAS|BADY BASSITT)$/i, '').trim() || limpa(br[1]);
     else if (tipo === 'pix_enviado') { var mp = /\b(?:para|pra|pro)\s+(?:o |a )?((?:[^.,\n]|\.(?=\S)){2,60})/i.exec(t); if (mp) loja = limpa(mp[1]); }
     else if (tipo === 'pix_recebido') { var mr = /\bde\s+(?!R\$)([A-ZÀ-Ú][^.,\n]{1,60})/.exec(t.slice(mv.index + mv[0].length)) || /\b(?:de|por)\s+(?!R\$)([A-ZÀ-Ú][^.,\n]{1,60})/.exec(t); if (mr) loja = limpa(mr[1]); }
     if (!br && !loja && tipo !== 'pix_recebido') {
@@ -1560,9 +1561,11 @@
       if (!loja) { var depois = t.slice(mv.index + mv[0].length).replace(/^[\s,.:;-]+/, ''); var md = /^(?:em\s+)?([A-Z0-9*][A-Z0-9 *&.'\/-]{2,50})/.exec(depois); if (md) loja = limpa(md[1]); }
       if (!loja) { var ml = /(?:loja|estabelecimento|local)[:\s]+([^,.;\n]{2,60})/i.exec(t); if (ml) loja = limpa(ml[1]); }
     }
+    var mpc = /\b(?:em|parcelad[oa] em)\s+(\d{1,2})\s*(?:x\b|vezes|parcelas)/i.exec(t) || /\b(\d{1,2})\s*x\s+(?:de\s+)?(?:R\$|sem juros)/i.exec(t), parcelas = mpc ? Math.max(1, Math.min(48, +mpc[1])) : 1;
+    if (parcelas > 1 && loja) loja = loja.replace(/^(?:em\s+)?\d{1,2}\s*x\s+/i, '').trim();
     var rec = String(recebida || hojeISO()).slice(0, 10), data = rec, md2 = /\b(\d{2})\/(\d{2})(?:\/(\d{2,4}))?\b/.exec(t);
     if (md2) { var ano = md2[3] ? (md2[3].length === 2 ? '20' + md2[3] : md2[3]) : rec.slice(0, 4), d0 = ano + '-' + md2[2] + '-' + md2[1]; if (valida(d0) && d0 <= rec) data = d0; else if (valida(d0) && !md2[3] && d0 > rec) { var d1 = (Number(ano) - 1) + d0.slice(4); if (valida(d1)) data = d1; } }
-    return { valor: valor, moeda: moeda, tipo: tipo, final: final, loja: loja, data: data, banco: bancoDoTexto(String(app || '') + ' ' + t) };
+    return { valor: valor, moeda: moeda, tipo: tipo, final: final, loja: loja, parcelas: parcelas, data: data, banco: bancoDoTexto(String(app || '') + ' ' + t) };
   }
   /** Leva 11: Pix que saiu de um banco e entrou em outro (mesmo valor, até 15 min): é transferência entre as suas contas, não gasto nem receita. */
   function paresTransferencia(lista) {

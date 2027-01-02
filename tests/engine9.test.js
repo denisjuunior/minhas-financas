@@ -243,3 +243,17 @@ test('Leva 12: conta dividida em itens, paga no cartão com juros ou na conta', 
   assert.equal(E.itensNoTotal(itens, 300).reduce((s, p) => s + p.valor, 0), 300);
   assert.equal(JSON.parse(E.compraDaRecorrente({ id: 'r1', nome: 'Operadora', valor: 290, dia: 10, itens }, '2027-01', 'z').rateio).length, 2);
 });
+
+test('Leva 12.1: compra parcelada na notificação já vem com as parcelas', () => {
+  const b = E.lerNotificacao('BRADESCO CARTOES: COMPRA APROVADA NO CARTAO FINAL 1234 EM 31/12/2026 09:54. VALOR DE R$ 804,93 EM 6 X HOTEL EXEMPLO SAO PAULO.', 'Bradesco Cartões', 'Mensagens', '2026-12-31');
+  assert.deepEqual([b.valor, b.parcelas, b.loja, b.final], [804.93, 6, 'HOTEL EXEMPLO', '1234']);
+  assert.equal(E.lerNotificacao('Compra de R$ 300,00 em 3x sem juros em LOJA EXEMPLO aprovada', 'Compra aprovada', 'Itaú', '2026-12-31').parcelas, 3);
+  assert.equal(E.lerNotificacao('Compra no cartão final 5678, de R$ 35,10, em 28/12/26, às 13:05, em RESTAURANTE EXEMPLO, aprovada.', 'Compra aprovada!', 'Santander', '2026-12-28').parcelas, 1);
+});
+
+test('Leva 12.1: tira a cidade do fim da loja no SMS do Bradesco', () => {
+  const l = t => E.lerNotificacao('BRADESCO CARTOES: COMPRA APROVADA NO CARTAO FINAL 1234 EM 28/12/2026 13:11. VALOR DE R$ 23,79 ' + t + '.', 'Bradesco Cartões', 'Mensagens', '2026-12-28').loja;
+  assert.equal(l('DROGARIA EXEMPLO SAO JOSE DO'), 'DROGARIA EXEMPLO');
+  assert.equal(l('LOJA EXEMPLO SAO PAULO'), 'LOJA EXEMPLO');
+  assert.equal(l('42GooglePlayBR SAO~PAULO'), '42GooglePlayBR');
+});
